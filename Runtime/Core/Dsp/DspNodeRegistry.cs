@@ -414,26 +414,7 @@ namespace WallstopStudios.DxAudio
                     .Float("stereoWidth", node => node.StereoWidth, (node, value) => node.StereoWidth = value)
                     .Build(),
                 Source("source.resonator-bank", () => new DspResonatorBank())
-                    .Int(
-                        "modeCount",
-                        node => node.ModeCount,
-                        (node, value) => node.ModeCount = value,
-                        "the number of ratios that play, from \"customRatios\" or else from \"ratioSet\"; a shorter list gets more ratios"
-                    )
-                    .Float("baseFrequencyHz", node => node.BaseFrequencyHz, (node, value) => node.BaseFrequencyHz = value)
-                    // The ratio set turns custom ratios off, so it comes before them.
-                    .Choice("ratioSet", node => node.RatioSet, (node, value) => node.RatioSet = value)
-                    .FloatArray(
-                        "customRatios",
-                        node => node.UsesCustomRatios ? node.ModeCount : 0,
-                        (node, index) => node.GetRatio(index),
-                        (node, values) => node.TrySetCustomRatios(values),
-                        DspResonatorBank.MaximumModeCount,
-                        $"ratios above 0 that stay finite when the bank extends the list to {DspResonatorBank.MaximumModeCount}"
-                    )
-                    .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
-                    .Float("brightnessTilt", node => node.BrightnessTilt, (node, value) => node.BrightnessTilt = value)
-                    .Float("dampingSpread", node => node.DampingSpread, (node, value) => node.DampingSpread = value)
+                    .Modes(node => node.Modes)
                     .Choice("excitation", node => node.Excitation, (node, value) => node.Excitation = value)
                     .Float("excitationDurationSeconds", node => node.ExcitationDurationSeconds, (node, value) => node.ExcitationDurationSeconds = value)
                     .Float("velocity", node => node.Velocity, (node, value) => node.Velocity = value)
@@ -588,6 +569,7 @@ namespace WallstopStudios.DxAudio
                     .Float("semitones", node => node.Semitones, (node, value) => node.Semitones = value)
                     .Float("windowSeconds", node => node.WindowSeconds, (node, value) => node.WindowSeconds = value)
                     .Build(),
+                Effect("effect.resonator", () => new DspResonatorFilter()).Modes(node => node.Modes).Float("mix", node => node.Mix, (node, value) => node.Mix = value).Build(),
                 Effect("effect.reverb", () => new DspReverb())
                     .Float("decaySeconds", node => node.DecaySeconds, (node, value) => node.DecaySeconds = value)
                     .Float("highDecayRatio", node => node.HighDecayRatio, (node, value) => node.HighDecayRatio = value)

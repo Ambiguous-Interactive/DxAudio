@@ -22,6 +22,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Add `DspScale`, a named musical scale or your own notes, and a `Scale` for `DspParticle` and its asset, so that random pitches stay in key ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
 - Add `HighDecayRatio` and `CrossoverHz` to `DspReverb`, its asset and its graph JSON, so that the highs of a room fade before the lows ([#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
 - Mark a gate parameter with `DspParameterDescriptor.IsGate`, so that a wire also closes it where the signal falls, and a live voice hears a quick close and open and holds it through a device change ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534), [#576](https://github.com/Ambiguous-Interactive/DxAudio/issues/576)).
+- Add a `DspResonatorFilter` effect and its asset, which let any sound ring the modes of a glass, a bowl or a bell and change while they ring ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535)).
 
 ### Changed
 
@@ -68,6 +69,8 @@ All notable changes to this package are documented here. The format follows [Kee
 - List a problem of a vibe's template graph once, not twice, in `DspVibeAsset.FindProblems` and in the checks of the editor ([#548](https://github.com/Ambiguous-Interactive/DxAudio/issues/548)).
 - Report only the source node that fails, not also a missing input node or missing knob targets, when a source asset creates no source ([#560](https://github.com/Ambiguous-Interactive/DxAudio/issues/560)).
 - Keep a resonator's `ratioSet` when a graph JSON document lists `customRatios` before it ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
+- Keep a setting of a `DspResonatorBank` that another thread changes while a block starts; the bank could play the old value until the next change ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535)).
+- Keep every one of the `customRatios` of a resonator in a graph JSON export; it wrote only as many as `modeCount`, so a longer list lost its end ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535)).
 
 ## [0.8.0] - 2026-12-20
 

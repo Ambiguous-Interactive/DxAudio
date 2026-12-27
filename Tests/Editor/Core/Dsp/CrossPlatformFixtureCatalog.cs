@@ -1246,6 +1246,16 @@ namespace WallstopStudios.DxAudio.Tests
                     return new DspPhaser { RateHertz = 5f, Depth = 1f };
                 case "effect.pitch-shifter":
                     return new DspPitchShifter { Semitones = 5f, WindowSeconds = 0.005f };
+                case "effect.resonator":
+                    return new DspResonatorFilter
+                    {
+                        BaseFrequencyHz = 330f,
+                        RatioSet = DspResonatorRatioSet.Glass,
+                        DecaySeconds = 0.01f,
+                        BrightnessTilt = 0.2f,
+                        DampingSpread = 0.5f,
+                        Mix = 0.8f,
+                    };
                 case "effect.reverb":
                     return new DspReverb
                     {

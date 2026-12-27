@@ -167,6 +167,31 @@ namespace WallstopStudios.DxAudio
             );
         }
 
+        /// <summary>Declares the settings of the modes of a resonator.</summary>
+        internal DspNodeBuilder<TNode> Modes(Func<TNode, DspModes> get)
+        {
+            return Int(
+                    "modeCount",
+                    node => get(node).ModeCount,
+                    (node, value) => get(node).ModeCount = value,
+                    "the number of ratios that play, from \"customRatios\" or else from \"ratioSet\"; a shorter list gets more ratios"
+                )
+                .Float("baseFrequencyHz", node => get(node).BaseFrequencyHz, (node, value) => get(node).BaseFrequencyHz = value)
+                // The ratio set turns custom ratios off, so it comes before them.
+                .Choice("ratioSet", node => get(node).RatioSet, (node, value) => get(node).RatioSet = value)
+                .FloatArray(
+                    "customRatios",
+                    node => get(node).CustomRatioCount,
+                    (node, index) => get(node).GetRatio(index),
+                    (node, values) => get(node).TrySetCustomRatios(values),
+                    DspResonatorBank.MaximumModeCount,
+                    $"ratios above 0 that stay finite when the node extends the list to {DspResonatorBank.MaximumModeCount}"
+                )
+                .Float("decaySeconds", node => get(node).DecaySeconds, (node, value) => get(node).DecaySeconds = value)
+                .Float("brightnessTilt", node => get(node).BrightnessTilt, (node, value) => get(node).BrightnessTilt = value)
+                .Float("dampingSpread", node => get(node).DampingSpread, (node, value) => get(node).DampingSpread = value);
+        }
+
         /// <summary>Declares a list. An empty list is left out of the document, and a document that holds one is refused.</summary>
         /// <param name="itemType">The JSON type of an item.</param>
         /// <param name="items">What <paramref name="read"/> takes, to refuse an array with another item.</param>

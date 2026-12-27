@@ -21,6 +21,7 @@ asset, like a cue or a track, so a designer changes the sound without a code cha
 | Chorus        | Widen a sound with two copies that drift in pitch                            |
 | Tremolo       | Make the volume rise and fall in a steady rhythm                             |
 | Reverb        | Add a decaying room tail to a sound                                          |
+| Resonator     | Let a sound ring a glass, a bowl or a bell                                   |
 | Phaser        | Sweep two narrow dips through the sound                                      |
 | Noise Gate    | Fade out quiet tails while keeping stereo channels linked                    |
 | Stereo Width  | Narrow or widen the difference between stereo channels                       |
@@ -149,6 +150,34 @@ at the end or put Reverb on the Audio Mix Bus. The dry sound and tail sum, so le
 
 A ratio under one takes 3 to 7 times as long to render as a ratio of one, and the most in the editor. In our tests, one
 stereo reverb then takes less than 0.3% of the time of a block at 48 kHz.
+
+## Resonator
+
+A resonator rings when the right pitch goes in. It has the modes of a **Resonator Bank**, but the sound that comes in rings
+them, not a strike. Put it after a steady tone for a singing glass or a singing bowl.
+
+- **Base Frequency Hz**, **Ratio Set** and **Mode Count** set the pitches that ring, as in a Resonator Bank. A mode below 20 Hz or
+  above 45% of the sample rate is left out.
+- **Decay Seconds** sets the time for the ring to fall by 60 dB when the sound stops, from 0.01 to 10 seconds. The ring also
+  takes that long to build up. No mode fades faster than in about one of its cycles, so a low one can take longer.
+- **Brightness Tilt** raises or lowers the higher modes.
+- **Damping Spread** lets the higher modes fade sooner.
+- **Mix** sets the part of the output that rings. At one, only the ring is left. At zero the ring is silent, but it goes on, so
+  a live change can bring it in.
+
+A steady tone on the loudest mode comes out about as loud as it goes in, whatever the decay and the number of modes. Every
+setting can change while it rings, and does not click. A wire or a live voice can move all of them except **Ratio Set** and
+**Mode Count**. For example, a sine with a slow
+vibrato on the base frequency gets louder and softer as it moves over the mode.
+
+Noise and short hits spend little of their sound on a mode, so they ring it quietly. With the default settings and the
+**Glass** ratio set, steady noise rings about 31 dB below its own level, and a longer decay makes it quieter still. To hear it
+beside the dry sound, give the resonator its own graph branch with a **Mix** of one, and put a Compressor after it with up to
+24 dB of **Makeup Decibels**. For a loud strike, use a Resonator Bank instead.
+
+Each channel rings alone, and the effect adds no latency. The voice must keep rendering for the ring to play, so include
+silence at the end of a short clip. In our tests, one stereo resonator with 8 modes takes less than 0.3% of the time of a
+block at 48 kHz in .NET and 0.6% in Mono. The time grows with the number of modes.
 
 ## Phaser
 

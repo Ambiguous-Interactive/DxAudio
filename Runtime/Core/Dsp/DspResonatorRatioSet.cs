@@ -2,7 +2,7 @@ namespace WallstopStudios.DxAudio
 {
     using System;
 
-    /// <summary>Built-in modal partial ratio sets for <see cref="DspResonatorBank"/>.</summary>
+    /// <summary>Built-in modal partial ratio sets for <see cref="DspResonatorBank"/> and <see cref="DspResonatorFilter"/>.</summary>
     public enum DspResonatorRatioSet
     {
         [Obsolete("A resonator bank must declare its ratio set; Unknown is the value an unset field holds.", true)]

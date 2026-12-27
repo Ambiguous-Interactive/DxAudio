@@ -167,7 +167,7 @@ See [Troubleshooting](troubleshooting.md) for steps to diagnose silent or droppe
 ## Author a chain
 
 1. Create one asset per effect with **Create > Wallstop Studios > DxAudio > DSP > Limiter** (or Compressor, Distortion, Bit Crusher, Pitch
-   Shifter, Filter, Delay, Chorus, Tremolo, Phaser, Reverb, Noise Gate, Stereo Width).
+   Shifter, Filter, Delay, Chorus, Tremolo, Phaser, Reverb, Resonator, Noise Gate, Stereo Width).
 2. Create the list with **Create > Wallstop Studios > DxAudio > DSP > Chain** and add the effects in the order the signal should meet
    them. Order is the sound: distortion before a compressor is driven and then controlled, and the reverse squashes the
    quiet part before the drive lifts it again.

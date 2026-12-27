@@ -27,17 +27,9 @@ namespace WallstopStudios.DxAudio
         public const float DefaultDampingSpread = 0.35f;
         public const float DefaultVelocity = 1f;
 
-        private const double StretchedInharmonicity = 0.015d;
         private const double SilenceEnergyThreshold = 1e-14d;
         private const double MinimumVelocityCutoffHz = 400d;
         private const double VelocityCutoffRatio = 25d;
-        private static readonly double LogThousandth = Math.Log(0.001d);
-
-        private static readonly float[] MetalRatios = { 1.00f, 1.59f, 2.14f, 2.30f, 2.65f, 2.92f, 3.16f, 3.50f, 3.60f, 4.06f, 4.15f, 4.60f, 4.90f, 5.13f, 5.45f, 5.82f };
-
-        private static readonly float[] WoodRatios = { 1.00f, 1.47f, 2.09f, 2.56f, 3.18f, 3.84f, 4.52f, 5.21f, 5.95f, 6.72f, 7.51f, 8.33f, 9.18f, 10.05f, 10.94f, 11.86f };
-
-        private static readonly float[] GlassRatios = { 1.00f, 2.00f, 2.81f, 3.89f, 4.98f, 6.12f, 7.34f, 8.61f, 9.92f, 11.28f, 12.69f, 14.14f, 15.63f, 17.17f, 18.75f, 20.38f };
 
         public override string DisplayName => "Resonator Bank";
 
@@ -46,97 +38,43 @@ namespace WallstopStudios.DxAudio
         /// <summary>Number of active resonant modes, in [1, 16].</summary>
         public int ModeCount
         {
-            get => _modeCount;
-            set
-            {
-                int clamped = value < MinimumModeCount ? MinimumModeCount : (MaximumModeCount < value ? MaximumModeCount : value);
-                if (clamped != _modeCount)
-                {
-                    _modeCount = clamped;
-                    _coefficientsDirty = true;
-                }
-            }
+            get => _modes.ModeCount;
+            set => _modes.ModeCount = value;
         }
 
         /// <summary>Fundamental mode frequency in hertz.</summary>
         public float BaseFrequencyHz
         {
-            get => _baseFrequencyHz;
-            set
-            {
-                float clamped = AudioMath.ClampFinite(value, MinimumBaseFrequencyHz, MaximumBaseFrequencyHz, DefaultBaseFrequencyHz);
-                if (clamped != _baseFrequencyHz)
-                {
-                    _baseFrequencyHz = clamped;
-                    _coefficientsDirty = true;
-                }
-            }
+            get => _modes.BaseFrequencyHz;
+            set => _modes.BaseFrequencyHz = value;
         }
 
         /// <summary>Built-in partial ratio table used when custom ratios are not set.</summary>
         public DspResonatorRatioSet RatioSet
         {
-            get => _ratioSet;
-            set
-            {
-                if (
-                    value == DspResonatorRatioSet.Harmonic
-                    || value == DspResonatorRatioSet.Stretched
-                    || value == DspResonatorRatioSet.Metal
-                    || value == DspResonatorRatioSet.Wood
-                    || value == DspResonatorRatioSet.Glass
-                )
-                {
-                    _ratioSet = value;
-                    _useCustomRatios = false;
-                    _coefficientsDirty = true;
-                }
-            }
+            get => _modes.RatioSet;
+            set => _modes.RatioSet = value;
         }
 
         /// <summary>Longest mode T60 decay time in seconds.</summary>
         public float DecaySeconds
         {
-            get => _decaySeconds;
-            set
-            {
-                float clamped = AudioMath.ClampFinite(value, MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds);
-                if (clamped != _decaySeconds)
-                {
-                    _decaySeconds = clamped;
-                    _coefficientsDirty = true;
-                }
-            }
+            get => _modes.DecaySeconds;
+            set => _modes.DecaySeconds = value;
         }
 
         /// <summary>Spectral tilt across higher modes in [-1, 1]; negative is darker, positive is brighter.</summary>
         public float BrightnessTilt
         {
-            get => _brightnessTilt;
-            set
-            {
-                float clamped = AudioMath.ClampFinite(value, -1f, 1f, 0f);
-                if (clamped != _brightnessTilt)
-                {
-                    _brightnessTilt = clamped;
-                    _coefficientsDirty = true;
-                }
-            }
+            get => _modes.BrightnessTilt;
+            set => _modes.BrightnessTilt = value;
         }
 
         /// <summary>How much faster higher modes decay relative to the fundamental, in [0, 1].</summary>
         public float DampingSpread
         {
-            get => _dampingSpread;
-            set
-            {
-                float clamped = AudioMath.ClampFinite(value, 0f, 1f, DefaultDampingSpread);
-                if (clamped != _dampingSpread)
-                {
-                    _dampingSpread = clamped;
-                    _coefficientsDirty = true;
-                }
-            }
+            get => _modes.DampingSpread;
+            set => _modes.DampingSpread = value;
         }
 
         /// <summary>Excitation impulse shape used on each strike.</summary>
@@ -166,21 +104,12 @@ namespace WallstopStudios.DxAudio
             set => _velocity = AudioMath.ClampFinite(value, 0f, 1f, DefaultVelocity);
         }
 
-        internal bool UsesCustomRatios => _useCustomRatios;
+        internal DspModes Modes => _modes;
 
-        private int _modeCount = DefaultModeCount;
-        private float _baseFrequencyHz = DefaultBaseFrequencyHz;
-        private DspResonatorRatioSet _ratioSet = DspResonatorRatioSet.Metal;
-        private float _decaySeconds = DefaultDecaySeconds;
-        private float _brightnessTilt;
-        private float _dampingSpread = DefaultDampingSpread;
+        private readonly DspModes _modes = new();
         private DspResonatorExcitation _excitation = DspResonatorExcitation.NoiseBurst;
         private float _excitationDurationSeconds = DefaultExcitationSeconds;
         private float _velocity = DefaultVelocity;
-
-        private readonly float[] _customRatios = new float[MaximumModeCount];
-        private int _customRatioCount;
-        private bool _useCustomRatios;
 
         private readonly double[] _modeA = new double[MaximumModeCount];
         private readonly double[] _modeB = new double[MaximumModeCount];
@@ -192,7 +121,6 @@ namespace WallstopStudios.DxAudio
         private SfxXoshiro256StarStar _rng;
         private int _sampleRate;
         private int _channels;
-        private bool _coefficientsDirty = true;
         private bool _active;
         private int _pendingTriggerFrames = -1;
         private float _pendingVelocity = DefaultVelocity;
@@ -206,34 +134,7 @@ namespace WallstopStudios.DxAudio
         public DspResonatorBank()
         {
             _rng = new SfxXoshiro256StarStar(Seed);
-            RegisterParameter(
-                new DspParameterDescriptor(
-                    "baseFrequencyHz",
-                    "Base Frequency",
-                    MinimumBaseFrequencyHz,
-                    MaximumBaseFrequencyHz,
-                    DefaultBaseFrequencyHz,
-                    DspParameterUnit.Hertz,
-                    DspPortKind.Control
-                ),
-                () => _baseFrequencyHz,
-                value => BaseFrequencyHz = value
-            );
-            RegisterParameter(
-                new DspParameterDescriptor("decaySeconds", "Decay", MinimumDecaySeconds, MaximumDecaySeconds, DefaultDecaySeconds, DspParameterUnit.Seconds, DspPortKind.Control),
-                () => _decaySeconds,
-                value => DecaySeconds = value
-            );
-            RegisterParameter(
-                new DspParameterDescriptor("brightnessTilt", "Brightness Tilt", -1f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control),
-                () => _brightnessTilt,
-                value => BrightnessTilt = value
-            );
-            RegisterParameter(
-                new DspParameterDescriptor("dampingSpread", "Damping Spread", 0f, 1f, DefaultDampingSpread, DspParameterUnit.None, DspPortKind.Control),
-                () => _dampingSpread,
-                value => DampingSpread = value
-            );
+            _modes.RegisterParameters(RegisterParameter);
             RegisterParameter(
                 new DspParameterDescriptor(
                     "excitationDurationSeconds",
@@ -259,60 +160,19 @@ namespace WallstopStudios.DxAudio
         /// <returns><see langword="false"/> when <paramref name="ratios"/> is empty, exceeds 16 entries, contains non-positive or non-finite values, or would extrapolate past <see cref="float.MaxValue"/>.</returns>
         public bool TrySetCustomRatios(float[] ratios)
         {
-            if (ratios == null)
-            {
-                return false;
-            }
-
-            int count = ratios.Length;
-            if (count == 0 || MaximumModeCount < count)
-            {
-                return false;
-            }
-
-            foreach (float ratio in ratios)
-            {
-                if (!AudioMath.IsFinite(ratio) || ratio <= 0f)
-                {
-                    return false;
-                }
-            }
-
-            double maxExtrapolated = ratios[count - 1] * (1d + (0.25d * (MaximumModeCount - count)));
-            if (float.MaxValue < maxExtrapolated)
-            {
-                return false;
-            }
-
-            Array.Copy(ratios, 0, _customRatios, 0, count);
-            _customRatioCount = count;
-            _useCustomRatios = true;
-            _coefficientsDirty = true;
-            return true;
+            return _modes.TrySetCustomRatios(ratios);
         }
 
         /// <summary>Reverts from custom ratios back to the selected <see cref="RatioSet"/>.</summary>
         public void ClearCustomRatios()
         {
-            _useCustomRatios = false;
-            _coefficientsDirty = true;
+            _modes.ClearCustomRatios();
         }
 
         /// <summary>Copies the active partial ratios into <paramref name="destination"/> and returns the number written.</summary>
         public int CopyModeRatios(float[] destination)
         {
-            if (destination == null || destination.Length == 0)
-            {
-                return 0;
-            }
-
-            int count = Math.Min(_modeCount, destination.Length);
-            for (int mode = 0; mode < count; ++mode)
-            {
-                destination[mode] = GetRatio(mode);
-            }
-
-            return count;
+            return _modes.CopyRatios(destination);
         }
 
         public override void Trigger(int sampleOffset)
@@ -334,11 +194,7 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            if (_coefficientsDirty)
-            {
-                RebuildCoefficients();
-            }
-
+            UpdateModes();
             int frames = count / channels;
             if (!_active && _pendingTriggerFrames < 0)
             {
@@ -346,7 +202,7 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            int modeCount = _modeCount;
+            int modeCount = _modes.ModeCount;
             double[] modeA = _modeA;
             double[] modeB = _modeB;
             double[] modeGain = _modeGain;
@@ -447,56 +303,13 @@ namespace WallstopStudios.DxAudio
         {
             _sampleRate = sampleRate;
             _channels = channels;
-            _coefficientsDirty = true;
-            RebuildCoefficients();
+            UpdateModes();
             Reset();
         }
 
         protected override void OnSeedChanged(ulong seed)
         {
             _rng.Reset(seed);
-        }
-
-        internal float GetRatio(int mode)
-        {
-            if (_useCustomRatios)
-            {
-                if (mode < _customRatioCount)
-                {
-                    return _customRatios[mode];
-                }
-
-                return _customRatios[_customRatioCount - 1] * (1f + (0.25f * (mode - _customRatioCount + 1)));
-            }
-
-            switch (_ratioSet)
-            {
-                case DspResonatorRatioSet.Stretched:
-                {
-                    double k = mode + 1;
-                    return (float)(k * Math.Sqrt(1d + (StretchedInharmonicity * ((k * k) - 1d))));
-                }
-
-                case DspResonatorRatioSet.Metal:
-                {
-                    return MetalRatios[mode];
-                }
-
-                case DspResonatorRatioSet.Wood:
-                {
-                    return WoodRatios[mode];
-                }
-
-                case DspResonatorRatioSet.Glass:
-                {
-                    return GlassRatios[mode];
-                }
-
-                default:
-                {
-                    return mode + 1;
-                }
-            }
         }
 
         private void HandleTriggerParameter(float value)
@@ -549,68 +362,47 @@ namespace WallstopStudios.DxAudio
             _active = false;
         }
 
-        private void RebuildCoefficients()
+        /// <summary>Turns the settings into the gains of the loop, after a change of a setting or the sample rate.</summary>
+        private void UpdateModes()
         {
-            _coefficientsDirty = false;
-            if (_sampleRate <= 0)
+            if (!_modes.TryUpdate(_sampleRate, out DspModes.Mode[] modes))
             {
                 return;
             }
 
-            int modeCount = _modeCount;
-            double maxModeHz = _sampleRate * 0.45d;
             double weightSum = 0d;
-            double tiltExponent = _brightnessTilt - 0.5d;
-            double spreadDenominator = Math.Max(1, modeCount - 1);
-
-            for (int mode = 0; mode < modeCount; ++mode)
+            for (int index = 0; index < MaximumModeCount; ++index)
             {
-                double ratio = GetRatio(mode);
-                double frequencyHz = _baseFrequencyHz * ratio;
-                if (frequencyHz <= 0d || maxModeHz <= frequencyHz)
+                DspModes.Mode mode = modes[index];
+                if (mode.Weight == 0d)
                 {
-                    _modeA[mode] = 0d;
-                    _modeB[mode] = 0d;
-                    _modeGain[mode] = 0d;
-                    _modeEnergyScale[mode] = 0d;
-                    _modeX[mode] = 0d;
-                    _modeY[mode] = 0d;
+                    _modeA[index] = 0d;
+                    _modeB[index] = 0d;
+                    _modeGain[index] = 0d;
+                    _modeEnergyScale[index] = 0d;
+                    _modeX[index] = 0d;
+                    _modeY[index] = 0d;
                     continue;
                 }
 
-                double normalizedIndex = mode / spreadDenominator;
-                double t60 = _decaySeconds / (1d + (3d * _dampingSpread * normalizedIndex));
-
-                double decayCoeff = Math.Exp(LogThousandth / (t60 * _sampleRate));
-                double omega = (2d * Math.PI * frequencyHz) / _sampleRate;
-                _modeA[mode] = decayCoeff * Math.Cos(omega);
-                _modeB[mode] = decayCoeff * Math.Sin(omega);
+                double decayCoeff = Math.Exp(mode.LogDecay);
+                _modeA[index] = decayCoeff * Math.Cos(mode.Turn);
+                _modeB[index] = decayCoeff * Math.Sin(mode.Turn);
 
                 // Normalize by |1 - exp(-j*omega)| = 2*sin(omega/2) so first-difference output preserves spectral tilt.
-                double diffGain = 2d * Math.Sin(0.5d * omega);
-                _modeEnergyScale[mode] = diffGain * diffGain;
-                double weight = Math.Pow(ratio, tiltExponent);
-                _modeGain[mode] = weight / diffGain;
-                weightSum += weight;
+                double diffGain = 2d * Math.Sin(0.5d * mode.Turn);
+                _modeEnergyScale[index] = diffGain * diffGain;
+                _modeGain[index] = mode.Weight / diffGain;
+                weightSum += mode.Weight;
             }
 
             if (0d < weightSum)
             {
                 double scale = 0.85d / weightSum;
-                for (int mode = 0; mode < modeCount; ++mode)
+                for (int index = 0; index < MaximumModeCount; ++index)
                 {
-                    _modeGain[mode] *= scale;
+                    _modeGain[index] *= scale;
                 }
-            }
-
-            for (int mode = modeCount; mode < MaximumModeCount; ++mode)
-            {
-                _modeA[mode] = 0d;
-                _modeB[mode] = 0d;
-                _modeGain[mode] = 0d;
-                _modeEnergyScale[mode] = 0d;
-                _modeX[mode] = 0d;
-                _modeY[mode] = 0d;
             }
         }
     }

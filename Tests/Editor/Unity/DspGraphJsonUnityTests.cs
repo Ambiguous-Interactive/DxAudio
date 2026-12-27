@@ -240,6 +240,19 @@ namespace WallstopStudios.DxAudio.Tests
             }
         }
 
+        [TestCase("", "\"type\": \"source.resonator-bank\", \"properties\": {\"customRatios\": [1, 2.5]}", "DspResonatorBankAsset")]
+        [TestCase("a", "\"type\": \"chain\", \"effects\": [{\"type\": \"effect.resonator\", \"properties\": {\"customRatios\": [1, 2.5]}}]", "DspResonatorFilterAsset")]
+        public void AnImportRefusesCustomRatiosThatTheAssetCannotHold(string inputNode, string node, string assetName)
+        {
+            string json =
+                $"{{\"format\": \"dxaudio-graph\", \"version\": 1, \"name\": \"g\", \"inputNode\": \"{inputNode}\", \"outputNode\": \"a\", \"nodes\": [{{\"name\": \"a\", {node}}}], \"edges\": []}}";
+            Assert.That(DspGraphJsonEditor.TryImport(json, out DspGraphAsset asset, out IReadOnlyList<DspGraphJsonError> errors), Is.False);
+            Assert.That(asset == null);
+            Assert.That(errors.Count, Is.EqualTo(1));
+            Assert.That(errors[0].NodeName, Is.EqualTo("a"));
+            Assert.That(errors[0].Reason, Does.Contain("customRatios").And.Contain(assetName));
+        }
+
         [Test]
         public void ImportIntoTargetRefusesInvalidJsonWithoutModifyingTarget()
         {

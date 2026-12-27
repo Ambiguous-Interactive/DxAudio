@@ -620,7 +620,6 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(entry.TryGetProperty("unit", out _), Is.False);
             bool isNumber = string.Equals(Text(entry, "items"), "number", StringComparison.Ordinal);
             Assert.That(isNumber || string.Equals(Text(entry, "items"), "object", StringComparison.Ordinal), Is.True);
-            DspJsonValue item = isNumber ? DspJsonValue.FromFloat(0.5f) : Get(entry, "default").ArrayItems[0];
             Assert.That(Get(entry, "minItems").TryGetInt32(out int minimum), Is.True);
             Assert.That(Get(entry, "maxItems").TryGetInt32(out int maximum), Is.True);
             Assert.That(minimum, Is.EqualTo(1));
@@ -630,19 +629,19 @@ namespace WallstopStudios.DxAudio.Tests
                 DspJsonValue list = DspJsonValue.Array();
                 for (int index = 0; index < count; ++index)
                 {
-                    list.Add(item);
+                    list.Add(isNumber ? DspJsonValue.FromFloat((index + 1) / 128f) : Get(entry, "default").ArrayItems[0]);
                 }
 
                 bool isAccepted = TryRoundTrip(typeId, Only(key, list), out DspJsonValue exported, out string reason);
                 Assert.That(isAccepted, Is.EqualTo(minimum <= count && count <= maximum), $"{count} items");
                 if (isAccepted)
                 {
-                    // A resonator bank extends a short list to its mode count, so the two lengths can differ.
-                    Assert.That(Get(exported, key).ArrayItems, Is.Not.Empty);
+                    Assert.That(Get(exported, key).ToFormattedJson(), Is.EqualTo(list.ToFormattedJson()));
                 }
                 else
                 {
-                    Assert.That(reason, Is.EqualTo($"Property \"{key}\" must contain {minimum} to {maximum} {Text(entry, "description")}."));
+                    string place = Find(typeId).IsEffect ? "effects[0]: " : string.Empty;
+                    Assert.That(reason, Is.EqualTo($"{place}Property \"{key}\" must contain {minimum} to {maximum} {Text(entry, "description")}."));
                 }
             }
         }
@@ -1012,6 +1011,7 @@ namespace WallstopStudios.DxAudio.Tests
 
         [TestCase("effect.chorus", "rateHertz", "Hz")]
         [TestCase("effect.distortion", "toneHz", "Hz")]
+        [TestCase("effect.resonator", "baseFrequencyHz", "Hz")]
         [TestCase("effect.reverb", "decaySeconds", "s")]
         [TestCase("effect.reverb", "crossoverHz", "Hz")]
         [TestCase("effect.limiter", "ceilingDecibels", "dB")]
@@ -1022,6 +1022,7 @@ namespace WallstopStudios.DxAudio.Tests
         [TestCase("source.step-sequencer", "gatePulseFrames", "frames")]
         [TestCase("source.lfo", "beatsPerCycle", "beats")]
         [TestCase("source.fm-bell", "modulationIndex", "rad")]
+        [TestCase("effect.resonator", "mix", null)]
         [TestCase("effect.reverb", "wetLevel", null)]
         [TestCase("effect.limiter", "ceiling", null)]
         public void ASettingHasTheUnitThatItsKeyOrItsParameterNames(string typeId, string key, string expected)

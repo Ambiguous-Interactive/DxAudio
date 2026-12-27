@@ -504,6 +504,25 @@ namespace WallstopStudios.DxAudio.Tests
                 "RoundTripEffectPitchShifter"
             );
             yield return new TestCaseData(
+                "effect.resonator",
+                (Func<DspEffect>)(
+                    () =>
+                    {
+                        DspResonatorFilter resonator = new()
+                        {
+                            ModeCount = 4,
+                            BaseFrequencyHz = 310f,
+                            DecaySeconds = 0.35f,
+                            BrightnessTilt = -0.25f,
+                            DampingSpread = 0.4f,
+                            Mix = 0.8f,
+                        };
+                        resonator.TrySetCustomRatios(new float[] { 1f, 1.53f, 2.31f, 3.17f });
+                        return resonator;
+                    }
+                )
+            ).SetName("RoundTripEffectResonatorCustomRatios");
+            yield return new TestCaseData(
                 "effect.reverb",
                 (Func<DspEffect>)(
                     () =>

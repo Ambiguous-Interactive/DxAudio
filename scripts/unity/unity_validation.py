@@ -958,14 +958,14 @@ PAIRED_PROBES = {
     "no-integration": (
         "!DxAudioAllocationIntegration",
         {
-            "PlayingACueWithAChainDoesNotAllocate": 8,
+            "PlayingACueWithAChainDoesNotAllocate": 9,
             "RenderingANoiseGateThroughOpenAndCloseDoesNotAllocate": 1,
         },
     ),
     "integration": (
         "!DxAudioAllocationBase",
         {
-            "PlayingACueWithAGraphDoesNotAllocate": 6,
+            "PlayingACueWithAGraphDoesNotAllocate": 7,
             "PlayingACueOnAFullPoolDoesNotAllocate": 2,
             "RenderingAMixBusBlockDoesNotAllocate": 1,
             "AListenerPeakTapDoesNotAllocate": 4,
