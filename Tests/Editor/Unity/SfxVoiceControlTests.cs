@@ -880,6 +880,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     case 13UL when random.NextUInt64() % 32UL == 0UL:
                         player.Library = library;
                         break;
+                    case 14UL:
+                        _ = player.TrySeekFromStart(any, Tick);
+                        break;
                     default:
                         player.Tick(Tick);
                         break;

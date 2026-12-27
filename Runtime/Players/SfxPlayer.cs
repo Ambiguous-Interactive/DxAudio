@@ -87,6 +87,7 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// A play ends when its sound finishes or stops, or when another cue takes its voice. The player reports it in its next update, so a
         /// handler can play and stop sounds. A loop that fades out ends when it is silent, and a driven loop does not end between its passes.
+        /// A destroyed player reports nothing more.
         /// Compare a loop with <see cref="SfxLoopHandle.ToVoiceHandle"/>.
         /// </remarks>
         public event Action<SfxVoiceHandle, SfxCue> VoiceStopped;
@@ -629,7 +630,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Reads where a play is, in the seconds that <see cref="TrySeekFromStart"/> takes, so a seek can return there.</summary>
         /// <remarks>The time counts from the take's starting offset at the current pitch, also during a pause. A continuous loop counts from zero again in each pass.</remarks>
-        /// <returns>False for a play that has ended and for a driven loop between passes.</returns>
+        /// <returns>False for a play that has ended, and for a driven loop that is between passes or was paused before its first sample.</returns>
         public bool TryGetPlaybackTime(in SfxVoiceHandle handle, out float seconds)
         {
             if (OwnsPlay(handle))
@@ -2151,16 +2152,6 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Keeps the end of the play on this voice for the handlers of <see cref="VoiceStopped"/>.</summary>
-        private void NoteStop(int index)
-        {
-            ref VoicePlayback active = ref _plays[index];
-            if (VoiceStopped != null && active.issued != 0)
-            {
-                _stoppedPlays.Enqueue((new SfxLoopHandle(index, active.issued).ToVoiceHandle(), active.cue));
-            }
-        }
-
         private void Animate(ref VoicePlayback active)
         {
             if (!active.animated)
@@ -2241,12 +2232,16 @@ namespace WallstopStudios.DxAudio
             ReleaseVoiceDspSlots(index);
         }
 
-        /// <summary>Ends the play on this voice. Its source and its effects stay as they are.</summary>
+        /// <summary>Ends the play on this voice, if it has one, and keeps its report. Its source and its effects stay as they are.</summary>
         private void ForgetPlay(int index)
         {
             ref VoicePlayback active = ref _plays[index];
+            if (VoiceStopped != null && active.issued != 0)
+            {
+                _stoppedPlays.Enqueue((new SfxLoopHandle(index, active.issued).ToVoiceHandle(), active.cue));
+            }
+
             ReleaseHold(index);
-            NoteStop(index);
             EndAnimation(ref active);
             active.ResetTransient();
         }
@@ -2447,9 +2442,10 @@ namespace WallstopStudios.DxAudio
 
         private void ResetPool(int count, bool clearWarmClips)
         {
+            // First, because a callback of the teardown can still ask for one of these plays.
             for (int index = 0; index < _plays.Length; ++index)
             {
-                NoteStop(index);
+                ForgetPlay(index);
             }
 
             DetachAllExternalDspSlots();

@@ -246,7 +246,8 @@ public sealed class SpeechQueue : MonoBehaviour
 
 The player reports an end in its next `Update`, after it moves its fades, so a handler can play and stop sounds. An end that a
 handler causes is reported in the update after that. Compare a loop with `SfxLoopHandle.ToVoiceHandle()`. A driven loop does not
-end between its passes. While the player is disabled, it keeps its reports for the next update.
+end between its passes. While the player is disabled, it keeps its reports for the next update. A destroyed player
+reports nothing more.
 
 ### Choose the take and the effects of one play
 

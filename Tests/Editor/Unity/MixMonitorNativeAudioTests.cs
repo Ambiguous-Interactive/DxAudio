@@ -337,6 +337,17 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             }
 
+            IEnumerator RenderFrames(int frames)
+            {
+                loudest = 0f;
+                for (int frame = 0; frame < frames; ++frame)
+                {
+                    yield return null;
+                    loudest = Math.Max(loudest, RenderPeak(layout.Channels, out _));
+                    sfx.Tick(1f / Time.captureFramerate);
+                }
+            }
+
             Assert.That(sfx.TryPlay(shot, out SfxVoiceHandle first), Is.True);
             yield return Render(45, first);
             Assert.That(loudest, Is.GreaterThan(0.1f));
@@ -369,6 +380,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(ends, Is.EqualTo(2));
             Assert.That(ended, Is.EqualTo(sought));
             float level = loudest;
+            Assert.That(sfx.TrySetPaused(play, true), Is.True, "a loop that sounds can pause");
+            yield return RenderFrames(1);
+            Assert.That(sfx.TryGetPlaybackTime(play, out float held), Is.True, "a paused loop has a time");
+            yield return RenderFrames(15);
+            Assert.That(loudest, Is.LessThan(0.001f), "a paused loop is silent");
+            Assert.That(sfx.TryGetPlaybackTime(play, out float after), Is.True, "a paused loop keeps its time");
+            Assert.That(after, Is.EqualTo(held), "a pause holds the playhead");
+            Assert.That(sfx.TrySetPaused(play, false), Is.True, "a paused loop can go on");
+            yield return Render(3, play);
+            Assert.That(loudest, Is.GreaterThan(0.5f * level), "the loop goes on after the pause");
             Assert.That(sfx.StopLoop(loop, 0.5f, MusicEase.Linear), Is.True);
             yield return Render(45, play);
             Assert.That(sfx.IsPlaying(play), Is.False, "the fade ends the loop");
@@ -377,6 +398,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             TestContext.Out.WriteLine($"Held loop output peak {level:F6} faded from {loudest:F6} to {last:F6} in its last audible frame.");
             Assert.That(loudest, Is.GreaterThan(0.5f * level), "the fade starts at the level of the loop");
             Assert.That(last, Is.LessThan(0.25f * level), "the source stops after the sound has faded, not at its full level");
+
+            Assert.That(sfx.TryPlay(shot, SfxPlayOptions.Default.WithDelaySeconds(0.2f), out SfxVoiceHandle waiting), Is.True);
+            Assert.That(sfx.TrySetPaused(waiting, true), Is.True, "a sound can pause before its start");
+            yield return RenderFrames(15);
+            Assert.That(loudest, Is.LessThan(0.001f), "a sound that was paused before its start stays silent past it");
+            Assert.That(sfx.TryGetPlaybackTime(waiting, out float unheard), Is.True, "it has a time before its first sample");
+            Assert.That(unheard, Is.Zero, "nothing of it has played");
+            Assert.That(sfx.TrySetPaused(waiting, false), Is.True, "it can go on");
+            yield return RenderFrames(20);
+            Assert.That(loudest, Is.GreaterThan(0.1f), "it sounds after the pause");
+            Assert.That(ends, Is.EqualTo(4), "and then it ends");
+            Assert.That(ended, Is.EqualTo(waiting), "with its own report");
         }
 
         private static AudioClip CreateStereoTone(MadeObjects made)
