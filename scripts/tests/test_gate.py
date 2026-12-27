@@ -1289,7 +1289,7 @@ def case_fast_check_steps_run_the_gate_ladder(python: str) -> None:
         [
             "import fast_check",
             "plan = fast_check.FastCheckPlan(",
-            "    repo_root=gate.REPO_ROOT, base_sha='0' * 40, csharp=('Runtime/A.cs',), markdown=('README.md',),",
+            "    repo_root=gate.REPO_ROOT, base_sha='0' * 40, csharp=('Runtime/A.cs',), csharp_sources=True, markdown=('README.md',),",
             "    docs=True, harness=True, packaging=True, assembly_warnings=True, playmode_sources=True,"
             "    release_surface=True, line_endings=True,",
             "    self_tests_all=True, self_test_names=())",

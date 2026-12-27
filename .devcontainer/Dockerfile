@@ -48,6 +48,9 @@ RUN set -eux; \
         # Claude Code Linux sandbox support
         bubblewrap \
         socat \
+        # Mono, which the DSP instruction build compiles against (#497)
+        mono-runtime \
+        libmono-system-core4.0-cil \
         # Python for uvx-launched MCP servers (fetch, git)
         python3 \
         python3-venv \

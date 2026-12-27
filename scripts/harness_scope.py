@@ -51,6 +51,7 @@ SURFACE_FILES: Tuple[str, ...] = (
     ".mcp.json",
     ".env.local.example",
     ".net-tests/run_cross_platform_tiers.py",
+    ".net-tests/DspInstructions/check_dsp_instructions.py",
 )
 
 # Which self-test files verify which tooling subject. A change outside every
@@ -167,6 +168,7 @@ SUBJECTS_BY_PATH: Dict[str, Tuple[str, ...]] = {
     ".github/workflows/ci.yml": ("test_gate.py", "test_release_secrets.py"),
     ".github/workflows/cross-platform-tier-tests.yml": ("test_cross_platform_tiers.py", "test_release_secrets.py"),
     ".net-tests/run_cross_platform_tiers.py": ("test_cross_platform_tiers.py",),
+    ".net-tests/DspInstructions/check_dsp_instructions.py": ("test_dsp_instructions.py",),
     "scripts/tests/test_cross_platform_tiers.py.meta": ("test_cross_platform_tiers.py",),
     "pyproject.toml": ("test_gate.py",),
     "uv.lock": ("test_gate.py",),

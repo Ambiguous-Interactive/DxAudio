@@ -290,6 +290,7 @@ namespace WallstopStudios.UnityHelpers.Core.Random
                     }
 
                     StructDefaults.Check(tree, model, findings, kept);
+                    UntypedIndexes.Check(tree, model, findings);
                 }
 
                 if (symbols.Contains("UNITY_5_3_OR_NEWER", StringComparer.Ordinal))
@@ -315,7 +316,8 @@ namespace WallstopStudios.UnityHelpers.Core.Random
             Console.WriteLine(
                 $"Checked {paths.Length} files: no null test on a type parameter that can be a struct, no default that rule 18 replaces, "
                     + "no 64-bit Interlocked on a player path, no unguarded float-to-integer cast, no hash code made outside DxAudioHashCode, "
-                    + "no struct comparison without typed equality, no doc link from a member users can reach to one they cannot, no second public asset factory, and no finding from the analyzers Unity loads."
+                    + "no struct comparison without typed equality, no doc link from a member users can reach to one they cannot, no second public asset factory, "
+                    + "no index access that Unity 2021.3 gives no type, and no finding from the analyzers Unity loads."
             );
             return 0;
         }

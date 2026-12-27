@@ -1,5 +1,6 @@
 namespace WallstopStudios.DxAudio.Tests.Editor.Controls
 {
+    using System.Collections.Generic;
     using NUnit.Framework;
     using UnityEngine;
 
@@ -26,6 +27,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor.Controls
         {
             GameObject owner = null;
             Assert.IsNull(owner); // flagged: WUH004
+        }
+
+        // The compiler of Unity 2021.3 gives analyzers no type for values[^1] of a list, and one of them throws on that (#589). An array is fine.
+        [Test]
+        public void AnAnalyzerThatThrowsIsNamedWithItsLine()
+        {
+            List<int> values = new() { 1, 2 };
+            int[] copy = values.ToArray();
+            Assert.That(copy[^1], Is.EqualTo(2));
+            Assert.That(values[^1], Is.EqualTo(2)); // flagged: analyzer-exception, untyped-index
+            int last = values[^1]; // flagged: untyped-index
+            int? maybe = values?[^1]; // flagged: untyped-index
+            Assert.That(maybe, Is.EqualTo(last));
+
+            // Roslyn's report repeats this text, which looks like a place, before the real place.
+            Assert.That("]@[0..1) (0,0)-("[^last], Is.EqualTo('(')); // flagged: analyzer-exception, untyped-index
         }
     }
 }

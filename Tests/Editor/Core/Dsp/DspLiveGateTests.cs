@@ -575,10 +575,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(first.Log, Is.EqualTo(key[0] == '1' ? Array.Empty<float>() : new[] { 0f, 1f }));
             Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value, bool isGate)> kept), Is.True);
             Assert.That(kept.Count, Is.EqualTo(key[0] == '1' ? 1 : 2));
-            Assert.That(kept[^1], Is.EqualTo(("rack", 1, "gate", 1f, true)));
+            Assert.That(kept[kept.Count - 1], Is.EqualTo(("rack", 1, "gate", 1f, true)));
             Assert.That(producer.TryScheduleParameter(producer.NextSchedulableFrame + 4_800, new("rack", "1.gate"), 0f), Is.True);
             Assert.That(producer.Renderer.TryCaptureParameterChanges(out kept), Is.True);
-            Assert.That(kept[^1], Is.EqualTo(("rack", 1, "gate", 0f, true)), "a new timeline loses the close");
+            Assert.That(kept[kept.Count - 1], Is.EqualTo(("rack", 1, "gate", 0f, true)), "a new timeline loses the close");
             Assert.That(kept[0].value, Is.EqualTo(key[0] == '1' ? 0f : 1f), "the close is for the second effect only");
         }
 

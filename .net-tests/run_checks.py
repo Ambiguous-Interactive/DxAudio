@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent
 COMPATIBILITY = Path("Compatibility/DxAudio.Core.Compatibility.csproj")
 TESTS = Path("DxAudio.Tests.csproj")
 CATALOG = Path("Catalog/DxAudio.AnalyzerCatalog.csproj")
+INSTRUCTIONS = Path("DspInstructions/check_dsp_instructions.py")
 CONTROLS = ROOT / "Catalog" / "Controls"
 RUN_CATALOG = ("run", "--project", str(CATALOG), "-c", "Release", "--no-restore", "--")
 FINDING = re.compile(r"^([^:\s]+\.cs:\d+):\d+: \[([A-Za-z0-9-]+)\] ")
@@ -346,6 +347,13 @@ def check_sources(environment: dict[str, str] | None, analyzers: Path) -> None:
         run_dotnet(str(ROOT.parent), str(sources), *unity)
 
 
+def check_instruction_build() -> None:
+    """Compile the build that CI's instruction check profiles, where Mono's references exist (#497)."""
+    subprocess.run(  # noqa: S603 - fixed Python script and argument vector.
+        [sys.executable, str(INSTRUCTIONS)], cwd=ROOT, check=True
+    )
+
+
 def allocation_tests() -> str:
     """Selects each test class that counts allocations, from its source, so a new one needs no entry here."""
     sources = [*ROOT.glob("*Tests.cs"), *(ROOT.parent / "Tests/Editor/Core").rglob("*Tests.cs")]
@@ -399,6 +407,7 @@ def run_checks(*, test_only: bool, inventory: bool, scratch: Path | None = None)
         return int(bool(failures))
 
     if not test_only:
+        check_instruction_build()
         run_dotnet("restore", str(CATALOG), "--locked-mode", "-warnaserror")
         prepare_analyzers(analyzers)
         run_dotnet(
@@ -441,12 +450,13 @@ def main() -> int:
     parser.add_argument(
         "--source-checks",
         action="store_true",
-        help="run only the Roslyn source checks and their control",
+        help="run only the Roslyn source checks with their control, and the DSP instruction build",
     )
     options = parser.parse_args()
     if options.source_checks:
         if options.test_only or options.inventory or options.clean:
             parser.error("--source-checks runs alone")
+        check_instruction_build()
         dotnet("restore", str(CATALOG), "--locked-mode", "-warnaserror")
         analyzers = ROOT.parent / ".artifacts" / "analyzers"
         prepare_analyzers(analyzers)
