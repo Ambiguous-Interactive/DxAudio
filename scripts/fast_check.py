@@ -100,6 +100,7 @@ class FastCheckPlan:
     repo_root: Path
     base_sha: str
     csharp: Tuple[str, ...]
+    csharp_sources: bool
     markdown: Tuple[str, ...]
     docs: bool
     harness: bool
@@ -127,6 +128,8 @@ def build_plan(repo_root: Path, base_sha: str) -> FastCheckPlan:
         repo_root=repo_root,
         base_sha=base_sha,
         csharp=tuple(path for path in existing if path.endswith(".cs")),
+        # The Roslyn checks and the DSP instruction build read the whole tree, so a deleted file can fail them too (#497).
+        csharp_sources=any(path.endswith(".cs") for path in changed),
         markdown=tuple(path for path in existing if path.endswith(".md")),
         # The docs lint resolves relative links and sample scene GUIDs. A
         # Markdown or scene edit can break a link or a reference, and a script
@@ -169,6 +172,7 @@ def plan_document(plan: FastCheckPlan) -> Dict[str, object]:
         "repo_root": str(plan.repo_root),
         "base_sha": plan.base_sha,
         "csharp": list(plan.csharp),
+        "csharp_sources": plan.csharp_sources,
         "markdown": list(plan.markdown),
         "docs": plan.docs,
         "harness": plan.harness,
@@ -205,9 +209,11 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
     after_csharp = ("csharp.format",) if plan.csharp else ()
     after_markdown = ("markdown.format",) if plan.markdown else ()
 
-    if plan.csharp:
+    if plan.csharp_sources:
         # A stale SDK first on PATH fails CSharpier without naming the SDK, so this check names it first (#244).
         quick.append(CheckStep("csharp.sdk", "pinned .NET SDK", (*_PYTHON_LAUNCHER, "scripts/dotnet_sdk_check.py")))
+
+    if plan.csharp:
         quick.append(
             CheckStep(
                 "csharp.format",
@@ -231,6 +237,8 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
             quick.append(
                 CheckStep(name, name, (*_PYTHON_LAUNCHER, script, "--paths", *plan.csharp), after_csharp)
             )
+
+    if plan.csharp_sources:
         # The Roslyn source checks need types: a null test needs its type
         # parameter's constraints (#240), a default needs the type it makes
         # (#271), and player 64-bit Interlocked needs overload types and
@@ -241,7 +249,7 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
                 "csharp.source-checks",
                 "Roslyn source checks",
                 (*_PYTHON_LAUNCHER, ".net-tests/run_checks.py", "--source-checks"),
-                after_csharp,
+                ("csharp.sdk", *after_csharp),
             )
         )
 

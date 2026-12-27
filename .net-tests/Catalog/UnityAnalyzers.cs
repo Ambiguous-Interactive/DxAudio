@@ -89,9 +89,9 @@ namespace WallstopStudios.DxAudio.Tooling
         // A type name that an analyzer holds as a string is one its rules look up.
         private static readonly Regex UnityName = new(@"^Unity(Engine|Editor)(\.[A-Za-z_][A-Za-z0-9_]*)+$", RegexOptions.CultureInvariant);
 
-        // Only the text of Roslyn's report names the place that an analyzer failed on. The start of the code comes first, and can look like a place.
+        // Only the text of Roslyn's report names the place that an analyzer failed on. The start of the code comes before it and can look like a place, so the last one counts.
         private static readonly Regex FailedOn = new(
-            @"SyntaxTree: (?<path>.+?)\r?\nSyntaxNode: [\s\S]*?\]@\[\d+\.\.\d+\) \((?<line>\d+),(?<column>\d+)\)-\(",
+            @"SyntaxTree: (?<path>.+?)\r?\nSyntaxNode: [\s\S]*\]@\[\d+\.\.\d+\) \((?<line>\d+),(?<column>\d+)\)-\(",
             RegexOptions.CultureInvariant
         );
 

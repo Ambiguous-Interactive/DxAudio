@@ -42,7 +42,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor.Controls
             Assert.That(maybe, Is.EqualTo(last));
 
             // Roslyn's report repeats this text, which looks like a place, before the real place.
-            Assert.That("(1,2)-(3,4)"[^last], Is.EqualTo('4')); // flagged: analyzer-exception, untyped-index
+            Assert.That("]@[0..1) (0,0)-("[^last], Is.EqualTo('(')); // flagged: analyzer-exception, untyped-index
         }
     }
 }

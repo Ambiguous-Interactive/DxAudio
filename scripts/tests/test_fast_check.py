@@ -161,6 +161,7 @@ def case_plan_ignores_docs_only_trees(python: str) -> None:
         assert_true(not plan["harness"], "a docs-only tree must skip the harness group")
         assert_true(not plan["packaging"], "a docs-only tree must skip the packaging group")
         assert_true(len(plan["csharp"]) == 0, "a docs-only tree must list no C# files")
+        assert_true(not plan["csharp_sources"], "a docs-only tree must not select the C# checks")
         assert_true(not plan["assembly_warnings"], "a docs-only tree must not plan the assembly warning group")
     finally:
         remove_temp_root(repo)
@@ -248,6 +249,7 @@ def case_plan_excludes_working_tree_deletions_from_format_groups(python: str) ->
         (repo / "docs/guide.md").unlink()
         plan = invoke_fast_check_plan(repo, python)
         assert_true(len(plan["csharp"]) == 0, "a deleted C# file must not be a format target")
+        assert_true(plan["csharp_sources"], "a deleted C# file must still select the checks of the whole tree")
         assert_true(len(plan["markdown"]) == 0, "a deleted Markdown file must not be a format target")
         assert_true(plan["packaging"], "a deleted Runtime file must still plan packaging")
     finally:
@@ -327,10 +329,11 @@ def case_readers_wait_for_scheduled_formatters() -> None:
 
     # A workflow or assembly change can select a reader without selecting
     # either formatter. Exercise both, each alone and neither (#485).
-    for csharp in (("Runtime/A.cs", "Tests/PlayMode/B.cs"), ()):
+    # The second case only deletes C#: there is no file to format, but the checks of the whole tree run.
+    for csharp, csharp_sources in ((("Runtime/A.cs", "Tests/PlayMode/B.cs"), True), ((), True), ((), False)):
         for markdown in (("README.md", "CHANGELOG.md", ".llm/references/RELEASING.md"), ()):
             plan = fast_check.FastCheckPlan(
-                repo_root=REPO_ROOT, base_sha="HEAD", csharp=csharp, markdown=markdown,
+                repo_root=REPO_ROOT, base_sha="HEAD", csharp=csharp, csharp_sources=csharp_sources, markdown=markdown,
                 docs=True, harness=True, packaging=True, assembly_warnings=True, playmode_sources=True,
                 release_surface=True, line_endings=True, self_tests_all=True, self_test_names=(),
             )
@@ -349,12 +352,15 @@ def case_readers_wait_for_scheduled_formatters() -> None:
             }
             if csharp:
                 expected["csharp.format"] = {"csharp.sdk"}
-                expected["csharp.source-checks"] = cs
+            if csharp_sources:
+                expected["csharp.source-checks"] = {"csharp.sdk"} | cs
             if markdown:
                 expected["markdown.format"] = set()
                 expected["markdown.changelog"] = md
             actual = {step.name: set(step.after) for step in quick if step.name in expected}
             assert_true(actual == expected, f"expected dependencies {expected}, got {actual}")
+            checked = "csharp.source-checks" in {step.name for step in quick}
+            assert_true(checked == csharp_sources, f"source checks scheduled: {checked}, for C# changes: {csharp_sources}")
 
 
 # A fast-check step inherits a closed stdin so a tool that reads stdin never
@@ -437,7 +443,7 @@ def case_step_stops_a_hung_grandchild_at_its_time_limit(python: str) -> None:
             "import fast_check, process_tree",
             "process_tree.STOP_GRACE_SECONDS = 0.3",
             "plan = fast_check.FastCheckPlan(",
-            f"    repo_root=pathlib.Path({str(temp_root)!r}), base_sha='0' * 40, csharp=('Runtime/A.cs',), markdown=('README.md',),",
+            f"    repo_root=pathlib.Path({str(temp_root)!r}), base_sha='0' * 40, csharp=('Runtime/A.cs',), csharp_sources=True, markdown=('README.md',),",
             "    docs=True, harness=True, packaging=True, assembly_warnings=True, playmode_sources=True,",
             "    release_surface=True, line_endings=True, self_tests_all=True, self_test_names=())",
             "quick, tests = fast_check.build_steps(plan)",
