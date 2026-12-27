@@ -1344,8 +1344,8 @@ namespace WallstopStudios.DxAudio
                     && VoiceClip.CanStart(play.Clip);
                 if (resolved && !_rebuildPending && IsUsable(voice))
                 {
-                    // A stopped or fading sound cannot resume, even if a cold effect cancels its replacement. No effect finds its play.
-                    bool stops = interrupts || _plays[index].paused || _plays[index].ending;
+                    // The sound that had this voice cannot resume, even if a cold effect cancels its replacement. No effect finds its play.
+                    bool stops = interrupts || _plays[index].issued != 0;
                     ForgetPlay(index);
                     if (stops)
                     {

@@ -395,23 +395,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.isPlaying, Is.False, "a loop that no longer has an owner never ends");
         }
 
-        [Test]
-        public void ALoopThatFadesOutStopsWhenTheNextSoundCannotStart()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ASoundThatLosesItsVoiceStaysSilentWhenTheNextOneCannotStart(bool loop)
         {
             using MadeObjects made = new();
-            SfxCue hum = Cue(made, "hum", loop: true);
+            SfxCue hum = Cue(made, "hum", loop);
             DspChainAsset broken = made.Track(DspChainAsset.Create(new(made.Track(ScriptableObject.CreateInstance<BrokenEffect>()))));
             SfxCue tap = Cue(made, "tap");
             SfxPlayer player = Player(made, SfxLibrary.Create(new(hum, tap) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
-            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
-            Assert.That(player.StopLoop(loop, 4f * Tick), Is.True);
-            AudioSource voice = Voice(player, loop.ToVoiceHandle());
+            SfxLoopHandle held = new();
+            SfxVoiceHandle play = SfxVoiceHandle.Invalid;
+            Assert.That(loop ? player.TryPlayLooping(hum, out held) : player.TryPlay(hum, out play), Is.True);
+            play = loop ? held.ToVoiceHandle() : play;
+            Assert.That(!loop || player.StopLoop(held, 4f * Tick), Is.True);
+
+            // A pause behind the player's back makes the voice look idle.
+            AudioSource voice = Voice(player, play);
             voice.timeSamples = ClipRate;
             voice.Pause();
             SfxPlayOptions options = SfxPlayOptions.Default.WithChain(broken).WithChainMode(SfxDspOverrideMode.ReplaceCue);
             Assert.That(() => player.Play(tap, options), Throws.InvalidOperationException);
             voice.UnPause();
-            Assert.That(voice.isPlaying, Is.False, "the loop has no owner any more");
+            Assert.That(player.Stop(play), Is.False);
+            Assert.That(voice.isPlaying, Is.False, "it has no owner any more");
         }
 
         [TestCase(0f, 0f)]
