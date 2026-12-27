@@ -418,6 +418,8 @@ namespace WallstopStudios.DxAudio
                     .Choice("excitation", node => node.Excitation, (node, value) => node.Excitation = value)
                     .Float("excitationDurationSeconds", node => node.ExcitationDurationSeconds, (node, value) => node.ExcitationDurationSeconds = value)
                     .Float("velocity", node => node.Velocity, (node, value) => node.Velocity = value)
+                    .Float("bowPressure", node => node.BowPressure, (node, value) => node.BowPressure = value)
+                    .Float("bowVelocity", node => node.BowVelocity, (node, value) => node.BowVelocity = value)
                     .Build(),
                 Source("source.snare-drum", () => new DspSnareDrum())
                     .Float("frequencyHz", node => node.FrequencyHz, (node, value) => node.FrequencyHz = value)

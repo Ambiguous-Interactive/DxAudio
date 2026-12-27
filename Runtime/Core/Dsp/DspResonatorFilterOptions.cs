@@ -33,6 +33,9 @@ namespace WallstopStudios.DxAudio
             set => _ratioSet = value;
         }
 
+        /// <summary>Up to 16 finite numbers above 0 that each multiply the base frequency into the pitch of a mode. They replace <see cref="RatioSet"/>, and null plays the set. The asset copies them. Options compare this array by reference.</summary>
+        public float[] CustomRatios { readonly get; set; }
+
         /// <inheritdoc cref="DspResonatorFilter.DecaySeconds"/>
         public float DecaySeconds
         {
@@ -85,6 +88,13 @@ namespace WallstopStudios.DxAudio
             return copy;
         }
 
+        public readonly DspResonatorFilterOptions WithCustomRatios(params float[] customRatios)
+        {
+            DspResonatorFilterOptions copy = this;
+            copy.CustomRatios = customRatios;
+            return copy;
+        }
+
         public readonly DspResonatorFilterOptions WithDecaySeconds(float decaySeconds)
         {
             DspResonatorFilterOptions copy = this;
@@ -118,6 +128,7 @@ namespace WallstopStudios.DxAudio
             return ModeCount == other.ModeCount
                 && BaseFrequencyHz.Equals(other.BaseFrequencyHz)
                 && RatioSet == other.RatioSet
+                && ReferenceEquals(CustomRatios, other.CustomRatios)
                 && DecaySeconds.Equals(other.DecaySeconds)
                 && BrightnessTilt.Equals(other.BrightnessTilt)
                 && DampingSpread.Equals(other.DampingSpread)
@@ -135,6 +146,7 @@ namespace WallstopStudios.DxAudio
             hash.Add(ModeCount);
             hash.Add(BaseFrequencyHz);
             hash.Add((int)RatioSet);
+            hash.AddReference(CustomRatios);
             hash.Add(DecaySeconds);
             hash.Add(BrightnessTilt);
             hash.Add(DampingSpread);

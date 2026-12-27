@@ -715,11 +715,15 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             DspResonatorFilter effect = new() { ModeCount = 5, RatioSet = DspResonatorRatioSet.Harmonic };
-            Assert.That(effect.TrySetCustomRatios(new float[] { 1f, 2.5f, 4f }), Is.True);
+            float[] custom = { 1f, 2.5f, 4f };
+            Assert.That(effect.TrySetCustomRatios(custom), Is.True);
+            custom[0] = 9f;
+            effect.Modes.CopyCustomRatios()[0] = 9f;
 
             // A short list goes on from its last ratio in steps of a quarter of it.
             Assert.That(Ratios(effect), Is.EqualTo(new float[] { 1f, 2.5f, 4f, 5f, 6f, 0f, 0f, 0f }));
             Assert.That(effect.TrySetCustomRatios(new float[] { 1f, 0f }), Is.False);
+            Assert.That(effect.TrySetCustomRatios(Array.Empty<float>()), Is.False);
             Assert.That(Ratios(effect), Is.EqualTo(new float[] { 1f, 2.5f, 4f, 5f, 6f, 0f, 0f, 0f }));
             if (isClearedByTheRatioSet)
             {

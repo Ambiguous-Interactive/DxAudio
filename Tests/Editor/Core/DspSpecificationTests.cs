@@ -696,7 +696,7 @@ namespace WallstopStudios.DxAudio.Tests
                 }
             }
 
-            Assert.That(gates, Is.EquivalentTo(new[] { "source.envelope.gate", "source.control-envelope.gate" }));
+            Assert.That(gates, Is.EquivalentTo(new[] { "source.envelope.gate", "source.resonator-bank.gate", "source.control-envelope.gate" }));
         }
 
         [TestCaseSource(nameof(NodeTypeIds))]

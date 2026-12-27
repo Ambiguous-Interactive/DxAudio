@@ -2,13 +2,18 @@ namespace WallstopStudios.DxAudio
 {
     using System;
 
-    /// <summary>Bank of damped second-order modal resonators for metallic, wooden, and glass impacts.</summary>
+    /// <summary>Bank of damped second-order modal resonators for metallic, wooden, and glass impacts, or for a glass or a bowl that sings under a bow.</summary>
     /// <remarks>
     /// Each mode runs as a coupled-form complex resonator with exact frequency <c>BaseFrequencyHz * ratio[m]</c> and
     /// per-sample amplitude decay <c>exp(ln(0.001) / (t60_m * sampleRate))</c>. Strikes excite the bank with a
     /// velocity-filtered click or windowed noise burst, so harder strikes sound both louder and brighter. Once every
     /// mode decays below the silence floor (and no later than 3x the longest T60 after excitation ends), the bank
     /// zeroes its state and reports <see cref="IsActive"/> as <see langword="false"/>.
+    ///
+    /// A bow moves for as long as the gate is open: at 0.5 or above on the <c>gate</c> parameter, or through
+    /// <see cref="SetGate"/>. It takes each mode to its own level and holds it there, and the modes fade in their own time
+    /// when the gate closes. A strike sounds with the bow or without it. When a wire or a knob moves the gate, a clip does
+    /// not strike the bank at its start.
     /// </remarks>
     public sealed class DspResonatorBank : DspSource
     {
@@ -26,14 +31,33 @@ namespace WallstopStudios.DxAudio
         public const float DefaultExcitationSeconds = 0.004f;
         public const float DefaultDampingSpread = 0.35f;
         public const float DefaultVelocity = 1f;
+        public const float DefaultBowPressure = 0.5f;
+        public const float DefaultBowVelocity = 0.5f;
 
         private const double SilenceEnergyThreshold = 1e-14d;
+
+        // The level of all modes together at the fastest bow, as the peak of one tone with the same power.
+        private const double BowLevel = 0.5d;
+
+        // The lightest bow takes 2 seconds to 90% of its level, and the hardest one a hundredth of that.
+        private const double SlowestSwellSeconds = 2d;
+        private const double FastestSwell = 0.01d;
+
+        // The bow starts a silent mode at this part of its level, which is 60 dB below it.
+        private const double FirstBowLevel = 0.001d;
+
+        // Far below what can be heard. The bow holds no mode lower and counts none as lower, so it does not divide by zero.
+        private const double FaintLevel = 1e-30d;
+
         private const double MinimumVelocityCutoffHz = 400d;
         private const double VelocityCutoffRatio = 25d;
 
+        private static readonly double LogTenth = Math.Log(0.1d);
+
         public override string DisplayName => "Resonator Bank";
 
-        public override bool IsActive => _active || 0 <= _pendingTriggerFrames;
+        /// <summary>Whether a mode still rings, a strike is due or the gate is open.</summary>
+        public override bool IsActive => _active || _isGateOpen || 0 <= _pendingTriggerFrames;
 
         /// <summary>Number of active resonant modes, in [1, 16].</summary>
         public int ModeCount
@@ -104,12 +128,37 @@ namespace WallstopStudios.DxAudio
             set => _velocity = AudioMath.ClampFinite(value, 0f, 1f, DefaultVelocity);
         }
 
+        /// <summary>How hard the bow presses, from 0 to 1. A harder bow starts faster and sounds brighter.</summary>
+        /// <remarks>
+        /// The sound reaches 90% of its level within 2 seconds at 0, 0.2 seconds at 0.5 and 0.02 seconds at 1. At 1 the modes
+        /// have the balance of a strike, and at 0 each octave above the first mode is 12 dB quieter than that.
+        /// </remarks>
+        public float BowPressure
+        {
+            get => _bowPressure;
+            set => _bowPressure = AudioMath.ClampFinite(value, 0f, 1f, DefaultBowPressure);
+        }
+
+        /// <summary>How fast the bow moves, from 0 to 1, which sets how loud the modes sing. A bow that stands still at 0 stops them.</summary>
+        /// <remarks>
+        /// At 1 the modes together have the loudness of a sine wave at half of full scale, for any pitch, ratio set and pressure, but many
+        /// modes can have peaks above full scale. Modes that fade within a few cycles are quieter, because they swell for a moment when the
+        /// gate closes. Modes with the same custom ratio can add up or cancel.
+        /// </remarks>
+        public float BowVelocity
+        {
+            get => _bowVelocity;
+            set => _bowVelocity = AudioMath.ClampFinite(value, 0f, 1f, DefaultBowVelocity);
+        }
+
         internal DspModes Modes => _modes;
 
         private readonly DspModes _modes = new();
         private DspResonatorExcitation _excitation = DspResonatorExcitation.NoiseBurst;
         private float _excitationDurationSeconds = DefaultExcitationSeconds;
         private float _velocity = DefaultVelocity;
+        private float _bowPressure = DefaultBowPressure;
+        private float _bowVelocity = DefaultBowVelocity;
 
         private readonly double[] _modeA = new double[MaximumModeCount];
         private readonly double[] _modeB = new double[MaximumModeCount];
@@ -117,6 +166,16 @@ namespace WallstopStudios.DxAudio
         private readonly double[] _modeEnergyScale = new double[MaximumModeCount];
         private readonly double[] _modeX = new double[MaximumModeCount];
         private readonly double[] _modeY = new double[MaximumModeCount];
+
+        // What the bow adds to each mode in a frame, and _modeA and _modeB with that. The bow also makes every mode keep _bowKeep of its level.
+        private readonly double[] _bowPush = new double[MaximumModeCount];
+        private readonly double[] _bowedA = new double[MaximumModeCount];
+        private readonly double[] _bowedB = new double[MaximumModeCount];
+        private double _bowKeep;
+        private float _heldPressure;
+        private float _heldVelocity;
+        private bool _isGateOpen;
+        private bool _isBowed;
 
         private SfxXoshiro256StarStar _rng;
         private int _sampleRate;
@@ -153,7 +212,16 @@ namespace WallstopStudios.DxAudio
                 () => _velocity,
                 value => Velocity = value
             );
+            RegisterParameter(new DspParameterDescriptor("bowPressure", "Bow Pressure", 0f, 1f, DefaultBowPressure), () => _bowPressure, value => BowPressure = value);
+            RegisterParameter(new DspParameterDescriptor("bowVelocity", "Bow Velocity", 0f, 1f, DefaultBowVelocity), () => _bowVelocity, value => BowVelocity = value);
+            RegisterWriteOnlyParameter(new DspParameterDescriptor("gate", "Gate", 0f, 1f, 0f, isGate: true), value => SetGate(0.5f <= value));
             RegisterWriteOnlyParameter(new DspParameterDescriptor("trigger", "Trigger", 0f, 1f, 0f, DspParameterUnit.None, DspPortKind.Control, true), HandleTriggerParameter);
+        }
+
+        /// <summary>The square of how loud a mode rings for its size, which is how far it moves in a frame with no bow and no strike.</summary>
+        private static double RingLevelSquared(double a, double b)
+        {
+            return ((1d - a) * (1d - a)) + (b * b);
         }
 
         /// <summary>Installs custom positive partial ratios (1 to 16) and overrides <see cref="RatioSet"/>.</summary>
@@ -175,6 +243,12 @@ namespace WallstopStudios.DxAudio
             return _modes.CopyRatios(destination);
         }
 
+        /// <summary>Opens or closes the gate from the next frame. The bow moves while it is open, and the modes fade in their own time when it closes.</summary>
+        public void SetGate(bool isOpen)
+        {
+            _isGateOpen = isOpen;
+        }
+
         public override void Trigger(int sampleOffset)
         {
             Trigger(sampleOffset, _velocity);
@@ -194,7 +268,22 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            UpdateModes();
+            bool isTuned = _modes.TryUpdate(_sampleRate, out DspModes.Mode[] modes);
+            if (isTuned)
+            {
+                Tune(modes);
+            }
+
+            // Another thread can move the bow at any time, so each setting is read once.
+            bool isBowed = _isGateOpen;
+            float pressure = _bowPressure;
+            float velocity = _bowVelocity;
+            if (isBowed && (isTuned || !_isBowed || pressure != _heldPressure || velocity != _heldVelocity))
+            {
+                HoldBow(modes, pressure, velocity);
+            }
+
+            _isBowed = isBowed;
             int frames = count / channels;
             if (!_active && _pendingTriggerFrames < 0)
             {
@@ -203,12 +292,13 @@ namespace WallstopStudios.DxAudio
             }
 
             int modeCount = _modes.ModeCount;
-            double[] modeA = _modeA;
-            double[] modeB = _modeB;
+            double[] modeA = isBowed ? _bowedA : _modeA;
+            double[] modeB = isBowed ? _bowedB : _modeB;
             double[] modeGain = _modeGain;
             double[] modeEnergyScale = _modeEnergyScale;
             double[] modeX = _modeX;
             double[] modeY = _modeY;
+            bool isSinging = isBowed && 0f < velocity;
 
             for (int frame = 0; frame < frames; ++frame)
             {
@@ -249,10 +339,20 @@ namespace WallstopStudios.DxAudio
 
                     ++_excitationIndex;
                 }
+                else if (_excitationLpState * _excitationLpState < FaintLevel * FaintLevel)
+                {
+                    // The strike is over, and math on ever smaller numbers is slow on some processors.
+                    _excitationLpState = 0d;
+                }
 
                 // Velocity-tracked 1-pole low-pass shapes excitation brightness.
                 _excitationLpState += _excitationLpAlpha * (rawExcitation - _excitationLpState);
                 double exc = _excitationLpState;
+
+                if (isBowed)
+                {
+                    PullModes(modeCount);
+                }
 
                 double sum = 0d;
                 double maxEnergy = 0d;
@@ -284,7 +384,7 @@ namespace WallstopStudios.DxAudio
                     buffer[frameOffset + channel] = sample;
                 }
 
-                if (_excitationTotalFrames <= _excitationIndex && maxEnergy < SilenceEnergyThreshold)
+                if (!isSinging && _excitationTotalFrames <= _excitationIndex && maxEnergy < SilenceEnergyThreshold)
                 {
                     SilenceResonators();
                 }
@@ -296,6 +396,8 @@ namespace WallstopStudios.DxAudio
             _rng.Reset(Seed);
             _pendingTriggerFrames = -1;
             _pendingVelocity = _velocity;
+            _isGateOpen = false;
+            _isBowed = false;
             SilenceResonators();
         }
 
@@ -303,7 +405,11 @@ namespace WallstopStudios.DxAudio
         {
             _sampleRate = sampleRate;
             _channels = channels;
-            UpdateModes();
+            if (_modes.TryUpdate(sampleRate, out DspModes.Mode[] modes))
+            {
+                Tune(modes);
+            }
+
             Reset();
         }
 
@@ -363,13 +469,8 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Turns the settings into the gains of the loop, after a change of a setting or the sample rate.</summary>
-        private void UpdateModes()
+        private void Tune(DspModes.Mode[] modes)
         {
-            if (!_modes.TryUpdate(_sampleRate, out DspModes.Mode[] modes))
-            {
-                return;
-            }
-
             double weightSum = 0d;
             for (int index = 0; index < MaximumModeCount; ++index)
             {
@@ -386,12 +487,20 @@ namespace WallstopStudios.DxAudio
                 }
 
                 double decayCoeff = Math.Exp(mode.LogDecay);
-                _modeA[index] = decayCoeff * Math.Cos(mode.Turn);
-                _modeB[index] = decayCoeff * Math.Sin(mode.Turn);
+                double a = decayCoeff * Math.Cos(mode.Turn);
+                double b = decayCoeff * Math.Sin(mode.Turn);
 
                 // Normalize by |1 - exp(-j*omega)| = 2*sin(omega/2) so first-difference output preserves spectral tilt.
                 double diffGain = 2d * Math.Sin(0.5d * mode.Turn);
-                _modeEnergyScale[index] = diffGain * diffGain;
+                double energyScale = diffGain * diffGain;
+
+                // A ringing mode is as loud at its new pitch as it was at the old one. A decay of less than a cycle would also make it louder, so that is taken off.
+                double sameLevel = Math.Sqrt(Math.Min(_modeEnergyScale[index] / energyScale, RingLevelSquared(_modeA[index], _modeB[index]) / RingLevelSquared(a, b)));
+                _modeX[index] *= sameLevel;
+                _modeY[index] *= sameLevel;
+                _modeA[index] = a;
+                _modeB[index] = b;
+                _modeEnergyScale[index] = energyScale;
                 _modeGain[index] = mode.Weight / diffGain;
                 weightSum += mode.Weight;
             }
@@ -403,6 +512,76 @@ namespace WallstopStudios.DxAudio
                 {
                     _modeGain[index] *= scale;
                 }
+            }
+        }
+
+        /// <summary>Turns the settings of the bow into the level that it takes each mode to, and how fast.</summary>
+        /// <remarks>
+        /// In each frame, the distance of a mode from its level becomes <c>decay * _bowKeep</c> of what it was. The friction of a real
+        /// bow does the same to one mode over many cycles, but its modes also push each other off their pitch and level.
+        /// </remarks>
+        private void HoldBow(DspModes.Mode[] modes, float pressure, float velocity)
+        {
+            _heldPressure = pressure;
+            _heldVelocity = velocity;
+            _bowKeep = Math.Exp(LogTenth / (SlowestSwellSeconds * Math.Pow(FastestSwell, pressure) * _sampleRate));
+            double lowestTurn = DspModes.LowestTurn(_sampleRate);
+            int modeCount = _modes.ModeCount;
+            double power = 0d;
+            for (int index = 0; index < MaximumModeCount; ++index)
+            {
+                DspModes.Mode mode = modes[index];
+                double weight = mode.Weight == 0d || mode.Turn < lowestTurn ? 0d : mode.Weight * Math.Pow(mode.Turn, (2d * pressure) - 2d);
+                _bowPush[index] = weight;
+                power += weight * weight;
+            }
+
+            double scale = power == 0d ? 0d : (BowLevel * velocity) / Math.Sqrt(power);
+            for (int index = 0; index < MaximumModeCount; ++index)
+            {
+                DspModes.Mode mode = modes[index];
+                if (mode.Weight == 0d)
+                {
+                    continue;
+                }
+
+                double level = Math.Max(FaintLevel, (_bowPush[index] * scale) / Math.Sqrt(RingLevelSquared(_modeA[index], _modeB[index])));
+
+                // At a few samples per second, a short decay leaves nothing at all of a mode after a frame.
+                double decay = Math.Max(FaintLevel, Math.Exp(mode.LogDecay));
+                _bowPush[index] = (level * (1d - (decay * _bowKeep))) / decay;
+
+                double first = FirstBowLevel * level;
+                if ((_modeX[index] * _modeX[index]) + (_modeY[index] * _modeY[index]) < first * first)
+                {
+                    // Each mode starts at its own point of the turn, so that the peaks of the modes do not all meet.
+                    double turned = (Math.PI * index * index) / modeCount;
+                    _modeX[index] = first * Math.Cos(turned);
+                    _modeY[index] = first * Math.Sin(turned);
+                }
+            }
+
+            _active = _active || 0f < velocity;
+        }
+
+        /// <summary>Finds how each mode moves in the next frame, so that the bow takes it nearer to its level.</summary>
+        private void PullModes(int modeCount)
+        {
+            double[] modeX = _modeX;
+            double[] modeY = _modeY;
+            double[] modeA = _modeA;
+            double[] modeB = _modeB;
+            double[] bowPush = _bowPush;
+            double[] bowedA = _bowedA;
+            double[] bowedB = _bowedB;
+            double bowKeep = _bowKeep;
+            for (int mode = 0; mode < modeCount; ++mode)
+            {
+                double x = modeX[mode];
+                double y = modeY[mode];
+                double pull = bowKeep + (bowPush[mode] / Math.Sqrt((x * x) + (y * y) + (FaintLevel * FaintLevel)));
+                bowedA[mode] = modeA[mode] * pull;
+                bowedB[mode] = modeB[mode] * pull;
             }
         }
     }

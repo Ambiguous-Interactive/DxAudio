@@ -181,8 +181,7 @@ namespace WallstopStudios.DxAudio
                 .Choice("ratioSet", node => get(node).RatioSet, (node, value) => get(node).RatioSet = value)
                 .FloatArray(
                     "customRatios",
-                    node => get(node).CustomRatioCount,
-                    (node, index) => get(node).GetRatio(index),
+                    node => get(node).CopyCustomRatios(),
                     (node, values) => get(node).TrySetCustomRatios(values),
                     DspResonatorBank.MaximumModeCount,
                     $"ratios above 0 that stay finite when the node extends the list to {DspResonatorBank.MaximumModeCount}"

@@ -76,9 +76,6 @@ namespace WallstopStudios.DxAudio
             set => Set(ref _dampingSpread, AudioMath.ClampFinite(value, 0f, 1f, DspResonatorBank.DefaultDampingSpread));
         }
 
-        /// <summary>How many custom ratios replace the ratio set, or zero while the set plays.</summary>
-        internal int CustomRatioCount => Volatile.Read(ref _customRatios).Length;
-
         private readonly Mode[] _modes = new Mode[DspResonatorBank.MaximumModeCount];
 
         // Empty while the ratio set plays. A new list replaces the array, so the audio thread never reads half of one.
@@ -93,6 +90,42 @@ namespace WallstopStudios.DxAudio
 
         // One after a change. A setter raises it last and the audio thread lowers it first, so no change from another thread is lost.
         private int _isChanged = 1;
+
+        /// <summary>The turn of a mode at 20 Hz. A slower one is not heard, so nothing holds it.</summary>
+        internal static double LowestTurn(int sampleRate)
+        {
+            return (2d * Math.PI * DspResonatorBank.MinimumBaseFrequencyHz) / sampleRate;
+        }
+
+        /// <summary>Why the modes cannot play <paramref name="customRatios"/>, as one sentence, or empty when they can. With no ratios, the ratio set plays.</summary>
+        internal static string FindProblem(float[] customRatios)
+        {
+            int count = customRatios?.Length ?? 0;
+            if (count == 0)
+            {
+                return string.Empty;
+            }
+
+            if (DspResonatorBank.MaximumModeCount < count)
+            {
+                return $"A resonator has up to {DspResonatorBank.MaximumModeCount} custom ratios, not {count}.";
+            }
+
+            for (int index = 0; index < count; ++index)
+            {
+                float ratio = customRatios[index];
+                if (!AudioMath.IsFinite(ratio) || ratio <= 0f)
+                {
+                    return FormattableString.Invariant($"Custom ratio {index + 1} of {count} needs a finite number above 0, not {ratio}.");
+                }
+            }
+
+            // The modes after the last ratio continue from it, so the highest of them needs a ratio too.
+            float last = customRatios[count - 1];
+            return float.MaxValue < last * (1d + (0.25d * (DspResonatorBank.MaximumModeCount - count)))
+                ? FormattableString.Invariant($"Custom ratio {count} of {count} is too large: {last}.")
+                : string.Empty;
+        }
 
         private static float GetRatio(float[] customRatios, DspResonatorRatioSet ratioSet, int mode)
         {
@@ -170,28 +203,13 @@ namespace WallstopStudios.DxAudio
 
         internal bool TrySetCustomRatios(float[] ratios)
         {
-            if (ratios == null)
-            {
-                return false;
-            }
-
-            int count = ratios.Length;
-            if (count == 0 || DspResonatorBank.MaximumModeCount < count)
+            if (ratios == null || ratios.Length == 0)
             {
                 return false;
             }
 
             float[] customRatios = (float[])ratios.Clone();
-            foreach (float ratio in customRatios)
-            {
-                if (!AudioMath.IsFinite(ratio) || ratio <= 0f)
-                {
-                    return false;
-                }
-            }
-
-            double maxExtrapolated = customRatios[count - 1] * (1d + (0.25d * (DspResonatorBank.MaximumModeCount - count)));
-            if (float.MaxValue < maxExtrapolated)
+            if (!string.IsNullOrEmpty(FindProblem(customRatios)))
             {
                 return false;
             }
@@ -199,6 +217,12 @@ namespace WallstopStudios.DxAudio
             Volatile.Write(ref _customRatios, customRatios);
             Volatile.Write(ref _isChanged, 1);
             return true;
+        }
+
+        /// <summary>The custom ratios, or an empty list while the ratio set plays.</summary>
+        internal float[] CopyCustomRatios()
+        {
+            return (float[])Volatile.Read(ref _customRatios).Clone();
         }
 
         internal void ClearCustomRatios()
@@ -215,17 +239,14 @@ namespace WallstopStudios.DxAudio
             }
 
             int count = Math.Min(_modeCount, destination.Length);
+            float[] customRatios = Volatile.Read(ref _customRatios);
+            DspResonatorRatioSet ratioSet = _ratioSet;
             for (int mode = 0; mode < count; ++mode)
             {
-                destination[mode] = GetRatio(mode);
+                destination[mode] = GetRatio(customRatios, ratioSet, mode);
             }
 
             return count;
-        }
-
-        internal float GetRatio(int mode)
-        {
-            return GetRatio(Volatile.Read(ref _customRatios), _ratioSet, mode);
         }
 
         /// <summary>Gives the modes as the settings have them now, all <see cref="DspResonatorBank.MaximumModeCount"/> of them.</summary>

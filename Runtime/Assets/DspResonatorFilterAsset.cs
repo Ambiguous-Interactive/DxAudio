@@ -1,5 +1,7 @@
 namespace WallstopStudios.DxAudio
 {
+    using System;
+    using System.Collections.Generic;
     using UnityEngine;
 
     /// <summary>A resonator that any sound can ring, with the modes of a glass, a bowl or a bell.</summary>
@@ -14,6 +16,9 @@ namespace WallstopStudios.DxAudio
 
         /// <inheritdoc cref="DspResonatorFilter.RatioSet"/>
         public DspResonatorRatioSet RatioSet => _ratioSet;
+
+        /// <summary>What to multiply the base frequency with for each mode, which replaces <see cref="RatioSet"/>. With none, or when <see cref="Describe"/> says that they are invalid, the set plays.</summary>
+        public IReadOnlyList<float> CustomRatios => _customRatios;
 
         /// <inheritdoc cref="DspResonatorFilter.DecaySeconds"/>
         public float DecaySeconds => _decaySeconds;
@@ -40,6 +45,10 @@ namespace WallstopStudios.DxAudio
         [SerializeField]
         [Tooltip("Partial ratio table for the resonant modes.")]
         private DspResonatorRatioSet _ratioSet = DspResonatorRatioSet.Metal;
+
+        [SerializeField]
+        [Tooltip("Up to 16 numbers above 0 that each multiply the base frequency into the pitch of a mode. They replace the ratio set. With none, the set plays.")]
+        private float[] _customRatios = Array.Empty<float>();
 
         [Range(DspResonatorBank.MinimumDecaySeconds, DspResonatorBank.MaximumDecaySeconds)]
         [SerializeField]
@@ -75,7 +84,9 @@ namespace WallstopStudios.DxAudio
                 DampingSpread = options.DampingSpread,
                 Mix = options.Mix,
             };
-            return From(effect);
+            DspResonatorFilterAsset asset = From(effect);
+            asset._customRatios = DspResonatorBankAsset.CopyRatios(options.CustomRatios);
+            return asset;
         }
 
         /// <summary>Builds an asset with the settings of <paramref name="effect"/>.</summary>
@@ -85,6 +96,7 @@ namespace WallstopStudios.DxAudio
             asset._modeCount = effect.ModeCount;
             asset._baseFrequencyHz = effect.BaseFrequencyHz;
             asset._ratioSet = effect.RatioSet;
+            asset._customRatios = effect.Modes.CopyCustomRatios();
             asset._decaySeconds = effect.DecaySeconds;
             asset._brightnessTilt = effect.BrightnessTilt;
             asset._dampingSpread = effect.DampingSpread;
@@ -94,12 +106,12 @@ namespace WallstopStudios.DxAudio
 
         public override string Describe()
         {
-            return $"{DspResonatorBankAsset.DescribeRatioSet(_ratioSet)} {_modeCount} modes, {_baseFrequencyHz:0.#} Hz, T60 {_decaySeconds:0.##} s, mix {_mix:P0}";
+            return $"{DspResonatorBankAsset.DescribeRatios(_ratioSet, _customRatios)} {_modeCount} modes, {_baseFrequencyHz:0.#} Hz, T60 {_decaySeconds:0.##} s, mix {_mix:P0}";
         }
 
         public override DspEffect CreateEffect()
         {
-            return new DspResonatorFilter
+            DspResonatorFilter effect = new()
             {
                 ModeCount = _modeCount,
                 BaseFrequencyHz = _baseFrequencyHz,
@@ -109,6 +121,8 @@ namespace WallstopStudios.DxAudio
                 DampingSpread = _dampingSpread,
                 Mix = _mix,
             };
+            effect.TrySetCustomRatios(_customRatios);
+            return effect;
         }
     }
 }

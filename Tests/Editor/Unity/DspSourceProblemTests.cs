@@ -31,6 +31,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             yield return ToneBank("A tone bank has 1 to 64 tones, not 0.").SetName("SourceProblem.NoTones");
             yield return Particle("Note 2 of 3, NaN, is not a finite number.", 0f, float.NaN, 7f).SetName("SourceProblem.NoteThatIsNoNumber");
             yield return Particle("A scale has up to 24 notes, not 25.", new float[25]).SetName("SourceProblem.TooManyNotes");
+            yield return Resonator("Custom ratio 2 of 3 needs a finite number above 0, not 0.", 1f, 0f, 2f).SetName("SourceProblem.RatioOfZero");
+            yield return Resonator("Custom ratio 1 of 1 needs a finite number above 0, not NaN.", float.NaN).SetName("SourceProblem.RatioThatIsNoNumber");
+            yield return Resonator("Custom ratio 1 of 1 is too large: 3E+38.", 3E+38f).SetName("SourceProblem.RatioTooLargeForTheNextModes");
+            yield return Resonator("A resonator has up to 16 custom ratios, not 17.", new float[17]).SetName("SourceProblem.TooManyRatios");
             yield return Custom("Choose a wavetable.").SetName("SourceProblem.CustomReason");
             yield return Custom(string.Empty).SetName("SourceProblem.CustomWithNoReason");
             yield return Custom(null).SetName("SourceProblem.CustomWithNullReason");
@@ -53,6 +57,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             return new TestCaseData(
                 (Func<MadeObjects, DspSourceAsset>)(made => made.Track(DspParticleAsset.Create(new DspParticleOptions { Scale = new DspScale(notes) }))),
+                problem
+            );
+        }
+
+        private static TestCaseData Resonator(string problem, params float[] ratios)
+        {
+            return new TestCaseData(
+                (Func<MadeObjects, DspSourceAsset>)(made => made.Track(DspResonatorBankAsset.Create(new DspResonatorBankOptions { CustomRatios = ratios }))),
                 problem
             );
         }

@@ -39,6 +39,7 @@ PACKAGE_SCRIPT = ROOT.parent / "scripts" / "unity" / "prepare-package.py"
 VALIDATION_SCRIPT = ROOT.parent / "scripts" / "unity" / "unity_validation.py"
 COPIED = re.compile(r'"\.net-tests/UnityValidation/(\w+\.cs)"')
 PLAYER_TESTS = re.compile(r'"(Tests/Editor/[\w/]+\.cs)"')
+COUNTS_ALLOCATIONS = re.compile(r"\b(?:AllocationCounter|GetAllocatedBytesForCurrentThread)\b")
 
 
 def dotnet(
@@ -345,6 +346,19 @@ def check_sources(environment: dict[str, str] | None, analyzers: Path) -> None:
         run_dotnet(str(ROOT.parent), str(sources), *unity)
 
 
+def allocation_tests() -> str:
+    """Selects each test class that counts allocations, from its source, so a new one needs no entry here."""
+    sources = [*ROOT.glob("*Tests.cs"), *(ROOT.parent / "Tests/Editor/Core").rglob("*Tests.cs")]
+    classes = sorted(
+        source.stem
+        for source in sources
+        if COUNTS_ALLOCATIONS.search(source.read_text(encoding="utf-8"))
+    )
+    if not classes:
+        raise SystemExit("No test counts allocations, so the Debug run would check nothing.")
+    return "|".join(f"FullyQualifiedName~.{name}." for name in classes)
+
+
 def run_checks(*, test_only: bool, inventory: bool, scratch: Path | None = None) -> int:
     environment = dict(os.environ)
     reports = ROOT.parent / ".artifacts" / "analysis"
@@ -397,7 +411,8 @@ def run_checks(*, test_only: bool, inventory: bool, scratch: Path | None = None)
         run_dotnet("build", str(COMPATIBILITY), "-c", "Release", "--no-restore", "-warnaserror")
     test_artifacts.mkdir(parents=True, exist_ok=True)
     # Debug IL too: there the JIT runs a box that it skips in Release IL, as the Unity editor can (#207).
-    for configuration in ("Release", "Debug"):
+    # Only a test that counts allocations can see it. All tests in Debug took a third of the CI step.
+    for configuration, selected in (("Release", ()), ("Debug", ("--filter", allocation_tests()))):
         run_dotnet(
             "test",
             str(TESTS),
@@ -405,6 +420,7 @@ def run_checks(*, test_only: bool, inventory: bool, scratch: Path | None = None)
             configuration,
             "--no-restore",
             "-warnaserror",
+            *selected,
         )
     return 0
 

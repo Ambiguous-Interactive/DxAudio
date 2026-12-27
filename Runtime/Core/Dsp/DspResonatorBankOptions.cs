@@ -33,6 +33,9 @@ namespace WallstopStudios.DxAudio
             set => _ratioSet = value;
         }
 
+        /// <summary>Up to 16 finite numbers above 0 that each multiply the base frequency into the pitch of a mode. They replace <see cref="RatioSet"/>, and null plays the set. The asset copies them. Options compare this array by reference.</summary>
+        public float[] CustomRatios { readonly get; set; }
+
         /// <inheritdoc cref="DspResonatorBank.DecaySeconds"/>
         public float DecaySeconds
         {
@@ -71,6 +74,20 @@ namespace WallstopStudios.DxAudio
             set => _velocity = value;
         }
 
+        /// <inheritdoc cref="DspResonatorBank.BowPressure"/>
+        public float BowPressure
+        {
+            readonly get => _bowPressure ?? DspResonatorBank.DefaultBowPressure;
+            set => _bowPressure = value;
+        }
+
+        /// <inheritdoc cref="DspResonatorBank.BowVelocity"/>
+        public float BowVelocity
+        {
+            readonly get => _bowVelocity ?? DspResonatorBank.DefaultBowVelocity;
+            set => _bowVelocity = value;
+        }
+
         private int? _modeCount;
         private float? _baseFrequencyHz;
         private DspResonatorRatioSet? _ratioSet;
@@ -79,6 +96,8 @@ namespace WallstopStudios.DxAudio
         private DspResonatorExcitation? _excitation;
         private float? _excitationDurationSeconds;
         private float? _velocity;
+        private float? _bowPressure;
+        private float? _bowVelocity;
 
         public readonly DspResonatorBankOptions WithModeCount(int modeCount)
         {
@@ -98,6 +117,13 @@ namespace WallstopStudios.DxAudio
         {
             DspResonatorBankOptions copy = this;
             copy.RatioSet = ratioSet;
+            return copy;
+        }
+
+        public readonly DspResonatorBankOptions WithCustomRatios(params float[] customRatios)
+        {
+            DspResonatorBankOptions copy = this;
+            copy.CustomRatios = customRatios;
             return copy;
         }
 
@@ -143,17 +169,34 @@ namespace WallstopStudios.DxAudio
             return copy;
         }
 
+        public readonly DspResonatorBankOptions WithBowPressure(float bowPressure)
+        {
+            DspResonatorBankOptions copy = this;
+            copy.BowPressure = bowPressure;
+            return copy;
+        }
+
+        public readonly DspResonatorBankOptions WithBowVelocity(float bowVelocity)
+        {
+            DspResonatorBankOptions copy = this;
+            copy.BowVelocity = bowVelocity;
+            return copy;
+        }
+
         public readonly bool Equals(DspResonatorBankOptions other)
         {
             return ModeCount == other.ModeCount
                 && BaseFrequencyHz.Equals(other.BaseFrequencyHz)
                 && RatioSet == other.RatioSet
+                && ReferenceEquals(CustomRatios, other.CustomRatios)
                 && DecaySeconds.Equals(other.DecaySeconds)
                 && BrightnessTilt.Equals(other.BrightnessTilt)
                 && DampingSpread.Equals(other.DampingSpread)
                 && Excitation == other.Excitation
                 && ExcitationDurationSeconds.Equals(other.ExcitationDurationSeconds)
-                && Velocity.Equals(other.Velocity);
+                && Velocity.Equals(other.Velocity)
+                && BowPressure.Equals(other.BowPressure)
+                && BowVelocity.Equals(other.BowVelocity);
         }
 
         public override readonly bool Equals(object obj)
@@ -167,12 +210,15 @@ namespace WallstopStudios.DxAudio
             hash.Add(ModeCount);
             hash.Add(BaseFrequencyHz);
             hash.Add((int)RatioSet);
+            hash.AddReference(CustomRatios);
             hash.Add(DecaySeconds);
             hash.Add(BrightnessTilt);
             hash.Add(DampingSpread);
             hash.Add((int)Excitation);
             hash.Add(ExcitationDurationSeconds);
             hash.Add(Velocity);
+            hash.Add(BowPressure);
+            hash.Add(BowVelocity);
             return hash.ToHashCode();
         }
     }
