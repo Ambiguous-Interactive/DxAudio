@@ -333,6 +333,22 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void EveryModeStaysFiniteAtTheLowestSampleRates([Values(1, 2, 3, 10, 100)] int sampleRate)
+        {
+            DspResonatorBank bank = new()
+            {
+                ModeCount = 2,
+                BaseFrequencyHz = DspResonatorBank.MinimumBaseFrequencyHz,
+                DecaySeconds = DspResonatorBank.MinimumDecaySeconds,
+                DampingSpread = 1f,
+            };
+            Assert.That(bank.TrySetCustomRatios(new float[] { 0.001f, 0.002f }), Is.True);
+            Assert.That(bank.TryPrepare(sampleRate, 1_024, 1), Is.True);
+            bank.SetGate(true);
+            Assert.That(Peak(Render(bank, 100)), Is.LessThan(1d));
+        }
+
+        [Test]
         public void ABowOnNoModeIsSilent()
         {
             DspResonatorBank bank = OneMode();

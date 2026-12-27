@@ -546,7 +546,9 @@ namespace WallstopStudios.DxAudio
                 }
 
                 double level = Math.Max(FaintLevel, (_bowPush[index] * scale) / Math.Sqrt(RingLevelSquared(_modeA[index], _modeB[index])));
-                double decay = Math.Exp(mode.LogDecay);
+
+                // At a few samples per second, a short decay leaves nothing at all of a mode after a frame.
+                double decay = Math.Max(FaintLevel, Math.Exp(mode.LogDecay));
                 _bowPush[index] = (level * (1d - (decay * _bowKeep))) / decay;
 
                 double first = FirstBowLevel * level;
