@@ -43,11 +43,14 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         public readonly bool isPaused;
 
+        /// <summary>Whether the game stopped this voice and it fades out. It is the first voice that a new cue takes.</summary>
+        public readonly bool isFadingOut;
+
         public readonly SfxPriority priority;
 
         public readonly float startedAtUnscaledTime;
 
-        public SfxVoiceState(bool isUsable, bool isPlaying, bool isHeld, SfxPriority priority, float startedAtUnscaledTime, bool isPaused = false)
+        public SfxVoiceState(bool isUsable, bool isPlaying, bool isHeld, SfxPriority priority, float startedAtUnscaledTime, bool isPaused = false, bool isFadingOut = false)
         {
             this.isUsable = isUsable;
             this.isPlaying = isPlaying;
@@ -55,6 +58,7 @@ namespace WallstopStudios.DxAudio
             this.priority = priority;
             this.startedAtUnscaledTime = startedAtUnscaledTime;
             this.isPaused = isPaused;
+            this.isFadingOut = isFadingOut;
         }
 
         public bool Equals(SfxVoiceState other)
@@ -63,6 +67,7 @@ namespace WallstopStudios.DxAudio
                 && isPlaying == other.isPlaying
                 && isHeld == other.isHeld
                 && isPaused == other.isPaused
+                && isFadingOut == other.isFadingOut
                 && priority == other.priority
                 && startedAtUnscaledTime.Equals(other.startedAtUnscaledTime);
         }
@@ -79,6 +84,7 @@ namespace WallstopStudios.DxAudio
             hash.Add(isPlaying);
             hash.Add(isHeld);
             hash.Add(isPaused);
+            hash.Add(isFadingOut);
             hash.Add((int)priority);
             hash.Add(startedAtUnscaledTime);
             return hash.ToHashCode();

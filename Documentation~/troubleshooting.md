@@ -53,6 +53,12 @@ See [Follow a moving object](cues.md#follow-a-moving-object).
 A [loop driven by an animation](cues.md#follow-an-animation) can wait in silence for its next signal.
 Use `RestartLoop` after the pause ends. For a continuous engine loop, take offsets have no effect.
 
+## A sound loses its effects after a pause
+
+Pause sounds with `SfxPlayer.Paused` or `AudioListener.pause`, not with `AudioSource.Pause` on the player's sources. Unity
+gives the same readings for a source that was paused before its first sample and for one that has ended. So the player ends
+that play: its sound goes on after the pause, but without its effects, its follow target and a valid handle.
+
 ## A sound is thin or silent in 3D
 
 Two copies of one wave cancel when one rises while the other falls. What is left sounds thin, or is silent.
@@ -75,7 +81,7 @@ nothing and unrelated ones lose 3 dB, which is normal for a wide sound.
 
 `StopLoop` takes the handle from `TryPlayLooping` or `TryPlayDrivenLoop`. A handle from an earlier loop, or from a voice another cue
 reused, matches nothing, so it stops nothing and returns `false`. Store the handle from the call that started the loop
-and clear it after a stop. `StopAll` ends everything, loops included.
+and clear it after a stop. `StopCue` ends every loop of one cue without a handle, and `StopAll` ends everything.
 
 ## The music is silent
 

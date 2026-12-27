@@ -11,6 +11,7 @@ An SFX library sets the size of the voice pool. Each voice reuses one `AudioSour
 | Situation                                | Result                                                                                             |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | A voice is idle                          | The cue takes it, searching round-robin so cues spread across the pool.                            |
+| A stopped sound fades out                | With no idle voice, any cue takes this voice first, because the game has ended that sound.         |
 | Every voice is busy                      | The cue takes the least important voice of **strictly lower** priority, oldest first.              |
 | Only equal or higher priority is playing | The cue is dropped as `NoVoice`. Cutting off an audible sound is worse than one that never starts. |
 | An equal priority voice is paused        | The cue takes it, because nothing is audible while it is held.                                     |

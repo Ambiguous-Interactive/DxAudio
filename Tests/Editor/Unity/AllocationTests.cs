@@ -804,6 +804,52 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [Test]
         [Category(BaseCategory)]
+        public void StoppingOnePlayWithAFadeDoesNotAllocate()
+        {
+            using MadeObjects made = new();
+            SfxCue tap = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Key = "tap", MinimumIntervalSeconds = 0f }));
+            SfxCue hum = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Key = "hum", Loop = true }));
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(tap, hum) { VoiceCount = 3, LoopingVoiceLimit = 1 }));
+            int done = 0;
+
+            void StopAndTick()
+            {
+                if (
+                    player.TryPlay(tap, out SfxVoiceHandle first)
+                    && player.TryPlay(tap, out SfxVoiceHandle second)
+                    && player.TryPlayLooping(hum, out SfxLoopHandle loop)
+                    && player.Stop(first, 0.01f)
+                    && player.StopLoop(loop, 0.01f)
+                    && player.IsPlaying(second)
+                )
+                {
+                    ++done;
+                }
+
+                player.Tick(0.01f);
+                player.Tick(0.01f);
+                done += player.StopCue("tap") + player.StopCue(hum);
+                _ = player.TryPlay(tap, out _);
+                player.StopAll(0.01f);
+                player.Tick(0.01f);
+                player.Tick(0.01f);
+            }
+
+            Action exercise = StopAndTick;
+            for (int index = 0; index < WarmupCalls; ++index)
+            {
+                exercise();
+            }
+
+            Assert.That(done, Is.EqualTo(2 * WarmupCalls));
+            done = 0;
+            AllocationCounter.AssertNoAllocations(exercise, MeasuredCalls, "Stops and fades of one play, one cue and every play");
+            Assert.That(done, Is.EqualTo(2 * MeasuredCalls), "every measured stop must reach its play");
+            Assert.That(player.AnimatedVoiceCount, Is.Zero, "every fade ends");
+        }
+
+        [Test]
+        [Category(BaseCategory)]
         public void PlayingATakeWithPerPlayChainsAndGraphsDoesNotAllocate()
         {
             using MadeObjects made = new();

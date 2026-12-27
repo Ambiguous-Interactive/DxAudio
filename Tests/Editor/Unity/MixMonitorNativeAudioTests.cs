@@ -294,6 +294,78 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(scheduled, Is.EqualTo(expected).Within(tolerance), "PlayScheduled must start the voice at the DSP time.");
         }
 
+        private static IEnumerator CheckVoiceEnds(MadeObjects made)
+        {
+            int rate = AudioSettings.outputSampleRate;
+            int length = rate / 4;
+            float[] pcm = new float[length];
+            for (int index = 0; index < length; ++index)
+            {
+                pcm[index] = 0.5f * (float)Math.Sin(2d * Math.PI * 440d * index / rate);
+            }
+            AudioClip clip = made.Track(AudioClip.Create("Short tone", length, 1, rate, stream: false));
+            Assert.That(clip.SetData(pcm, 0), Is.True);
+            SfxCue shot = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new(clip) { StartTimeSeconds = 0.05f }) }) { MinimumIntervalSeconds = 0f }));
+            SfxCue hum = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Loop = true }));
+            SfxPlayer sfx = made.Track(new GameObject("Ending SFX")).AddComponent<SfxPlayer>();
+            // The render outruns the unscaled time of Update and of rate limits, so the test moves the fades and sets no limit.
+            sfx.enabled = false;
+            sfx.Library = made.Track(SfxLibrary.Create(new(shot, hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            AudioLayout layout = new();
+            layout.Refresh();
+            float loudest = 0f;
+            float last = 0f;
+
+            IEnumerator Render(int most, SfxVoiceHandle play)
+            {
+                loudest = 0f;
+                last = 0f;
+                for (int frame = 0; frame < most && sfx.IsPlaying(play); ++frame)
+                {
+                    yield return null;
+                    float peak = RenderPeak(layout.Channels, out _);
+                    loudest = Math.Max(loudest, peak);
+                    last = 0.001f < peak ? peak : last;
+                    sfx.Tick(1f / Time.captureFramerate);
+                }
+            }
+
+            Assert.That(sfx.TryPlay(shot, out SfxVoiceHandle first), Is.True);
+            yield return Render(45, first);
+            Assert.That(loudest, Is.GreaterThan(0.1f));
+            Assert.That(sfx.IsPlaying(first), Is.False);
+            Assert.That(sfx.Stop(first), Is.False, "a clip that runs out ends its play in that frame");
+
+            // Unity moves the playhead of a clip that ran out in the next frame, here to the position of the seek.
+            Assert.That(sfx.TryPlay(shot, out SfxVoiceHandle sought), Is.True);
+            Assert.That(sfx.TrySeekFromStart(sought, 0.05f), Is.True);
+            AudioSource source = sfx.GetMonitorSource(0);
+            for (int frame = 0; frame < 45 && source.isPlaying; ++frame)
+            {
+                yield return null;
+                _ = RenderPeak(layout.Channels, out _);
+            }
+
+            int atEnd = source.timeSamples;
+            yield return null;
+            _ = RenderPeak(layout.Channels, out _);
+            Assert.That(source.isPlaying, Is.False);
+            Assert.That(sfx.Stop(sought), Is.False, "it stays ended in the frames after");
+            TestContext.Out.WriteLine($"Held loop output comes after a clip of {length} samples that read {atEnd} at its end and {source.timeSamples} in the next frame.");
+
+            Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
+            SfxVoiceHandle play = loop.ToVoiceHandle();
+            yield return Render(15, play);
+            Assert.That(sfx.IsPlaying(play), Is.True, "a loop goes on past the end of its clip");
+            float level = loudest;
+            Assert.That(sfx.StopLoop(loop, 0.5f, MusicEase.Linear), Is.True);
+            yield return Render(45, play);
+            Assert.That(sfx.IsPlaying(play), Is.False, "the fade ends the loop");
+            TestContext.Out.WriteLine($"Held loop output peak {level:F6} faded from {loudest:F6} to {last:F6} in its last audible frame.");
+            Assert.That(loudest, Is.GreaterThan(0.5f * level), "the fade starts at the level of the loop");
+            Assert.That(last, Is.LessThan(0.25f * level), "the source stops after the sound has faded, not at its full level");
+        }
+
         private static AudioClip CreateStereoTone(MadeObjects made)
         {
             const int sampleCount = MixMonitorPlayerMeter.SampleCount;
@@ -583,6 +655,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     yield return CheckSfxPan(made);
                     yield return CheckStudioPeak(made);
                     yield return CheckTimedStarts(made);
+                    yield return CheckVoiceEnds(made);
                 }
                 finally
                 {
