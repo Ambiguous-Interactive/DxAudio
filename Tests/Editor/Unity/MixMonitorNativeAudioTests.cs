@@ -305,10 +305,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             AudioClip clip = made.Track(AudioClip.Create("Short tone", length, 1, rate, stream: false));
             Assert.That(clip.SetData(pcm, 0), Is.True);
-            SfxCue shot = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new(clip) { StartTimeSeconds = 0.05f }) })));
+            SfxCue shot = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new(clip) { StartTimeSeconds = 0.05f }) }) { MinimumIntervalSeconds = 0f }));
             SfxCue hum = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Loop = true }));
             SfxPlayer sfx = made.Track(new GameObject("Ending SFX")).AddComponent<SfxPlayer>();
-            // The render runs faster than the unscaled time that Update reads, so the test moves the fades.
+            // The render outruns the unscaled time of Update and of rate limits, so the test moves the fades and sets no limit.
             sfx.enabled = false;
             sfx.Library = made.Track(SfxLibrary.Create(new(shot, hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioLayout layout = new();
