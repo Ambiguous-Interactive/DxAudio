@@ -33,12 +33,12 @@ namespace WallstopStudios.DxAudio.Tests
             };
         }
 
-        private static float[] Tone(double frequencyHz, int frames, float level = 1f)
+        private static float[] Tone(double frequencyHz, int frames, float level = 1f, int rate = Rate)
         {
             float[] samples = new float[frames];
             for (int frame = 0; frame < frames; ++frame)
             {
-                samples[frame] = level * (float)Math.Sin(2d * Math.PI * frequencyHz * frame / Rate);
+                samples[frame] = level * (float)Math.Sin(2d * Math.PI * frequencyHz * frame / rate);
             }
 
             return samples;
@@ -428,10 +428,19 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void ANewSampleRateKeepsThePitchAndTheDecay()
         {
-            float[] input = Noise(2UL, Rate / 4);
-            DspResonatorFilter effect = OneMode();
-            Render(effect, input);
-            Assert.That(Render(effect, input, 1, Rate / 2), Is.EqualTo(Render(OneMode(), input, 1, Rate / 2)));
+            const int NewRate = Rate / 2;
+            const float DecaySeconds = 0.4f;
+            DspResonatorFilter effect = OneMode(DecaySeconds);
+            Render(effect, Tone(440d, Rate / 4));
+
+            // The tone of the mode keeps its level only at the right pitch, and falls by 30 dB in half the decay.
+            float[] input = Tone(440d, 2 * NewRate, 1f, NewRate);
+            Array.Clear(input, NewRate, NewRate);
+            float[] output = Render(effect, input, 1, NewRate);
+            float steady = Peak(output, NewRate - 200, 200);
+            Assert.That(Decibels(steady, 1d), Is.Zero.Within(0.25d));
+            int half = NewRate + (int)(0.5f * DecaySeconds * NewRate);
+            Assert.That(Decibels(Peak(output, half - 30, 60), steady), Is.EqualTo(-30d).Within(1d));
         }
 
         [TestCase(1, 1)]

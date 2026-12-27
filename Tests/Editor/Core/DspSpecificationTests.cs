@@ -620,7 +620,6 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(entry.TryGetProperty("unit", out _), Is.False);
             bool isNumber = string.Equals(Text(entry, "items"), "number", StringComparison.Ordinal);
             Assert.That(isNumber || string.Equals(Text(entry, "items"), "object", StringComparison.Ordinal), Is.True);
-            DspJsonValue item = isNumber ? DspJsonValue.FromFloat(0.5f) : Get(entry, "default").ArrayItems[0];
             Assert.That(Get(entry, "minItems").TryGetInt32(out int minimum), Is.True);
             Assert.That(Get(entry, "maxItems").TryGetInt32(out int maximum), Is.True);
             Assert.That(minimum, Is.EqualTo(1));
@@ -630,15 +629,14 @@ namespace WallstopStudios.DxAudio.Tests
                 DspJsonValue list = DspJsonValue.Array();
                 for (int index = 0; index < count; ++index)
                 {
-                    list.Add(item);
+                    list.Add(isNumber ? DspJsonValue.FromFloat((index + 1) / 128f) : Get(entry, "default").ArrayItems[0]);
                 }
 
                 bool isAccepted = TryRoundTrip(typeId, Only(key, list), out DspJsonValue exported, out string reason);
                 Assert.That(isAccepted, Is.EqualTo(minimum <= count && count <= maximum), $"{count} items");
                 if (isAccepted)
                 {
-                    // A resonator extends a short list to its mode count, so the two lengths can differ.
-                    Assert.That(Get(exported, key).ArrayItems, Is.Not.Empty);
+                    Assert.That(Get(exported, key).ToFormattedJson(), Is.EqualTo(list.ToFormattedJson()));
                 }
                 else
                 {

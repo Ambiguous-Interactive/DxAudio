@@ -70,6 +70,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Report only the source node that fails, not also a missing input node or missing knob targets, when a source asset creates no source ([#560](https://github.com/Ambiguous-Interactive/DxAudio/issues/560)).
 - Keep a resonator's `ratioSet` when a graph JSON document lists `customRatios` before it ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
 - Keep a setting of a `DspResonatorBank` that another thread changes while a block starts; the bank could play the old value until the next change ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535)).
+- Keep every one of the `customRatios` of a resonator in a graph JSON export; it wrote only as many as `modeCount`, so a longer list lost its end ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535)).
 
 ## [0.8.0] - 2026-12-20
 

@@ -76,12 +76,11 @@ namespace WallstopStudios.DxAudio
             set => Set(ref _dampingSpread, AudioMath.ClampFinite(value, 0f, 1f, DspResonatorBank.DefaultDampingSpread));
         }
 
-        internal bool UsesCustomRatios => 0 < Volatile.Read(ref _customRatioCount);
+        /// <summary>How many custom ratios replace the ratio set, or zero while the set plays.</summary>
+        internal int CustomRatioCount => Volatile.Read(ref _customRatioCount);
 
         private readonly Mode[] _modes = new Mode[DspResonatorBank.MaximumModeCount];
         private readonly float[] _customRatios = new float[DspResonatorBank.MaximumModeCount];
-
-        // Zero while the ratio set plays.
         private int _customRatioCount;
         private int _modeCount = DspResonatorBank.DefaultModeCount;
         private float _baseFrequencyHz = DspResonatorBank.DefaultBaseFrequencyHz;
@@ -182,7 +181,7 @@ namespace WallstopStudios.DxAudio
 
         internal float GetRatio(int mode)
         {
-            int customRatioCount = Volatile.Read(ref _customRatioCount);
+            int customRatioCount = CustomRatioCount;
             if (mode < customRatioCount)
             {
                 return _customRatios[mode];

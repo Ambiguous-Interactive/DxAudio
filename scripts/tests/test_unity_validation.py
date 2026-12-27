@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import struct
@@ -103,6 +104,22 @@ class PairedAllocationTests(unittest.TestCase):
                     cases[0].replace("Passed", "Skipped"),
                 ):
                     reject(label, [replacement, *cases[1:]])
+
+    def test_each_count_matches_the_cases_in_the_test_sources(self) -> None:
+        # A new case fails the licensed run when nobody raises its count, so compare them here.
+        sources = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in sorted((REPO_ROOT / "Tests" / "Editor" / "Unity").glob("*.cs"))
+        )
+        for label, (_, counts) in validation.PAIRED_PROBES.items():
+            for method, count in counts.items():
+                with self.subTest(project=label, method=method):
+                    found = re.findall(
+                        rf"((?:^ *\[.*\]\n)+) *public void {method}\(", sources, re.MULTILINE
+                    )
+                    assert len(found) == 1, f"{method} must have one definition, not {len(found)}"
+                    cases = len(re.findall(r"^ *\[Test(?:Case\(.*)?\]$", found[0], re.MULTILINE))
+                    assert cases == count, f"{method} has {cases} cases, but {label} needs {count}"
 
 
 class RedactionTests(unittest.TestCase):

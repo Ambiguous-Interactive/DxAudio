@@ -293,7 +293,7 @@ namespace WallstopStudios.DxAudio.Editor
                 if (node.IsSource)
                 {
                     DspSource source = node.SourceFactory();
-                    if (source is DspResonatorBank bank && bank.Modes.UsesCustomRatios)
+                    if (source is DspResonatorBank bank && 0 < bank.Modes.CustomRatioCount)
                     {
                         errors.Add(new DspGraphJsonError(node.Name, "Resonator Bank \"customRatios\" cannot be stored on a DspResonatorBankAsset."));
                         continue;
@@ -319,7 +319,7 @@ namespace WallstopStudios.DxAudio.Editor
                     for (int effectIndex = 0; effectIndex < chain.Count; ++effectIndex)
                     {
                         DspEffect effect = chain[effectIndex];
-                        if (effect is DspResonatorFilter resonator && resonator.Modes.UsesCustomRatios)
+                        if (effect is DspResonatorFilter resonator && 0 < resonator.Modes.CustomRatioCount)
                         {
                             errors.Add(new DspGraphJsonError(node.Name, $"Effect[{effectIndex}] \"customRatios\" cannot be stored on a DspResonatorFilterAsset."));
                             continue;
