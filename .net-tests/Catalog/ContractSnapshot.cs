@@ -53,7 +53,7 @@ namespace WallstopStudios.DxAudio.Tooling
             foreach (BaseTypeDeclarationSyntax type in root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
             {
                 string name = string.Join(".", type.AncestorsAndSelf().OfType<BaseTypeDeclarationSyntax>().Reverse().Select(item => item.Identifier.ValueText));
-                string scope = string.Join(".", type.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse().Select(item => item.Name.ToString()));
+                string scope = string.Join(".", type.Ancestors().OfType<NamespaceDeclarationSyntax>().Reverse().Select(item => item.Name.ToString()));
                 string prefix = $"{path} {(modern ? "modern" : "floor")} {scope}.{name}";
                 if (type.AncestorsAndSelf().OfType<BaseTypeDeclarationSyntax>().All(item => Public(item.Modifiers)))
                 {

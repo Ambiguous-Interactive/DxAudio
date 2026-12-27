@@ -9,8 +9,11 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Controls/**" />
-    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(RoslynTargetsPath)/bincore/Microsoft.CodeAnalysis.dll" />
-    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(RoslynTargetsPath)/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
+    <!--
+      The compiler of Unity 2021.3, not the newer one of the SDK. Analyzers can fail on what the older one gives them (#589), and
+      that editor runs only at night, while each pull request runs a newer one.
+    -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="3.8.0" />
     <!-- The NUnit API that Unity's tests compile against, so the NUnit analyzers check them. Nothing here calls it. -->
     <PackageReference Include="NUnit" Version="3.14.0" />
   </ItemGroup>

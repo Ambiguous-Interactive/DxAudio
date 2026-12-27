@@ -3,6 +3,7 @@ namespace WallstopStudios.DxAudio.Tooling
     using System;
     using System.Collections.Generic;
     using System.Collections.Immutable;
+    using System.Globalization;
     using System.IO;
     using System.Linq;
     using System.Reflection;
@@ -87,6 +88,12 @@ namespace WallstopStudios.DxAudio.Tooling
 
         // A type name that an analyzer holds as a string is one its rules look up.
         private static readonly Regex UnityName = new(@"^Unity(Engine|Editor)(\.[A-Za-z_][A-Za-z0-9_]*)+$", RegexOptions.CultureInvariant);
+
+        // Only the text of Roslyn's report names the place that an analyzer failed on. The start of the code comes first, and can look like a place.
+        private static readonly Regex FailedOn = new(
+            @"SyntaxTree: (?<path>.+?)\r?\nSyntaxNode: [\s\S]*?\]@\[\d+\.\.\d+\) \((?<line>\d+),(?<column>\d+)\)-\(",
+            RegexOptions.CultureInvariant
+        );
 
         private readonly HashSet<string> _checked = new(StringComparer.Ordinal);
         private readonly Dictionary<string, JsonElement?> _definitions = new(StringComparer.Ordinal);
@@ -306,6 +313,12 @@ namespace WallstopStudios.DxAudio.Tooling
             return space != null;
         }
 
+        // Roslyn counts lines and columns from 0.
+        private static int Position(Group number)
+        {
+            return int.Parse(number.Value, CultureInfo.InvariantCulture) + 1;
+        }
+
         // Runs the analyzers over what Unity's compile of the configuration that symbols name holds: its files, the Unity types and the suppressions.
         public void Check(string root, CSharpCompilation compilation, string[] symbols, ISet<string> findings)
         {
@@ -349,11 +362,17 @@ namespace WallstopStudios.DxAudio.Tooling
             // An analyzer that throws reports no finding of its own, so its exception is one: Unity fails on it too.
             CompilationWithAnalyzersOptions run = new(
                 new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty),
-                (error, analyzer, _) =>
+                (error, analyzer, report) =>
                 {
+                    string text = report.GetMessage(CultureInfo.InvariantCulture);
+                    Match code = FailedOn.Match(text);
+                    string finding = code.Success
+                        ? $"{code.Groups["path"].Value}:{Position(code.Groups["line"])}:{Position(code.Groups["column"])}: [analyzer-exception] "
+                            + $"{analyzer.GetType().FullName} threw {error.GetType().Name}. Unity 2021.3 fails on it too: {error.Message}"
+                        : $"Analyzer: [analyzer-exception] {string.Join(" ", text.Split('\n', StringSplitOptions.TrimEntries))}";
                     lock (findings)
                     {
-                        findings.Add($"{analyzer.GetType().FullName}: [analyzer-exception] {error.GetType().Name}: {error.Message}");
+                        findings.Add(finding);
                     }
                 },
                 concurrentAnalysis: true,
