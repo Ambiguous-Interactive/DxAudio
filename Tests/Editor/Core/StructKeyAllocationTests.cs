@@ -195,7 +195,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void ComparingAndHashingSoundEffectValuesDoesNotAllocate()
         {
             SfxDropCounts counts = new(1, 2, 3, 4, 5);
-            SfxVoiceState voice = new(true, true, false, SfxPriority.High, 1.25f, isPaused: true);
+            SfxVoiceState voice = new(true, true, false, SfxPriority.High, 1.25f, isPaused: true, isFadingOut: true);
             SfxVariation variation = new(true, -120f, 180f, -6f, -1f)
             {
                 UseShuffle = true,
@@ -205,7 +205,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
 
             AllocationCounter.AssertNoKeyAllocations(counts, 400233476);
-            AllocationCounter.AssertNoKeyAllocations(voice, -1605482514);
+            AllocationCounter.AssertNoKeyAllocations(voice, -1894629431);
             AllocationCounter.AssertNoKeyAllocations(variation, -1504869413);
         }
 

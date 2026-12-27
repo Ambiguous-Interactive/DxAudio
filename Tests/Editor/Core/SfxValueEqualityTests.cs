@@ -47,6 +47,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 new(true, true, false, SfxPriority.Medium, 0f),
                 new(true, false, true, SfxPriority.Medium, 0f),
                 new(true, false, false, SfxPriority.Medium, 0f, isPaused: true),
+                new(true, false, false, SfxPriority.Medium, 0f, isFadingOut: true),
                 new(true, false, false, SfxPriority.High, 0f),
                 new(true, false, false, SfxPriority.Medium, 1f)
             );

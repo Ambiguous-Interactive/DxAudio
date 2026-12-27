@@ -29,6 +29,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             yield return new TestCaseData(new[] { Paused(SfxPriority.Medium) }, SfxPriority.Medium, 0, 0, true).SetName("An equal cue may reuse a paused voice");
             yield return new TestCaseData(new[] { Paused(SfxPriority.Low) }, SfxPriority.High, 0, 0, true).SetName("A higher cue may take a paused voice");
             yield return new TestCaseData(new[] { new SfxVoiceState(), Busy(SfxPriority.Low, 0f) }, SfxPriority.High, 0, 1, true).SetName("An undescribed voice is never chosen");
+            yield return new TestCaseData(new[] { Fading(SfxPriority.High, 5f) }, SfxPriority.Low, 0, 0, true).SetName("Any cue takes a voice that fades out");
+            yield return new TestCaseData(new[] { Busy(SfxPriority.Low, 0f), Fading(SfxPriority.High, 5f), Free }, SfxPriority.High, 0, 2, false).SetName(
+                "An idle voice wins over one that fades out"
+            );
+            yield return new TestCaseData(new[] { Busy(SfxPriority.Low, 0f), Fading(SfxPriority.High, 5f) }, SfxPriority.High, 0, 1, true).SetName(
+                "A voice that fades out goes before a less important one after it"
+            );
+            yield return new TestCaseData(new[] { Fading(SfxPriority.High, 5f), Busy(SfxPriority.Low, 0f) }, SfxPriority.High, 0, 0, true).SetName(
+                "A voice that fades out goes before a less important one before it"
+            );
+            yield return new TestCaseData(new[] { Fading(SfxPriority.Low, 4f), Fading(SfxPriority.Low, 3f) }, SfxPriority.Low, 0, 1, true).SetName(
+                "The oldest of two that fade out goes first"
+            );
         }
 
         private static SfxVoiceState Busy(SfxPriority priority, float startedAt)
@@ -44,6 +57,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static SfxVoiceState Paused(SfxPriority priority)
         {
             return new SfxVoiceState(isUsable: true, isPlaying: false, isHeld: false, priority, startedAtUnscaledTime: 0f, isPaused: true);
+        }
+
+        private static SfxVoiceState Fading(SfxPriority priority, float startedAt)
+        {
+            return new SfxVoiceState(isUsable: true, isPlaying: true, isHeld: false, priority, startedAt, isFadingOut: true);
         }
 
         [TestCaseSource(nameof(Cases))]

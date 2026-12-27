@@ -370,6 +370,12 @@ namespace WallstopStudios.DxAudio
             return source != null && source.isActiveAndEnabled;
         }
 
+        /// <summary>Whether a pause, or a clip that still loads, holds this voice at its playhead.</summary>
+        private static bool IsHalted(AudioSource source, in VoicePlayback active)
+        {
+            return active.paused || (AudioListener.pause && !source.ignoreListenerPause) || (active.clip != null && active.clip.loadState == AudioDataLoadState.Loading);
+        }
+
         private static bool HasLostPlay(AudioSource source, bool playing, in VoicePlayback active)
         {
             return (active.Held && source.clip != active.clip) || VoiceClip.HasLostSoundForSource(source, playing);
@@ -463,7 +469,8 @@ namespace WallstopStudios.DxAudio
             }
 
             active.level = active.fade.Advance(advance);
-            if (active.fade.IsFinished)
+            // A fade-out stays at zero for one update, so that its source stops in silence.
+            if (active.fade.IsFinished && !active.ending)
             {
                 active.fading = false;
                 active.level = 1f;
@@ -571,28 +578,48 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Whether this exact play is running, including when muted.</summary>
-        /// <remarks>A waiting or paused play and a driven loop between passes return false. Use <see cref="IsLoopHeld"/> to check a hold.</remarks>
+        /// <remarks>
+        /// A waiting or paused play and a driven loop between passes return false. A play that <see cref="Stop"/> fades out returns true until
+        /// it is silent. Use <see cref="IsLoopHeld"/> to check a hold.
+        /// </remarks>
         public bool IsPlaying(in SfxVoiceHandle handle)
         {
-            int index = handle.voice;
-            if (index < 0 || _plays.Length <= index || !handle.Matches(_plays[index].issued))
+            return OwnsPlay(handle) && IsSounding(handle.voice);
+        }
+
+        /// <summary>Stops one play, or fades it out over <paramref name="fadeOutSeconds"/> first.</summary>
+        /// <remarks>
+        /// The handle stays valid until the sound is silent. A second stop can end a fade sooner but not later. A sound that is paused or
+        /// waits for its start stops at once. A new cue takes the voice of a sound that fades out before any other busy voice. The fade
+        /// moves in the player's update, so it holds during a pause and while the player is disabled.
+        /// </remarks>
+        /// <returns>False for a play that has ended.</returns>
+        public bool Stop(in SfxVoiceHandle handle, float fadeOutSeconds = 0f, MusicEase ease = MusicEase.OutSine)
+        {
+            return OwnsPlay(handle) && EndPlay(handle.voice, fadeOutSeconds, ease);
+        }
+
+        /// <summary>Stops every play of a cue, loops included, or fades each one out as <see cref="Stop"/> does.</summary>
+        /// <returns>How many plays it stopped.</returns>
+        public int StopCue(SfxCue cue, float fadeOutSeconds = 0f, MusicEase ease = MusicEase.OutSine)
+        {
+            int stopped = 0;
+            for (int index = 0; index < _plays.Length; ++index)
             {
-                return false;
+                if (ReferenceEquals(_plays[index].cue, cue) && EndPlay(index, fadeOutSeconds, ease))
+                {
+                    ++stopped;
+                }
             }
 
-            ref VoicePlayback active = ref _plays[index];
-            if (_paused || active.paused || (0d < active.startsAt && AudioSettings.dspTime < active.startsAt))
-            {
-                return false;
-            }
+            return stopped;
+        }
 
-            AudioSource voice = _voices[index];
-            return IsUsable(voice)
-                && voice.isPlaying
-                && (!AudioListener.pause || voice.ignoreListenerPause)
-                && active.clip != null
-                && voice.clip == active.clip
-                && active.clip.loadState == AudioDataLoadState.Loaded;
+        /// <summary>Stops every play of the cue the library lists under <paramref name="key"/>.</summary>
+        /// <returns>How many plays it stopped. An unknown key stops none.</returns>
+        public int StopCue(string key, float fadeOutSeconds = 0f, MusicEase ease = MusicEase.OutSine)
+        {
+            return _library != null && _library.TryGetCue(key, out SfxCue cue) ? StopCue(cue, fadeOutSeconds, ease) : 0;
         }
 
         /// <summary>Places a playing spatial voice in world space and replaces its follow target.</summary>
@@ -811,22 +838,13 @@ namespace WallstopStudios.DxAudio
             return IsLoopHeld(handle) && TryPlaceVoice(handle.voice, null);
         }
 
-        /// <summary>Stops the loop <paramref name="handle"/> holds. A stale handle stops nothing.</summary>
-        /// <returns>Whether the handle released its hold, even if its source has disappeared.</returns>
-        public bool StopLoop(in SfxLoopHandle handle)
+        /// <summary>Releases the loop <paramref name="handle"/> holds and stops it, or fades it out as <see cref="Stop"/> does. A stale handle stops nothing.</summary>
+        /// <remarks>The hold ends at once, so a loop that fades out does not count toward the loop limit. A second call can end the fade sooner.</remarks>
+        /// <returns>False for a loop that has ended. True also when the source of a held loop has disappeared.</returns>
+        public bool StopLoop(in SfxLoopHandle handle, float fadeOutSeconds = 0f, MusicEase ease = MusicEase.OutSine)
         {
-            if (!OwnsLoop(handle))
-            {
-                return false;
-            }
-
-            StopVoice(handle.voice);
-            if (0 < _playback.WarmClips.RetiredCount)
-            {
-                _playback.FlushRetiredWarmClips();
-            }
-
-            return true;
+            int index = handle.voice;
+            return 0 <= index && index < _plays.Length && _plays[index].IsLoop && handle.Matches(_plays[index].issued) && EndPlay(index, fadeOutSeconds, ease);
         }
 
         /// <summary>Prepares shuffle storage, synthetic clips, and effects for a reference cue before it plays.</summary>
@@ -937,9 +955,18 @@ namespace WallstopStudios.DxAudio
         /// <summary>Stops every voice, loops included, and forgets every rate limit and take.</summary>
         public void StopAll()
         {
+            StopAll(0f);
+        }
+
+        /// <summary>Fades every voice out as <see cref="Stop"/> does, loops included, and forgets every rate limit and take.</summary>
+        public void StopAll(float fadeOutSeconds, MusicEase ease = MusicEase.OutSine)
+        {
             for (int index = 0; index < _voices.Length; ++index)
             {
-                StopVoice(index);
+                if (!EndPlay(index, fadeOutSeconds, ease))
+                {
+                    StopVoice(index);
+                }
             }
 
             _throttle.Clear();
@@ -979,18 +1006,14 @@ namespace WallstopStudios.DxAudio
         /// <param name="deltaSeconds">The time since the last update.</param>
         /// <param name="frame">The frame this update runs in. A fade that started earlier in it does not move yet.</param>
         /// <param name="dspTime">The DSP time of this update, which tells when a delayed or scheduled sound starts.</param>
-        /// <remarks>Each step costs nothing per voice when it has nothing to do: no hold, no lent effect, no fade and no follow.</remarks>
+        /// <remarks>Beside one look at each active one-shot, a step costs nothing per voice when it has nothing to do: no hold, no fade and no follow.</remarks>
         internal void Tick(float deltaSeconds, int frame, double dspTime)
         {
             ReclaimLostHolds();
+            RetireFinishedPlays();
             if (0 < _animatedCount)
             {
                 AnimateVoices(MusicRamp.ClampDuration(deltaSeconds), frame, dspTime);
-            }
-
-            if (0 < _dspPool.LentCount)
-            {
-                ReclaimFinishedDspSlots();
             }
 
             if (0 < _playback.WarmClips.RetiredCount)
@@ -1093,7 +1116,7 @@ namespace WallstopStudios.DxAudio
                 StopVoice(voice);
             }
 
-            return new SfxVoiceState(usable, playing && !lost, active.Held, active.priority, active.startedAt, isPaused: usable && active.paused);
+            return new SfxVoiceState(usable, playing && !lost, active.Held, active.priority, active.startedAt, isPaused: usable && active.paused, isFadingOut: active.ending);
         }
 
         private void Awake()
@@ -1319,9 +1342,9 @@ namespace WallstopStudios.DxAudio
                     && VoiceClip.CanStart(play.Clip);
                 if (resolved && !_rebuildPending && IsUsable(voice))
                 {
-                    // A stopped one-shot cannot resume, even if a cold effect cancels its replacement.
+                    // A stopped one-shot cannot resume, even if a cold effect cancels its replacement. No effect finds its play.
                     bool wasPaused = _plays[index].paused;
-                    _plays[index].paused = false;
+                    ForgetPlay(index);
                     if (interrupts || wasPaused)
                     {
                         voice.Stop();
@@ -1426,6 +1449,7 @@ namespace WallstopStudios.DxAudio
             voice.clip = play.Clip;
             ref VoicePlayback active = ref _plays[index];
             active.mode = mode;
+            active.cue = cue;
             active.clip = play.Clip;
             active.offset = mode == PlaybackMode.Driven ? AudioClipStart.Clamped(play.Clip, play.Variant.StartTimeSeconds) : play.StartSeconds;
             voice.time = active.offset;
@@ -1435,8 +1459,7 @@ namespace WallstopStudios.DxAudio
             active.gain = gain;
             active.scale = 1f;
 
-            // The voice's last play may still be ticking. A fade starts from silence and rises in Tick.
-            EndAnimation(ref active);
+            // A fade starts from silence and rises in Tick.
             float fadeSeconds = MusicRamp.ClampDuration(options.FadeInSeconds);
             active.fading = 0f < fadeSeconds;
             active.level = 1f;
@@ -1452,8 +1475,7 @@ namespace WallstopStudios.DxAudio
             active.follow = follow != null ? follow : null;
             if (active.fading || active.follow != null)
             {
-                active.animated = true;
-                ++_animatedCount;
+                Animate(ref active);
             }
 
             voice.volume = active.Gain * EffectiveVolume;
@@ -1732,7 +1754,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private void ReclaimFinishedDspSlots(int excludeVoice = -1)
+        private void ReclaimFinishedDspSlots(int excludeVoice)
         {
             int count = _hosts.Length;
             for (int index = 0; index < count; ++index)
@@ -1747,14 +1769,7 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                ref VoicePlayback active = ref _plays[index];
-                if (active.Held || active.paused)
-                {
-                    continue;
-                }
-
-                AudioSource voice = _voices[index];
-                if (voice == null || (!voice.isPlaying && voice.timeSamples == 0))
+                if (HasFinished(index))
                 {
                     ReleaseVoiceDspSlots(index);
                 }
@@ -1912,6 +1927,130 @@ namespace WallstopStudios.DxAudio
             return 0 <= index && index < _plays.Length && handle.Matches(_plays[index].LoopLease);
         }
 
+        private bool OwnsPlay(in SfxVoiceHandle handle)
+        {
+            int index = handle.voice;
+            return 0 <= index && index < _plays.Length && handle.Matches(_plays[index].issued);
+        }
+
+        private bool IsSounding(int index)
+        {
+            ref VoicePlayback active = ref _plays[index];
+            AudioSource voice = _voices[index];
+            return !_paused
+                && IsUsable(voice)
+                && !IsHalted(voice, active)
+                && !(0d < active.startsAt && AudioSettings.dspTime < active.startsAt)
+                && voice.isPlaying
+                && active.clip != null
+                && voice.clip == active.clip
+                && active.clip.loadState == AudioDataLoadState.Loaded;
+        }
+
+        /// <summary>Whether the sound of a play has run out or lost its clip. A held loop has not.</summary>
+        /// <remarks>
+        /// Unity reports a source that waits for its start as playing. It reports one that the application suspends as stopped, but only a
+        /// finished source goes back to its first sample.
+        /// </remarks>
+        private bool HasFinished(int index)
+        {
+            ref VoicePlayback active = ref _plays[index];
+            if (active.issued == 0 || active.Held)
+            {
+                return false;
+            }
+
+            AudioSource voice = _voices[index];
+            if (voice == null)
+            {
+                return true;
+            }
+
+            bool playing = voice.isPlaying;
+            return HasLostPlay(voice, playing, active) || (!playing && voice.timeSamples == 0 && !IsHalted(voice, active));
+        }
+
+        /// <summary>Ends the plays whose sound ran out or lost its clip, so that no later pause can make one look alive.</summary>
+        private void RetireFinishedPlays()
+        {
+            for (int index = 0; index < _plays.Length; ++index)
+            {
+                if (!HasFinished(index))
+                {
+                    continue;
+                }
+
+                // A lost clip leaves its source playing. A silent source needs no stop, and one that the game paused can still go on.
+                AudioSource voice = _voices[index];
+                if (voice != null && HasLostPlay(voice, voice.isPlaying, _plays[index]))
+                {
+                    StopVoice(index);
+                }
+                else
+                {
+                    ForgetPlay(index);
+                    ReleaseVoiceDspSlots(index);
+                }
+            }
+        }
+
+        /// <summary>Ends one play. A sound that nobody hears stops at once, and any other can fade out first.</summary>
+        /// <returns>False when the voice has no play left to end.</returns>
+        private bool EndPlay(int index, float fadeOutSeconds, MusicEase ease)
+        {
+            ref VoicePlayback active = ref _plays[index];
+            if (active.issued == 0 || HasFinished(index))
+            {
+                return false;
+            }
+
+            float seconds = MusicRamp.ClampDuration(fadeOutSeconds);
+            if (seconds <= 0f || !IsSounding(index))
+            {
+                StopVoice(index);
+                if (0 < _playback.WarmClips.RetiredCount)
+                {
+                    _playback.FlushRetiredWarmClips();
+                }
+
+                return true;
+            }
+
+            if (active.ending && active.fade.seconds - active.fade.ElapsedSeconds <= seconds)
+            {
+                return true;
+            }
+
+            ReleaseHold(index);
+            active.ending = true;
+            active.fade = new MusicRamp(active.level, 0f, seconds, ease);
+            active.startFrame = Time.frameCount;
+            active.startsAt = 0d;
+            active.fading = true;
+            Animate(ref active);
+            return true;
+        }
+
+        private void ReleaseHold(int index)
+        {
+            if (_plays[index].Held)
+            {
+                int slot = _plays[index].slot;
+                int moved = _heldVoices[--_heldCount];
+                _heldVoices[slot] = moved;
+                _plays[moved].slot = slot;
+            }
+        }
+
+        private void Animate(ref VoicePlayback active)
+        {
+            if (!active.animated)
+            {
+                active.animated = true;
+                ++_animatedCount;
+            }
+        }
+
         /// <summary>Moves every follow and fade on by <paramref name="step"/> seconds, and stops ticking a voice with neither left.</summary>
         /// <remarks>
         /// A fade waits for a delayed or scheduled sound to start, and holds while the player or the listener pauses its voice. A voice
@@ -1920,7 +2059,6 @@ namespace WallstopStudios.DxAudio
         private void AnimateVoices(float step, int frame, double now)
         {
             float volume = EffectiveVolume;
-            bool listenerPaused = AudioListener.pause;
             int count = _voices.Length;
             for (int index = 0; index < count; ++index)
             {
@@ -1931,17 +2069,9 @@ namespace WallstopStudios.DxAudio
                 }
 
                 AudioSource voice = _voices[index];
-                if (voice == null)
+                if (active.ending && active.fade.IsFinished)
                 {
-                    EndAnimation(ref active);
-                    continue;
-                }
-
-                // Unity reports a waiting source as playing, so only a finished one-shot reads as stopped.
-                bool halted = active.paused || (listenerPaused && !voice.ignoreListenerPause);
-                if (!halted && !active.Held && !voice.isPlaying)
-                {
-                    EndAnimation(ref active);
+                    StopVoice(index);
                     continue;
                 }
 
@@ -1955,7 +2085,7 @@ namespace WallstopStudios.DxAudio
                     voice.transform.position = location;
                 }
 
-                if (active.fading && !halted)
+                if (active.fading && !IsHalted(voice, active))
                 {
                     Fade(voice, ref active, step, volume, frame, now);
                 }
@@ -1981,17 +2111,7 @@ namespace WallstopStudios.DxAudio
 
         private void StopVoice(int index)
         {
-            ref VoicePlayback active = ref _plays[index];
-            if (active.Held)
-            {
-                int slot = active.slot;
-                int moved = _heldVoices[--_heldCount];
-                _heldVoices[slot] = moved;
-                _plays[moved].slot = slot;
-            }
-
-            EndAnimation(ref active);
-            active.ResetTransient();
+            ForgetPlay(index);
             AudioSource source = _voices[index];
             if (source != null)
             {
@@ -2000,6 +2120,15 @@ namespace WallstopStudios.DxAudio
             }
 
             ReleaseVoiceDspSlots(index);
+        }
+
+        /// <summary>Ends the play on this voice. Its source and its effects stay as they are.</summary>
+        private void ForgetPlay(int index)
+        {
+            ref VoicePlayback active = ref _plays[index];
+            ReleaseHold(index);
+            EndAnimation(ref active);
+            active.ResetTransient();
         }
 
         private bool Drop(SfxCue cue, SfxDropReason reason)
@@ -2312,13 +2441,15 @@ namespace WallstopStudios.DxAudio
 
         private struct VoicePlayback
         {
-            public readonly bool Held => mode == PlaybackMode.Continuous || mode == PlaybackMode.Driven;
+            public readonly bool IsLoop => mode == PlaybackMode.Continuous || mode == PlaybackMode.Driven;
+            public readonly bool Held => IsLoop && !ending;
             public readonly long LoopLease => Held ? issued : 0L;
             public readonly float Gain => gain * scale * level;
 
             // Lease identity.
             public long issued;
             public PlaybackMode mode;
+            public SfxCue cue;
             public AudioClip clip;
 
             // Motion and level over time. startsAt is the DSP time a delayed or scheduled sound starts, or zero.
@@ -2329,7 +2460,7 @@ namespace WallstopStudios.DxAudio
             // The frame an immediate fade started in, which its first update skips.
             public int startFrame;
 
-            // Playback parameters and spatial state. level is the fade-in's share of the gain.
+            // Playback parameters and spatial state. level is the fade's share of the gain.
             public float gain;
             public float scale;
             public float level;
@@ -2339,8 +2470,9 @@ namespace WallstopStudios.DxAudio
             public int slot;
             public SfxPriority priority;
 
-            // Lifecycle and placement flags.
+            // Lifecycle and placement flags. ending is set while a stopped play fades out.
             public bool paused;
+            public bool ending;
             public bool centred;
             public bool placed;
             public bool fading;
@@ -2350,8 +2482,10 @@ namespace WallstopStudios.DxAudio
             {
                 issued = 0;
                 mode = default;
+                cue = null;
                 clip = null;
                 paused = false;
+                ending = false;
             }
         }
     }

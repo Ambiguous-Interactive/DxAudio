@@ -162,6 +162,30 @@ For a loop, call `ToVoiceHandle()` on the original `SfxLoopHandle`. A handle reb
 A seek to or past the end of a driven pass keeps the loop held. Use `IsLoopHeld` to check the hold.
 After `RestartLoop` succeeds, keep the same voice handle and count time from the restart.
 
+### Stop one play or many
+
+<!-- snippet: unity statements SfxPlayer _sfx, SfxCue cue -->
+
+```csharp
+if (_sfx.TryPlay(cue, out SfxVoiceHandle speech))
+{
+    _sfx.Stop(speech, 0.3f);                                   // fade out, then free the voice
+}
+
+_sfx.StopCue(cue);                                             // every play of this cue, at once
+_sfx.StopCue("weather/rain", 2f, MusicEase.Linear);            // every play of the cue with this key
+_sfx.StopAll(0.5f);                                            // everything, loops included
+```
+
+Each stop takes an optional fade in seconds and an ease. `Stop` and `StopLoop` return `false` for a play that has ended.
+`StopCue` returns how many plays it stopped, and zero for an unknown key.
+
+- **A fade starts at the current level**, also in the middle of a fade-in. A second stop can end the fade sooner but not later,
+  so you can call it in each frame. A sound that is paused or waits for its start stops at once.
+- **The handle stays valid until the sound is silent.** The sound keeps its follow target. A new cue takes its voice before any
+  other busy voice.
+- **Fades move in `Update`**, so they hold while the player is paused or disabled.
+
 ### Choose the take and the effects of one play
 
 <!-- snippet: unity statements SfxPlayer _sfx, SfxCue cue, DspChainAsset underwater, DspGraphAsset radio -->
@@ -195,7 +219,9 @@ it twice, so warm that chain with `Warm(chain, 2 * _sfx.VoiceCount)`.
 ## Loops
 
 Set **Loop** on the cue. Use `TryPlayLooping` for continuous playback from sample zero. Use
-`TryPlayDrivenLoop` when each pass starts on a signal. Keep the handle until you call `StopLoop`.
+`TryPlayDrivenLoop` when each pass starts on a signal. Keep the handle until you call `StopLoop`, which
+can fade the loop out, as in `StopLoop(loop, 0.5f)`. The hold ends at once, so a loop that fades out does
+not count toward the limit.
 Both take a cue or a library key, and an optional position or `SfxPlayOptions`. A driven loop keeps
 its options on each restart.
 Both count toward the library's **Looping Voice Limit** even when silent. A request beyond the limit
@@ -263,7 +289,7 @@ passes. The call returns `false` for a 2D cue or a handle that no longer holds t
 
 `IsLoopHeld` checks ownership through silence and pauses. When the source or clip disappears, the player
 releases the hold. A stopped loop's handle cannot update or stop its replacement. `StopAll` ends every
-voice and clears rate limits.
+voice and clears rate limits. It takes a fade too.
 
 Keep the complete handle the player returns. The public `voice` and `lease` fields still determine
 equality. Rebuilding a handle from those two numbers loses protection against a reused lease after the

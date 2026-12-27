@@ -75,7 +75,7 @@ nothing and unrelated ones lose 3 dB, which is normal for a wide sound.
 
 `StopLoop` takes the handle from `TryPlayLooping` or `TryPlayDrivenLoop`. A handle from an earlier loop, or from a voice another cue
 reused, matches nothing, so it stops nothing and returns `false`. Store the handle from the call that started the loop
-and clear it after a stop. `StopAll` ends everything, loops included.
+and clear it after a stop. `StopCue` ends every loop of one cue without a handle, and `StopAll` ends everything.
 
 ## The music is silent
 

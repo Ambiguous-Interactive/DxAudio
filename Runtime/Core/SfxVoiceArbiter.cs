@@ -8,8 +8,9 @@ namespace WallstopStudios.DxAudio
     /// never starts. It is wrong when they are not equal. Footsteps are the most frequent cue, so a burst can
     /// hold every voice and drop the beat the player most needs.
     ///
-    /// So an idle voice always wins, and priority decides only when there is none. Among the voices that may
-    /// be taken, the least important goes first, and among equals the oldest, which is closest to finishing.
+    /// So an idle voice always wins, and priority decides only when there is none. Any cue may take a voice that
+    /// fades out, because the game has already ended that sound, and it goes before a sound that should play on.
+    /// Then the least important goes first, and among equals the oldest, which is closest to finishing.
     /// A held voice (a loop) is never taken. A paused voice is not idle, but an equal or higher cue may still take
     /// it, because nothing is audible while it is held.
     /// </remarks>
@@ -47,7 +48,8 @@ namespace WallstopStudios.DxAudio
             for (int i = 0; i < voiceCount; ++i)
             {
                 SfxVoiceState state = voices[i];
-                if (!state.CanBeTakenFrom || incoming < state.priority || (incoming == state.priority && !state.isPaused))
+                bool yields = state.isFadingOut || state.priority < incoming || (state.priority == incoming && state.isPaused);
+                if (!state.CanBeTakenFrom || !yields)
                 {
                     continue;
                 }
@@ -60,7 +62,11 @@ namespace WallstopStudios.DxAudio
 
                 // Ordering by age alone would let a High cue cut a long Medium while a fresh Low sat untouched.
                 SfxVoiceState best = voices[victim];
-                if (state.priority < best.priority || (state.priority == best.priority && state.startedAtUnscaledTime < best.startedAtUnscaledTime))
+                bool goesFirst =
+                    state.isFadingOut != best.isFadingOut ? state.isFadingOut
+                    : state.priority != best.priority ? state.priority < best.priority
+                    : state.startedAtUnscaledTime < best.startedAtUnscaledTime;
+                if (goesFirst)
                 {
                     victim = i;
                 }
