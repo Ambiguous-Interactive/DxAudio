@@ -395,6 +395,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.isPlaying, Is.False, "a loop that no longer has an owner never ends");
         }
 
+        [Test]
+        public void ALoopThatFadesOutStopsWhenTheNextSoundCannotStart()
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, "hum", loop: true);
+            DspChainAsset broken = made.Track(DspChainAsset.Create(new(made.Track(ScriptableObject.CreateInstance<BrokenEffect>()))));
+            SfxCue tap = Cue(made, "tap");
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(hum, tap) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.StopLoop(loop, 4f * Tick), Is.True);
+            AudioSource voice = Voice(player, loop.ToVoiceHandle());
+            voice.timeSamples = ClipRate;
+            voice.Pause();
+            SfxPlayOptions options = SfxPlayOptions.Default.WithChain(broken).WithChainMode(SfxDspOverrideMode.ReplaceCue);
+            Assert.That(() => player.Play(tap, options), Throws.InvalidOperationException);
+            voice.UnPause();
+            Assert.That(voice.isPlaying, Is.False, "the loop has no owner any more");
+        }
+
         [TestCase(0f, 0f)]
         [TestCase(1f, 0f)]
         [TestCase(0f, 2f)]
@@ -404,13 +423,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("tap", ClipSamples, 1, ClipRate, stream: false));
             DspChainAsset chain = made.Track(DspChainAsset.Create(new(made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)))));
-            SfxCue tap = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new(clip) { StartTimeSeconds = startSeconds }) }) { Chain = chain }));
+            SfxCue tap = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new(clip) { StartTimeSeconds = startSeconds }) }) { Chain = chain, SpatialBlend = 1f }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new(tap) { VoiceCount = 1 }));
             Transform target = made.Track(new GameObject("target")).transform;
             Assert.That(player.TryPlay(tap, SfxPlayOptions.Default.WithFollowTarget(target), out SfxVoiceHandle play), Is.True);
             Assert.That(seekSeconds == 0f || player.TrySeekFromStart(play, seekSeconds), Is.True);
             player.Tick(Tick);
             Assert.That(player.DspPool.LentCount, Is.EqualTo(1));
+            Assert.That(player.AnimatedVoiceCount, Is.EqualTo(1));
 
             // Unity leaves a source whose clip ran out at the last position that was set, as the native audio test measures.
             AudioSource voice = Voice(player, play);
@@ -584,6 +604,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             Assert.That(player.AnimatedVoiceCount, Is.Zero);
+        }
+
+        private sealed class BrokenEffect : DspEffectAsset
+        {
+            public override DspEffect CreateEffect()
+            {
+                throw new InvalidOperationException("No effect");
+            }
+
+            public override string Describe()
+            {
+                return "Broken";
+            }
         }
     }
 }
