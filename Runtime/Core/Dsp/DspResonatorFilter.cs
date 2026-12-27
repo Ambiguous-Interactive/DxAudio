@@ -170,7 +170,7 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         private void Tune(DspModes.Mode[] modes)
         {
-            double lowestTurn = 2d * Math.PI * DspResonatorBank.MinimumBaseFrequencyHz / _sampleRate;
+            double lowestTurn = DspModes.LowestTurn(_sampleRate);
             for (int index = 0; index < DspResonatorBank.MaximumModeCount; ++index)
             {
                 DspModes.Mode mode = modes[index];

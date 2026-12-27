@@ -19,6 +19,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         /// <summary>The options that are not a setting of their node, with a value and how to read it back from the node.</summary>
         private static readonly Dictionary<string, (object Value, Func<object, object> Read)> Lists = new(StringComparer.Ordinal)
         {
+            { nameof(DspResonatorBankOptions.CustomRatios), (new float[] { 1f, 2.5f }, CustomRatiosOf) },
             { nameof(DspToneBankOptions.Tones), (new DspTone[] { new DspTone(2f, 0.5f) }, node => ((DspToneBank)node).CopyTones()) },
             { nameof(DspEnvelopeOptions.Output), (DspPortKind.Control, node => ((DspEnvelope)node).OutputKind) },
             { nameof(DspParticleOptions.Scale), (DspScale.MinorPentatonic, node => ((DspParticle)node).Scale) },
@@ -76,6 +77,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(changed.GetHashCode(), Is.EqualTo(initialized.GetHashCode()), setting.Name);
             Assert.That(changed.Equals(defaults), Is.False, setting.Name);
             Assert.That(changed.GetHashCode(), Is.Not.EqualTo(defaults.GetHashCode()), setting.Name);
+        }
+
+        private static object CustomRatiosOf(object node)
+        {
+            return node is DspResonatorFilter effect ? effect.Modes.CopyCustomRatios() : ((DspResonatorBank)node).Modes.CopyCustomRatios();
         }
 
         private static object CreateNode(ScriptableObject asset)
@@ -756,6 +762,24 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(asset.Problem, Is.EqualTo(problem));
         }
 
+        [TestCase(new float[0], "metal", true)]
+        [TestCase(new float[] { 1f, 2.5f }, "custom", true)]
+        [TestCase(new float[] { 1f, 0f }, "invalid custom", false)]
+        public void AResonatorSaysWhichRatiosItHas(float[] ratios, string described, bool plays)
+        {
+            using MadeObjects made = new();
+            DspResonatorBankAsset bank = made.Track(DspResonatorBankAsset.Create(new DspResonatorBankOptions { CustomRatios = ratios }));
+            DspResonatorFilterAsset effect = made.Track(DspResonatorFilterAsset.Create(new DspResonatorFilterOptions { CustomRatios = ratios }));
+            Assert.That(bank.CustomRatios, Is.EqualTo(ratios).And.Not.SameAs(ratios));
+            Assert.That(effect.CustomRatios, Is.EqualTo(ratios).And.Not.SameAs(ratios));
+            Assert.That(bank.Describe(), Is.EqualTo($"{described} 8 modes, 220 Hz, T60 0.6 s"));
+            Assert.That(effect.Describe(), Does.StartWith($"{described} 8 modes, 220 Hz, T60 0.6 s, mix"));
+
+            // An effect with ratios that cannot play uses its ratio set.
+            float[] expected = plays ? ratios : Array.Empty<float>();
+            Assert.That(((DspResonatorFilter)effect.CreateEffect()).Modes.CopyCustomRatios(), Is.EqualTo(expected));
+        }
+
         [Test]
         public void EachOptionThatIsNoSettingOfTheNodeIsAListThatReachesIt()
         {
@@ -788,7 +812,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             }
 
-            Assert.That(lists, Is.EqualTo(Lists.Count));
+            Assert.That(lists, Is.EqualTo(Lists.Count + 1), "Both resonators have custom ratios.");
         }
     }
 }

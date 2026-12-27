@@ -23,6 +23,8 @@ All notable changes to this package are documented here. The format follows [Kee
 - Add `HighDecayRatio` and `CrossoverHz` to `DspReverb`, its asset and its graph JSON, so that the highs of a room fade before the lows ([#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
 - Mark a gate parameter with `DspParameterDescriptor.IsGate`, so that a wire also closes it where the signal falls, and a live voice hears a quick close and open and holds it through a device change ([#534](https://github.com/Ambiguous-Interactive/DxAudio/issues/534), [#576](https://github.com/Ambiguous-Interactive/DxAudio/issues/576)).
 - Add a `DspResonatorFilter` effect and its asset, which let any sound ring the modes of a glass, a bowl or a bell and change while they ring ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535)).
+- Add a bow to `DspResonatorBank`, which makes a glass or a bowl sing while the `gate` is open, with `BowPressure` for its start and brightness and `BowVelocity` for its loudness ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535)).
+- Add `CustomRatios` to the assets of `DspResonatorBank` and `DspResonatorFilter`, so that a graph JSON import keeps them ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535)).
 
 ### Changed
 
@@ -33,7 +35,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Apply a change of `DspReverb.DecaySeconds` or `WetLevel` while the tail plays, also from a wire, a knob or a live voice, not at the next preparation ([#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
 - Keep a `DspReverb` with a `WetLevel` of 0 running, so that a live change can bring in its tail; it skipped all work before, so remove the effect to save that time ([#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
 - Raise the limit of `DspReverb.DecaySeconds` from 3 to 10 seconds; code or graph JSON that asks for more than 3 got 3 before, and now gets a longer tail ([#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
-- Bake each graph or chain that holds a `DspParticleAsset` or a `DspReverbAsset` again once, because they have new fields; the sound stays the same ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537), [#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536)).
+- Bake each graph or chain that holds a `DspParticleAsset`, a `DspResonatorBankAsset` or a `DspReverbAsset` again once, because they have new fields ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535), [#536](https://github.com/Ambiguous-Interactive/DxAudio/issues/536), [#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
 - Move a `DspQuantizer` pitch that is halfway between two notes to the lower one, also across an octave ([#537](https://github.com/Ambiguous-Interactive/DxAudio/issues/537)).
 - List the accepted names when a graph JSON import refuses an enum name ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
 - **Breaking:** Refuse a graph JSON document with an unknown key, such as `effect` for `effects`, and name the key and the ones that fit; 0.8.0 dropped it, and also took a `moduleName` that is not text ([#573](https://github.com/Ambiguous-Interactive/DxAudio/issues/573)).
@@ -71,6 +73,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Keep a resonator's `ratioSet` when a graph JSON document lists `customRatios` before it ([#544](https://github.com/Ambiguous-Interactive/DxAudio/issues/544)).
 - Keep a setting of a `DspResonatorBank` that another thread changes while a block starts; the bank could play the old value until the next change ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535)).
 - Keep every one of the `customRatios` of a resonator in a graph JSON export; it wrote only as many as `modeCount`, so a longer list lost its end ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535)).
+- Keep the loudness of a `DspResonatorBank` when its pitch moves while it rings; from 220 to 880 Hz it got 12 dB louder ([#535](https://github.com/Ambiguous-Interactive/DxAudio/issues/535)).
 
 ## [0.8.0] - 2026-12-20
 

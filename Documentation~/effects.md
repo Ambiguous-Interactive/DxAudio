@@ -157,7 +157,8 @@ A resonator rings when the right pitch goes in. It has the modes of a **Resonato
 them, not a strike. Put it after a steady tone for a singing glass or a singing bowl.
 
 - **Base Frequency Hz**, **Ratio Set** and **Mode Count** set the pitches that ring, as in a Resonator Bank. A mode below 20 Hz or
-  above 45% of the sample rate is left out.
+  above 45% of the sample rate is left out. **Custom Ratios** replace the ratio set. If the list cannot
+  play, such as one with a 0 or with more than 16 ratios, the ratio set plays, and the chain shows the effect as **invalid custom**.
 - **Decay Seconds** sets the time for the ring to fall by 60 dB when the sound stops, from 0.01 to 10 seconds. The ring also
   takes that long to build up. No mode fades faster than in about one of its cycles, so a low one can take longer.
 - **Brightness Tilt** raises or lowers the higher modes.

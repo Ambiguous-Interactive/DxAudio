@@ -189,6 +189,41 @@ again. If you open and close it in one update, the envelope stays silent. For a 
 An edge moves its parameter every 32 frames, which is 0.67 ms at 48,000 Hz. A 10 ms attack on a gain then makes about
 15 small steps. If you hear them, use a slower attack.
 
+## Make a glass sing with a bow
+
+A **Resonator Bank** rings when a strike hits it. It can also sing under a bow, as a wet finger makes a glass sing, for
+as long as its gate is open.
+
+1. Add a **Resonator Bank** from the **Sources** menu. Set its **Ratio Set** to **Glass** and its **Decay Seconds** to 4.
+2. Add a modulation edge to its `gate`, as for an envelope, or open the gate on a live voice:
+
+<!-- snippet: unity statements DspLiveVoice voice -->
+
+```csharp
+DspParameterAddress bow = new DspParameterAddress("glass", "gate");
+bool started = voice.TrySetParameter(bow, 1f);
+// Later, when the finger leaves the glass:
+bool stopped = voice.TrySetParameter(bow, 0f);
+```
+
+When the gate closes, the modes fade in **Decay Seconds**. These settings move the bow, and a wire or a live voice can
+change both while the glass sings:
+
+- **Bow Velocity** sets how loud the modes sing. At 1 they have the loudness of a sine wave at half of full scale, for any
+  pitch and ratio set. Only modes that fade within a few cycles are quieter. Near 1 the peaks of many modes can go above
+  full scale, so put a **Limiter** after them. At 0 the bow stops the modes. For a slow swell, wire an **LFO** to
+  `bowVelocity`.
+- **Bow Pressure** sets how fast the sound starts and how bright it is. It is almost at its full level after 2 seconds at
+  0, 0.2 seconds at 0.5 and 0.02 seconds at 1.
+
+A strike sounds with the bow or without it. With a wire or a knob on its `gate`, a clip does not strike the bank at its
+start. To strike it too, set `trigger`.
+
+For the pitches of your own glass or bell, fill **Custom Ratios**. Each number multiplies **Base Frequency Hz** into the
+pitch of one mode, such as 1, 2.76 and 5.4 for a metal bar. The list replaces the **Ratio Set**. Set **Mode Count** to
+the number of ratios, here 3, because more modes go on above the last ratio. If a ratio cannot play, the graph's problem
+names the node and the ratio.
+
 ## Start, hold or mute a source with a knob
 
 A graph can be a node of another graph, as a module. To start a source differently in each place, expose its `trigger`

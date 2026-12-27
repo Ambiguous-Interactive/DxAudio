@@ -240,17 +240,29 @@ namespace WallstopStudios.DxAudio.Tests
             }
         }
 
-        [TestCase("", "\"type\": \"source.resonator-bank\", \"properties\": {\"customRatios\": [1, 2.5]}", "DspResonatorBankAsset")]
-        [TestCase("a", "\"type\": \"chain\", \"effects\": [{\"type\": \"effect.resonator\", \"properties\": {\"customRatios\": [1, 2.5]}}]", "DspResonatorFilterAsset")]
-        public void AnImportRefusesCustomRatiosThatTheAssetCannotHold(string inputNode, string node, string assetName)
+        [TestCase("", "\"type\": \"source.resonator-bank\", \"properties\": {\"customRatios\": [1, 2.5], \"bowPressure\": 0.25, \"bowVelocity\": 0.75}")]
+        [TestCase("a", "\"type\": \"chain\", \"effects\": [{\"type\": \"effect.resonator\", \"properties\": {\"customRatios\": [1, 2.5]}}]")]
+        public void AnAssetKeepsTheCustomRatiosAndTheBowOfAnImport(string inputNode, string node)
         {
             string json =
                 $"{{\"format\": \"dxaudio-graph\", \"version\": 1, \"name\": \"g\", \"inputNode\": \"{inputNode}\", \"outputNode\": \"a\", \"nodes\": [{{\"name\": \"a\", {node}}}], \"edges\": []}}";
-            Assert.That(DspGraphJsonEditor.TryImport(json, out DspGraphAsset asset, out IReadOnlyList<DspGraphJsonError> errors), Is.False);
-            Assert.That(asset == null);
-            Assert.That(errors.Count, Is.EqualTo(1));
-            Assert.That(errors[0].NodeName, Is.EqualTo("a"));
-            Assert.That(errors[0].Reason, Does.Contain("customRatios").And.Contain(assetName));
+            Assert.That(
+                DspGraphJsonEditor.TryImport(json, out DspGraphAsset asset, out IReadOnlyList<DspGraphJsonError> errors),
+                Is.True,
+                errors.Count == 0 ? string.Empty : errors[0].Reason
+            );
+            Track(asset);
+            if (asset.Nodes[0].Source is DspResonatorBankAsset bank)
+            {
+                Assert.That(bank.CustomRatios, Is.EqualTo(new float[] { 1f, 2.5f }));
+                Assert.That(bank.BowPressure, Is.EqualTo(0.25f));
+                Assert.That(bank.BowVelocity, Is.EqualTo(0.75f));
+            }
+            else
+            {
+                DspResonatorFilterAsset effect = (DspResonatorFilterAsset)asset.Nodes[0].Chain.Effects[0];
+                Assert.That(effect.CustomRatios, Is.EqualTo(new float[] { 1f, 2.5f }));
+            }
         }
 
         [Test]
