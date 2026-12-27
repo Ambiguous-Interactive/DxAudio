@@ -331,10 +331,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxPlayer player = Player(made, SfxLibrary.Create(new(tap) { VoiceCount = 1 }));
             Transform target = follows ? made.Track(new GameObject("target")).transform : null;
             Assert.That(player.TryPlay(tap, SfxPlayOptions.Default.WithFollowTarget(target), out SfxVoiceHandle play), Is.True);
-            Assert.That(!begun || player.TrySeekFromStart(play, 5f), Is.True);
 
-            // Unity reports a suspended source as stopped, as a pause behind the player's back does. Only one that has begun keeps a playhead.
+            // Unity reports a suspended source as stopped, as a pause behind the player's back does. Only one that has begun has moved.
             AudioSource voice = Voice(player, play);
+            voice.timeSamples = begun ? 5 * ClipRate : 0;
             voice.Pause();
             player.Tick(Tick);
             voice.UnPause();
@@ -344,20 +344,62 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(!begun || player.IsPlaying(play), Is.True);
         }
 
-        [Test]
-        public void ASoundThatFinishesReturnsItsEffectsInTheNextUpdate()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ALoopThatWasSuspendedInItsFadeOutStillStops(bool driven)
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, "hum", loop: true);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            Assert.That(driven ? player.TryPlayDrivenLoop(hum, out SfxLoopHandle loop) : player.TryPlayLooping(hum, out loop), Is.True);
+            SfxVoiceHandle play = loop.ToVoiceHandle();
+            Assert.That(player.TrySeekFromStart(play, 5f), Is.True);
+            Assert.That(!driven || player.RestartLoop(loop), Is.True);
+            Assert.That(player.StopLoop(loop, 4f * Tick), Is.True);
+
+            // A restart or a wrap brings the loop to a place before the seek, and then the application suspends it.
+            AudioSource voice = Voice(player, play);
+            voice.timeSamples = ClipRate;
+            voice.Pause();
+            player.Tick(Tick);
+            voice.UnPause();
+            Assert.That(player.IsPlaying(play), Is.True);
+            for (int update = 0; update < 5; ++update)
+            {
+                player.Tick(Tick);
+            }
+
+            Assert.That(voice.isPlaying, Is.False, "a loop that no longer has an owner never ends");
+        }
+
+        [TestCase(0f, 0f)]
+        [TestCase(1f, 0f)]
+        [TestCase(0f, 2f)]
+        [TestCase(1f, 2f)]
+        public void ASoundThatRunsOutEndsWhereverItStarted(float startSeconds, float seekSeconds)
         {
             using MadeObjects made = new();
             AudioClip clip = made.Track(AudioClip.Create("tap", ClipSamples, 1, ClipRate, stream: false));
             DspChainAsset chain = made.Track(DspChainAsset.Create(new(made.Track(DspDistortionAsset.Create(DspDistortionOptions.Default)))));
-            SfxCue tap = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Chain = chain }));
+            SfxCue tap = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new(clip) { StartTimeSeconds = startSeconds }) }) { Chain = chain }));
             SfxPlayer player = Player(made, SfxLibrary.Create(new(tap) { VoiceCount = 1 }));
-            Assert.That(player.TryPlay(tap, out SfxVoiceHandle play), Is.True);
+            Transform target = made.Track(new GameObject("target")).transform;
+            Assert.That(player.TryPlay(tap, SfxPlayOptions.Default.WithFollowTarget(target), out SfxVoiceHandle play), Is.True);
+            Assert.That(seekSeconds == 0f || player.TrySeekFromStart(play, seekSeconds), Is.True);
             player.Tick(Tick);
             Assert.That(player.DspPool.LentCount, Is.EqualTo(1));
-            Voice(player, play).Stop();
+
+            // Unity leaves a source whose clip ran out at the last position that was set, as the native audio test measures.
+            AudioSource voice = Voice(player, play);
+            int last = (int)((startSeconds + seekSeconds) * ClipRate);
+            voice.Stop();
+            voice.timeSamples = last;
+            Assert.That(voice.timeSamples, Is.EqualTo(last));
+            Assert.That(player.StopCue(tap), Is.Zero);
+            Assert.That(player.Stop(play), Is.False);
             player.Tick(Tick);
-            Assert.That(player.DspPool.LentCount, Is.Zero);
+            Assert.That(player.DspPool.LentCount, Is.Zero, "its effects are free again");
+            Assert.That(player.AnimatedVoiceCount, Is.Zero, "nothing follows for it");
         }
 
         [TestCase(false)]
@@ -374,6 +416,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Tick(Tick);
             player.Paused = false;
             Assert.That(Voice(player, play).isPlaying, Is.False, "Unity leaves a source without a clip playing");
+            Assert.That(player.Stop(play), Is.False);
+        }
+
+        [Test]
+        public void ADestroyedSourceEndsItsFollowAndItsFade([Values] bool loop, [Values] bool stopping, [Values] bool paused)
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, "hum", loop);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            Transform target = made.Track(new GameObject("target")).transform;
+            SfxPlayOptions options = SfxPlayOptions.Default.WithFollowTarget(target).WithFadeInSeconds(8f * Tick);
+            SfxLoopHandle held = new();
+            SfxVoiceHandle play = SfxVoiceHandle.Invalid;
+            Assert.That(loop ? player.TryPlayLooping(hum, options, out held) : player.TryPlay(hum, options, out play), Is.True);
+            play = loop ? held.ToVoiceHandle() : play;
+            player.Tick(Tick);
+            Assert.That(!stopping || player.Stop(play, 8f * Tick), Is.True);
+            player.Paused = paused;
+            Assert.That(player.AnimatedVoiceCount, Is.EqualTo(1));
+            made.DestroyNow(made.Track(Voice(player, play)));
+            Assert.That(() => player.Tick(Tick), Throws.Nothing);
+            Assert.That(player.AnimatedVoiceCount + player.HeldVoiceCount, Is.Zero);
             Assert.That(player.Stop(play), Is.False);
         }
 

@@ -655,6 +655,7 @@ namespace WallstopStudios.DxAudio
             if (!ended)
             {
                 voice.timeSamples = sample;
+                active.origin = continuous ? 0 : sample;
             }
             else if (active.mode == PlaybackMode.Driven)
             {
@@ -767,6 +768,7 @@ namespace WallstopStudios.DxAudio
                 host.RestartEffects();
             }
             voice.time = active.offset;
+            active.origin = voice.timeSamples;
             active.startedAt = (float)Time.unscaledTimeAsDouble;
 #if UNITY_EDITOR
             _observedPlays[index].current = unchecked((int)NextLease());
@@ -1453,6 +1455,7 @@ namespace WallstopStudios.DxAudio
             active.clip = play.Clip;
             active.offset = mode == PlaybackMode.Driven ? AudioClipStart.Clamped(play.Clip, play.Variant.StartTimeSeconds) : play.StartSeconds;
             voice.time = active.offset;
+            active.origin = voice.timeSamples;
             // Scale the limited take level, as a loop gain does, so a cue authored above one still gets quieter.
             float volumeScale = options.VolumeScale;
             float gain = AudioMath.Clamp01(play.Volume) * (float.IsNaN(volumeScale) ? 1f : AudioMath.Clamp01(volumeScale));
@@ -1949,8 +1952,8 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Whether the sound of a play has run out or lost its clip. A held loop has not.</summary>
         /// <remarks>
-        /// Unity reports a source that waits for its start as playing. It reports one that the application suspends as stopped, but only a
-        /// finished source goes back to its first sample.
+        /// Unity reports a source that waits for its start as playing, and one that the game pauses as stopped. A paused source keeps its
+        /// playhead. A clip that runs out reads its length in that frame, and then the last position that was set. <c>Stop</c> reads zero.
         /// </remarks>
         private bool HasFinished(int index)
         {
@@ -1967,7 +1970,18 @@ namespace WallstopStudios.DxAudio
             }
 
             bool playing = voice.isPlaying;
-            return HasLostPlay(voice, playing, active) || (!playing && voice.timeSamples == 0 && !IsHalted(voice, active));
+            if (HasLostPlay(voice, playing, active))
+            {
+                return true;
+            }
+
+            if (playing || IsHalted(voice, active))
+            {
+                return false;
+            }
+
+            int playhead = voice.timeSamples;
+            return playhead <= active.origin || voice.clip.samples <= playhead;
         }
 
         /// <summary>Ends the plays whose sound ran out or lost its clip, so that no later pause can make one look alive.</summary>
@@ -2456,6 +2470,9 @@ namespace WallstopStudios.DxAudio
             public Transform follow;
             public MusicRamp fade;
             public double startsAt;
+
+            // The last sample the player moved this source to: its start or a seek. Zero for a continuous loop, which wraps past it.
+            public int origin;
 
             // The frame an immediate fade started in, which its first update skips.
             public int startFrame;
