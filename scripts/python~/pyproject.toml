@@ -64,7 +64,7 @@ follow_imports = "silent"
 [tool.pyright]
 pythonVersion = "3.11"
 typeCheckingMode = "strict"
-extraPaths = ["../../.github/scripts", "../../.net-tests", "..", "../unity", "../tests"]
+extraPaths = ["../../.github/scripts", "../../.net-tests", "../../.net-tests/DspInstructions", "..", "../unity", "../tests"]
 # List every new Python source here. Keep the legacy inventory explicit while migrating it.
 include = [
     "../../.github/scripts/auto_release.py",
@@ -89,6 +89,7 @@ include = [
     "../tests/test_dotnet_sdk_check.py",
     "../csharp_mask.py",
     "../tests/test_csharp_mask.py",
+    "../tests/test_dsp_instructions.py",
     "../csharp_format.py",
     "../lint_atomic_state.py",
     "../tests/test_atomic_state.py",
