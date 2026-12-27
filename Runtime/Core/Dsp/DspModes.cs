@@ -77,11 +77,12 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>How many custom ratios replace the ratio set, or zero while the set plays.</summary>
-        internal int CustomRatioCount => Volatile.Read(ref _customRatioCount);
+        internal int CustomRatioCount => Volatile.Read(ref _customRatios).Length;
 
         private readonly Mode[] _modes = new Mode[DspResonatorBank.MaximumModeCount];
-        private readonly float[] _customRatios = new float[DspResonatorBank.MaximumModeCount];
-        private int _customRatioCount;
+
+        // Empty while the ratio set plays. A new list replaces the array, so the audio thread never reads half of one.
+        private float[] _customRatios = Array.Empty<float>();
         private int _modeCount = DspResonatorBank.DefaultModeCount;
         private float _baseFrequencyHz = DspResonatorBank.DefaultBaseFrequencyHz;
         private DspResonatorRatioSet _ratioSet = DspResonatorRatioSet.Metal;
@@ -92,6 +93,49 @@ namespace WallstopStudios.DxAudio
 
         // One after a change. A setter raises it last and the audio thread lowers it first, so no change from another thread is lost.
         private int _isChanged = 1;
+
+        private static float GetRatio(float[] customRatios, DspResonatorRatioSet ratioSet, int mode)
+        {
+            int customRatioCount = customRatios.Length;
+            if (mode < customRatioCount)
+            {
+                return customRatios[mode];
+            }
+
+            if (0 < customRatioCount)
+            {
+                return customRatios[customRatioCount - 1] * (1f + (0.25f * (mode - customRatioCount + 1)));
+            }
+
+            switch (ratioSet)
+            {
+                case DspResonatorRatioSet.Stretched:
+                {
+                    double k = mode + 1;
+                    return (float)(k * Math.Sqrt(1d + (StretchedInharmonicity * ((k * k) - 1d))));
+                }
+
+                case DspResonatorRatioSet.Metal:
+                {
+                    return MetalRatios[mode];
+                }
+
+                case DspResonatorRatioSet.Wood:
+                {
+                    return WoodRatios[mode];
+                }
+
+                case DspResonatorRatioSet.Glass:
+                {
+                    return GlassRatios[mode];
+                }
+
+                default:
+                {
+                    return mode + 1;
+                }
+            }
+        }
 
         /// <summary>Registers the settings that a wire, a knob or a live voice can move.</summary>
         internal void RegisterParameters(ParameterRegistrar register)
@@ -137,7 +181,8 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            foreach (float ratio in ratios)
+            float[] customRatios = (float[])ratios.Clone();
+            foreach (float ratio in customRatios)
             {
                 if (!AudioMath.IsFinite(ratio) || ratio <= 0f)
                 {
@@ -145,21 +190,20 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            double maxExtrapolated = ratios[count - 1] * (1d + (0.25d * (DspResonatorBank.MaximumModeCount - count)));
+            double maxExtrapolated = customRatios[count - 1] * (1d + (0.25d * (DspResonatorBank.MaximumModeCount - count)));
             if (float.MaxValue < maxExtrapolated)
             {
                 return false;
             }
 
-            Array.Copy(ratios, 0, _customRatios, 0, count);
-            Volatile.Write(ref _customRatioCount, count);
+            Volatile.Write(ref _customRatios, customRatios);
             Volatile.Write(ref _isChanged, 1);
             return true;
         }
 
         internal void ClearCustomRatios()
         {
-            Volatile.Write(ref _customRatioCount, 0);
+            Volatile.Write(ref _customRatios, Array.Empty<float>());
             Volatile.Write(ref _isChanged, 1);
         }
 
@@ -181,45 +225,7 @@ namespace WallstopStudios.DxAudio
 
         internal float GetRatio(int mode)
         {
-            int customRatioCount = CustomRatioCount;
-            if (mode < customRatioCount)
-            {
-                return _customRatios[mode];
-            }
-
-            if (0 < customRatioCount)
-            {
-                return _customRatios[customRatioCount - 1] * (1f + (0.25f * (mode - customRatioCount + 1)));
-            }
-
-            switch (_ratioSet)
-            {
-                case DspResonatorRatioSet.Stretched:
-                {
-                    double k = mode + 1;
-                    return (float)(k * Math.Sqrt(1d + (StretchedInharmonicity * ((k * k) - 1d))));
-                }
-
-                case DspResonatorRatioSet.Metal:
-                {
-                    return MetalRatios[mode];
-                }
-
-                case DspResonatorRatioSet.Wood:
-                {
-                    return WoodRatios[mode];
-                }
-
-                case DspResonatorRatioSet.Glass:
-                {
-                    return GlassRatios[mode];
-                }
-
-                default:
-                {
-                    return mode + 1;
-                }
-            }
+            return GetRatio(Volatile.Read(ref _customRatios), _ratioSet, mode);
         }
 
         /// <summary>Gives the modes as the settings have them now, all <see cref="DspResonatorBank.MaximumModeCount"/> of them.</summary>
@@ -233,7 +239,14 @@ namespace WallstopStudios.DxAudio
             }
 
             _sampleRate = sampleRate;
+
+            // Another thread can set these at any time, so each is read once, for all modes.
             int modeCount = _modeCount;
+            double decaySeconds = _decaySeconds;
+            double dampingSpread = _dampingSpread;
+            double baseFrequencyHz = _baseFrequencyHz;
+            float[] customRatios = Volatile.Read(ref _customRatios);
+            DspResonatorRatioSet ratioSet = _ratioSet;
             double maxModeHz = sampleRate * 0.45d;
             double tiltExponent = _brightnessTilt - 0.5d;
             double spreadDenominator = Math.Max(1, modeCount - 1);
@@ -243,7 +256,7 @@ namespace WallstopStudios.DxAudio
 
                 // A mode that was just taken away still rings, and fades as the last one does.
                 double normalizedIndex = Math.Min(1d, index / spreadDenominator);
-                double t60 = _decaySeconds / (1d + (3d * _dampingSpread * normalizedIndex));
+                double t60 = decaySeconds / (1d + (3d * dampingSpread * normalizedIndex));
                 mode.LogDecay = LogThousandth / (t60 * sampleRate);
                 mode.Weight = 0d;
                 if (modeCount <= index)
@@ -251,8 +264,8 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                double ratio = GetRatio(index);
-                double frequencyHz = _baseFrequencyHz * ratio;
+                double ratio = GetRatio(customRatios, ratioSet, index);
+                double frequencyHz = baseFrequencyHz * ratio;
                 if (maxModeHz <= frequencyHz)
                 {
                     continue;

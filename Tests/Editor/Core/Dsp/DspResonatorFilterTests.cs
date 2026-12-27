@@ -539,7 +539,6 @@ namespace WallstopStudios.DxAudio.Tests
             DspResonatorFilter effect = new() { ModeCount = DspResonatorBank.MaximumModeCount };
             Assert.That(effect.TryPrepare(Rate, BlockFrames, 2), Is.True);
             float[] block = new float[BlockFrames * 2];
-            float[] ratios = { 1f, 1.7f, 2.9f };
             float share = 0.25f;
             int refused = 0;
             Action render = () =>
@@ -551,7 +550,6 @@ namespace WallstopStudios.DxAudio.Tests
                 refused += effect.TrySetParameter("brightnessTilt", share) ? 0 : 1;
                 refused += effect.TrySetParameter("dampingSpread", share) ? 0 : 1;
                 refused += effect.TrySetParameter("mix", share) ? 0 : 1;
-                refused += effect.TrySetCustomRatios(ratios) ? 0 : 1;
                 effect.Process(block, 0, block.Length, 2);
                 effect.RatioSet = DspResonatorRatioSet.Glass;
                 effect.ModeCount = share < 0.5f ? 5 : 12;
@@ -620,6 +618,44 @@ namespace WallstopStudios.DxAudio.Tests
 
             setter.Join();
             Assert.That(lost, Is.Zero);
+        }
+
+        [Test]
+        public void AListOfRatiosFromAnotherThreadIsNeverMixedWithTheOldOne()
+        {
+            // Every ratio of a list is the same, so modes with two pitches come from two lists.
+            const int Rounds = 100_000;
+            DspModes modes = new() { ModeCount = DspResonatorBank.MaximumModeCount };
+            float[] low = new float[DspResonatorBank.MaximumModeCount];
+            float[] high = new float[DspResonatorBank.MaximumModeCount];
+            Array.Fill(low, 1f);
+            Array.Fill(high, 2f);
+            Assert.That(modes.TrySetCustomRatios(low), Is.True);
+            bool isDone = false;
+            Thread setter = new(() =>
+            {
+                for (int round = 0; round < Rounds; ++round)
+                {
+                    modes.TrySetCustomRatios((round & 1) == 0 ? high : low);
+                }
+
+                Volatile.Write(ref isDone, true);
+            })
+            {
+                IsBackground = true,
+            };
+            setter.Start();
+            int mixed = 0;
+            while (!Volatile.Read(ref isDone))
+            {
+                if (modes.TryUpdate(Rate, out DspModes.Mode[] updated))
+                {
+                    mixed += updated[0].Turn.Equals(updated[DspResonatorBank.MaximumModeCount - 1].Turn) ? 0 : 1;
+                }
+            }
+
+            setter.Join();
+            Assert.That(mixed, Is.Zero);
         }
 
         [Test]
