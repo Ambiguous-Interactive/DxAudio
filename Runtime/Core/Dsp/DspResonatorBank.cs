@@ -143,7 +143,7 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// At 1 the modes together have the loudness of a sine wave at half of full scale, for any pitch, ratio set and pressure, but many
         /// modes can have peaks above full scale. Modes that fade within a few cycles are quieter, because they swell for a moment when the
-        /// gate closes.
+        /// gate closes. Modes with the same custom ratio can add up or cancel.
         /// </remarks>
         public float BowVelocity
         {

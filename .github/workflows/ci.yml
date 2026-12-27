@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     # Every step has its own limit, and the job limit is their sum plus 2 minutes for the post steps, so the job limit
     # never cuts a step short (a test checks this). The profiler install takes 12 of them, for a slow cache miss.
-    timeout-minutes: 35
+    timeout-minutes: 38
     env:
       # The DSP instruction profiler. The cache key hashes this list, so a change here refills the cache.
       DSP_PROFILER_PACKAGES: mono-runtime libmono-system-core4.0-cil valgrind
@@ -48,9 +48,9 @@ jobs:
           global-json-file: .net-tests/global.json
           cache: true
           cache-dependency-path: .net-tests/**/packages.lock.json
-      # At most 100 s in the last 40 green runs.
+      # 141 to 292 s in the last 13 green runs, when every test also ran in Debug IL. The time depends on the runner.
       - name: Compile and analyze Core and run the .NET tests
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: python3 .net-tests/run_checks.py --clean
       - name: Test the profiler installer
         timeout-minutes: 1
