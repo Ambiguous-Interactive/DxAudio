@@ -804,20 +804,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [Test]
         [Category(BaseCategory)]
-        public void StoppingOnePlayWithAFadeDoesNotAllocate()
+        public void ControllingOnePlayAndHearingItEndDoesNotAllocate()
         {
             using MadeObjects made = new();
             SfxCue tap = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Key = "tap", MinimumIntervalSeconds = 0f }));
             SfxCue hum = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Key = "hum", Loop = true }));
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(tap, hum) { VoiceCount = 3, LoopingVoiceLimit = 1 }));
+            int ended = 0;
             int done = 0;
+            player.VoiceStopped += (_, _) => ++ended;
 
-            void StopAndTick()
+            void ControlAndTick()
             {
+                player.Pitch = 1.5f - player.Pitch;
                 if (
                     player.TryPlay(tap, out SfxVoiceHandle first)
                     && player.TryPlay(tap, out SfxVoiceHandle second)
                     && player.TryPlayLooping(hum, out SfxLoopHandle loop)
+                    && player.TryGetPlaybackTime(first, out _)
+                    && player.TrySetPaused(first, true)
+                    && player.TrySetPaused(first, false)
                     && player.Stop(first, 0.01f)
                     && player.StopLoop(loop, 0.01f)
                     && player.IsPlaying(second)
@@ -835,17 +841,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 player.Tick(0.01f);
             }
 
-            Action exercise = StopAndTick;
+            Action exercise = ControlAndTick;
             for (int index = 0; index < WarmupCalls; ++index)
             {
                 exercise();
             }
 
             Assert.That(done, Is.EqualTo(2 * WarmupCalls));
+            Assert.That(ended, Is.EqualTo(4 * WarmupCalls));
             done = 0;
-            AllocationCounter.AssertNoAllocations(exercise, MeasuredCalls, "Stops and fades of one play, one cue and every play");
-            Assert.That(done, Is.EqualTo(2 * MeasuredCalls), "every measured stop must reach its play");
-            Assert.That(player.AnimatedVoiceCount, Is.Zero, "every fade ends");
+            ended = 0;
+            AllocationCounter.AssertNoAllocations(exercise, MeasuredCalls, "Stops, fades, pauses, reads and end reports of single plays");
+            Assert.That(done, Is.EqualTo(2 * MeasuredCalls), "every measured control must reach its play");
+            Assert.That(ended, Is.EqualTo(4 * MeasuredCalls), "every measured play must report its end");
         }
 
         [Test]

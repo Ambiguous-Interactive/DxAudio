@@ -48,16 +48,18 @@ replaces that bus, it prepares the replacement once. Further changes wait for th
 Use the player and handle from the successful start. Check `IsLoopHeld` after a pool rebuild or clip release.
 A 2D cue rejects `TrySetLoopPosition`. Set **Spatial blend** above zero before starting the loop.
 For a quiet loop, set its gain to one and check the take level, player volume, mute, audition and mixer route.
-See [Follow a moving object](cues.md#follow-a-moving-object).
+See [Follow a moving object](cues.md#follow-a-moving-object). Unity stops the sources of an inactive GameObject, so start a loop from
+`TryPlayLooping` again when the player's object is active again.
 
 A [loop driven by an animation](cues.md#follow-an-animation) can wait in silence for its next signal.
 Use `RestartLoop` after the pause ends. For a continuous engine loop, take offsets have no effect.
 
 ## A sound loses its effects after a pause
 
-Pause sounds with `SfxPlayer.Paused` or `AudioListener.pause`, not with `AudioSource.Pause` on the player's sources. Unity
-gives the same readings for a source that was paused before its first sample and for one that has ended. So the player ends
-that play: its sound goes on after the pause, but without its effects, its follow target and a valid handle.
+Pause one sound with `SfxPlayer.TrySetPaused`, and all of them with `SfxPlayer.Paused` or `AudioListener.pause`. Do not call
+`AudioSource.Pause` on the player's sources. Unity gives the same readings for a source that was paused before it played a
+sample from its start or from a seek, and for one that has ended. So the player ends that play: its sound goes on after the
+pause, but without its effects, its follow target and a valid handle.
 
 ## A sound is thin or silent in 3D
 

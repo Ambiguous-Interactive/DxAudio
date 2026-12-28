@@ -128,7 +128,7 @@ _sfx.Play(cue, new SfxPlayOptions { StartDspTime = AudioSettings.dspTime + 1.0 }
 
 A voice stops following when its target is destroyed, you set its position, or you clear a loop position.
 A delayed or scheduled play takes its voice at once, and the voice counts as busy while it waits.
-A fade-in starts with the sound and holds while the player or the listener is paused. `Volume` and
+A fade-in starts with the sound and holds while the sound, the player or the listener is paused. `Volume` and
 `TrySetLoopGain` scale the rising level. `RestartLoop` starts a driven pass at once and keeps the fade where it
 is. Follows and fades move in `Update`, so they hold while the player is disabled, and `Update` does no work for
 a voice that does not follow or fade.
@@ -149,7 +149,7 @@ if (_sfx.TryPlay(cue, out SfxVoiceHandle play))
 ```
 
 `IsPlaying`, `TrySetPosition` and `TrySeekFromStart` return `false` before playback starts or between driven passes.
-Pausing the player also blocks these calls. Pausing the listener blocks them unless the cue sets `IgnoresListenerPause`.
+A pause of the sound or the player also blocks these calls. Pausing the listener blocks them unless the cue sets `IgnoresListenerPause`.
 They also return `false` for an expired, stolen, stopped or foreign play. Muting keeps playback active.
 `TrySetPosition` takes a finite world position. A spatial cue keeps its distance range even if you start it flat.
 A 2D cue refuses the move.
@@ -162,19 +162,23 @@ For a loop, call `ToVoiceHandle()` on the original `SfxLoopHandle`. A handle reb
 A seek to or past the end of a driven pass keeps the loop held. Use `IsLoopHeld` to check the hold.
 After `RestartLoop` succeeds, keep the same voice handle and count time from the restart.
 
-### Stop one play or many
+### Stop, pause and time one play
 
 <!-- snippet: unity statements SfxPlayer _sfx, SfxCue cue -->
 
 ```csharp
 if (_sfx.TryPlay(cue, out SfxVoiceHandle speech))
 {
+    _sfx.TrySetPaused(speech, true);                           // hold this sound only
+    _sfx.TryGetPlaybackTime(speech, out float seconds);        // save the place, then use TrySeekFromStart to return
+    _sfx.TrySetPaused(speech, false);
     _sfx.Stop(speech, 0.3f);                                   // fade out, then free the voice
 }
 
 _sfx.StopCue(cue);                                             // every play of this cue, at once
 _sfx.StopCue("weather/rain", 2f, MusicEase.Linear);            // every play of the cue with this key
 _sfx.StopAll(0.5f);                                            // everything, loops included
+_sfx.Pitch = 0.5f;                                             // slow motion for new and active sounds
 ```
 
 Each stop takes an optional fade in seconds and an ease. `Stop` and `StopLoop` return `false` for a play that has ended.
@@ -185,6 +189,74 @@ Each stop takes an optional fade in seconds and an ease. `Stop` and `StopLoop` r
 - **The handle stays valid until the sound is silent.** The sound keeps its follow target. A new cue takes its voice before any
   other busy voice.
 - **Fades move in `Update`**, so they hold while the player is paused or disabled.
+- **`TrySetPaused` and `Paused` are two pauses.** A sound goes on when both have ended. A paused one-shot can still lose its voice
+  to a cue of equal or higher priority.
+- **`TryGetPlaybackTime` counts from the take's start offset at the current pitch.** It also reads a paused sound. A continuous
+  loop counts from zero again in each pass. A seek back finds the same sample for the first 174 seconds of a pass at
+  48 kHz. Later it can miss by a few samples.
+- **`Pitch` scales the pitch and speed of every voice**, from 0.125 to 3. Unity limits the result to 3.
+
+### Know when a sound ends
+
+`VoiceStopped` reports each play once, with its handle and its cue. It covers a sound that finishes, stops, loses its voice
+to another cue or loses its clip.
+
+<!-- snippet: unity file -->
+
+```csharp
+using UnityEngine;
+using WallstopStudios.DxAudio;
+
+public sealed class SpeechQueue : MonoBehaviour
+{
+    public SfxPlayer player;
+    public SfxCue[] lines;
+
+    private SfxVoiceHandle _current;
+    private bool _speaking;
+    private int _next;
+
+    private void OnEnable() => player.VoiceStopped += OnVoiceStopped;
+
+    private void OnDisable()
+    {
+        player.VoiceStopped -= OnVoiceStopped;
+        player.Stop(_current, 0.1f);
+        _speaking = false;
+    }
+
+    private void Update()
+    {
+        // A line that finds no free voice tries again in the next frame.
+        if (!_speaking && _next < lines.Length && player.TryPlay(lines[_next], out _current))
+        {
+            _speaking = true;
+            ++_next;
+        }
+    }
+
+    private void OnVoiceStopped(SfxVoiceHandle play, SfxCue cue)
+    {
+        if (play.Equals(_current))
+        {
+            _speaking = false;
+        }
+    }
+}
+```
+
+The player reports an end in its next `Update`, after it moves its fades, so a handler can play and stop sounds. An end that a
+handler causes is reported in the update after that. The report does not say why a sound ended, so a stop also starts the next
+line here. A line that can never play, such as an empty cue or a looping one, holds up this queue. Compare a loop with
+`SfxLoopHandle.ToVoiceHandle()`. A driven loop does not end between its passes.
+
+An error in a handler is logged. It hides that end from the handlers after it, but not the other ends. A sound that ends just as
+the listener pauses is reported after the pause.
+
+When the player's GameObject goes inactive, Unity stops its sources. The player reports those sounds in its first `Update` after the
+object is active again. A loop from `TryPlayLooping` ends too, so start it again. A driven loop can go on with `RestartLoop`. If
+`IsLoopHeld` returns `false`, start it again. A disabled player component leaves its sounds on, and keeps their reports in a list that
+grows until its next `Update`. A destroyed player reports nothing more.
 
 ### Choose the take and the effects of one play
 
@@ -347,7 +419,7 @@ and placement. It can cut the first pass short. If the clip ends first, its voic
 stays reserved and silent. You can move the loop, change its gain or release it during that gap.
 Use PCM when precise timing matters. Compressed clips can seek to nearby packet boundaries.
 
-`RestartLoop` returns `false` for a stale handle, a continuous loop or a paused player. It also skips
+`RestartLoop` returns `false` for a stale handle, a continuous loop, or a paused loop or player. It also skips
 a signal during listener pause unless the cue ignores listener pause. Skipped signals stay skipped
 after playback resumes. For a sound that repeats continuously from sample zero, use `TryPlayLooping`.
 

@@ -78,6 +78,38 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(sample, Is.EqualTo(expected));
         }
 
+        [TestCase(0, 0f, 1f, 0f, TestName = "The start of a take is zero")]
+        [TestCase(3000, 0.125f, 2f, 0.125f, TestName = "Time counts from the offset at the pitch")]
+        [TestCase(999, 0.12495f, 1f, 0f, TestName = "A start rounded down to a whole sample is still zero")]
+        [TestCase(500, 0f, 0f, 0f, TestName = "A stalled pitch reads zero")]
+        [TestCase(500, 0f, float.NaN, 0f, TestName = "A pitch that is no number reads zero")]
+        public void ElapsedTimeCountsFromTheStartOffset(int sample, float offset, float pitch, float expected)
+        {
+            Assert.That(SfxVoiceSeek.ElapsedSeconds(sample, offset, pitch, 8000), Is.EqualTo(expected).Within(0.000001f));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ASeekToTheElapsedTimeReturnsToTheSameSample(bool continuous)
+        {
+            // A float time names each of the first 2^23 samples after the start, which is 174 seconds here. A start lies on or just under its offset.
+            const int Rate = 48_000;
+            const int Samples = 3_600 * Rate;
+            const int Exact = 1 << 23;
+            SfxXoshiro256StarStar random = new(461);
+            for (int draw = 0; draw < 20_000; ++draw)
+            {
+                float offset = continuous ? 0f : (float)(random.NextDouble() * (Samples - 2 * Exact) / Rate);
+                int first = AudioMath.FloorToInt((double)offset * Rate, 0, Samples);
+                int sample = first + (draw < 1_000 ? 1 + draw % 100 : AudioMath.TruncateToInt(random.NextDouble() * Exact, 1, Exact - 1));
+                float pitch = 0.125f + (float)(random.NextDouble() * 2.875d);
+                float elapsed = SfxVoiceSeek.ElapsedSeconds(sample, offset, pitch, Rate);
+                Assert.That(SfxVoiceSeek.TryResolve(elapsed, offset, pitch, Rate, Samples, continuous, out int back, out bool ended), Is.True);
+                Assert.That(ended, Is.False);
+                Assert.That(back, Is.EqualTo(sample), $"from {first} at pitch {pitch:R}");
+            }
+        }
+
         [TestCase(-1f, 1f, 8000, 4000)]
         [TestCase(float.NaN, 1f, 8000, 4000)]
         [TestCase(float.PositiveInfinity, 1f, 8000, 4000)]

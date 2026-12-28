@@ -190,6 +190,9 @@ namespace WallstopStudios.DxAudio
 
         internal int ConfigurationVersion => _layout.Version;
 
+        /// <summary>Whether this object went inactive since the player last cleared this. Unity stops the source of such an object, and does not start it again.</summary>
+        internal bool WentInactive { get; set; }
+
         /// <summary>The cue low-pass cutoff the latest play set, in hertz. Zero leaves the sound open.</summary>
         internal float CueLowPassHertz => _cueLowPassHertz;
 
@@ -726,6 +729,16 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
+        /// <summary>Notes that the object goes inactive. A host that is only disabled leaves its source on.</summary>
+        internal void OnDisable()
+        {
+            AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
+            if (!gameObject.activeInHierarchy)
+            {
+                WentInactive = true;
+            }
+        }
+
         /// <summary>Runs the block the engine hands this host. Unity calls it on the audio thread.</summary>
         internal void OnAudioFilterRead(float[] data, int channels)
         {
@@ -1008,11 +1021,6 @@ namespace WallstopStudios.DxAudio
             {
                 OnAudioConfigurationChanged(deviceChanged: true);
             }
-        }
-
-        private void OnDisable()
-        {
-            AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
         }
 
         /// <summary>The prepared chains for <paramref name="asset" /> in one slot, built the first time this voice meets it.</summary>
