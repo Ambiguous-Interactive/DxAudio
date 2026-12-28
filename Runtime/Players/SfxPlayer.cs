@@ -88,7 +88,8 @@ namespace WallstopStudios.DxAudio
         /// A play ends when its sound finishes or stops, or when another cue takes its voice. The player reports it in its next update, so a
         /// handler can play and stop sounds. An error in a handler is logged. It hides that end from the handlers
         /// after it, and the other ends still get their reports. A loop that fades out ends when it is silent, and a driven loop does not end
-        /// between its passes. A GameObject that goes inactive ends every play but a held driven loop, and the player reports them when it is active again.
+        /// between its passes. A GameObject that goes inactive ends every play, and the player reports them when it is active again. Only a held
+        /// driven loop can go on after that, with <see cref="RestartLoop"/>.
         /// A destroyed player reports nothing more.
         /// Compare a loop with <see cref="SfxLoopHandle.ToVoiceHandle"/>.
         /// </remarks>
@@ -828,6 +829,7 @@ namespace WallstopStudios.DxAudio
             {
                 host.RestartEffects();
             }
+            _hosts[index].WentInactive = false;
             voice.time = active.offset;
             active.origin = voice.timeSamples;
             active.startedAt = (float)Time.unscaledTimeAsDouble;
@@ -2007,8 +2009,15 @@ namespace WallstopStudios.DxAudio
         {
             AudioSource source = _voices[index];
             ref VoicePlayback active = ref _plays[index];
+            AudioFilterHost host = _hosts[index];
+            if (playing)
+            {
+                // The game started the source again.
+                host.WentInactive = false;
+            }
+
             bool waits = active.Held && active.mode == PlaybackMode.Driven;
-            return (active.Held && source.clip != active.clip) || VoiceClip.HasLostSoundForSource(source, playing) || (!playing && !waits && _hosts[index].WentInactive);
+            return (active.Held && source.clip != active.clip) || VoiceClip.HasLostSoundForSource(source, playing) || (!waits && host.WentInactive);
         }
 
         private bool HasLostHold(int index)
