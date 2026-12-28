@@ -307,7 +307,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(clip.SetData(pcm, 0), Is.True);
             SfxCue shot = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new(clip) { StartTimeSeconds = 0.05f }) }) { MinimumIntervalSeconds = 0f }));
             SfxCue hum = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(clip) }) { Loop = true }));
+            GameObject rig = made.Track(new GameObject("Rig"));
             SfxPlayer sfx = made.Track(new GameObject("Ending SFX")).AddComponent<SfxPlayer>();
+            sfx.transform.SetParent(rig.transform, worldPositionStays: false);
             // The render outruns the unscaled time of Update and of rate limits, so the test moves the fades and sets no limit.
             sfx.enabled = false;
             sfx.Library = made.Track(SfxLibrary.Create(new(shot, hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
@@ -412,14 +414,24 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(ended, Is.EqualTo(waiting), "with its own report");
 
             Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle silenced), Is.True);
-            sfx.enabled = true;
-            sfx.gameObject.SetActive(false);
-            sfx.gameObject.SetActive(true);
-            sfx.enabled = false;
-            Assert.That(sfx.HeldVoiceCount, Is.Zero, "an inactive player holds no loop that Unity stopped");
-            sfx.Tick(1f / Time.captureFramerate);
+            rig.SetActive(false);
+            rig.SetActive(true);
+            yield return RenderFrames(2);
+            Assert.That(loudest, Is.LessThan(0.001f), "Unity does not start a loop again after its parent was inactive");
+            Assert.That(sfx.HeldVoiceCount, Is.Zero, "the player does not hold that loop");
             Assert.That(ends, Is.EqualTo(5), "it reports the loop");
             Assert.That(ended, Is.EqualTo(silenced.ToVoiceHandle()), "with its own handle");
+
+            Assert.That(sfx.TryPlayDrivenLoop(hum, out SfxLoopHandle driven), Is.True);
+            rig.SetActive(false);
+            rig.SetActive(true);
+            yield return RenderFrames(2);
+            Assert.That(loudest, Is.LessThan(0.001f), "Unity ends the pass of a driven loop");
+            Assert.That(sfx.RestartLoop(driven), Is.True, "the next signal plays it again");
+            yield return RenderFrames(3);
+            Assert.That(loudest, Is.GreaterThan(0.5f * level), "with its sound");
+            Assert.That(ends, Is.EqualTo(5), "a driven loop goes on");
+            Assert.That(sfx.StopLoop(driven), Is.True);
         }
 
         private static AudioClip CreateStereoTone(MadeObjects made)

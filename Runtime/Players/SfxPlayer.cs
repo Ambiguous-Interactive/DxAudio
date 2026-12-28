@@ -86,8 +86,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>Reports each play that ended, once, with its handle and its cue.</summary>
         /// <remarks>
         /// A play ends when its sound finishes or stops, or when another cue takes its voice. The player reports it in its next update, so a
-        /// handler can play and stop sounds. An error in a handler is logged, and the other plays still get their reports.
-        /// A loop that fades out ends when it is silent, and a driven loop does not end between its passes. An inactive GameObject ends every play.
+        /// handler can play and stop sounds. An error in a handler is logged. It hides that end from the handlers
+        /// after it, and the other ends still get their reports. A loop that fades out ends when it is silent, and a driven loop does not end
+        /// between its passes. A GameObject that goes inactive ends every play but a held driven loop, and the player reports them when it is active again.
         /// A destroyed player reports nothing more.
         /// Compare a loop with <see cref="SfxLoopHandle.ToVoiceHandle"/>.
         /// </remarks>
@@ -401,11 +402,6 @@ namespace WallstopStudios.DxAudio
             AudioClip clip = source.clip;
             int playhead = source.timeSamples;
             return clip == null || playhead <= active.origin || clip.samples <= playhead;
-        }
-
-        private static bool HasLostPlay(AudioSource source, bool playing, in VoicePlayback active)
-        {
-            return (active.Held && source.clip != active.clip) || VoiceClip.HasLostSoundForSource(source, playing);
         }
 
         private static bool RunsInPlace(SfxDspOverrideMode mode)
@@ -1108,20 +1104,6 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Ends every play when the object goes inactive, because Unity stops its sources. A disabled component leaves them on.</summary>
-        internal void OnDisable()
-        {
-            if (gameObject.activeInHierarchy)
-            {
-                return;
-            }
-
-            for (int index = 0; index < _voices.Length; ++index)
-            {
-                StopVoice(index);
-            }
-        }
-
         /// <summary>Re-prepares every pooled and active DSP slot when the audio output device changes.</summary>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
@@ -1209,7 +1191,7 @@ namespace WallstopStudios.DxAudio
             ref VoicePlayback active = ref _plays[voice];
             bool usable = IsUsable(source);
             bool playing = usable && source.isPlaying;
-            bool lost = (playing || active.paused || active.Held) && (!usable || HasLostPlay(source, playing, active));
+            bool lost = (playing || active.paused || active.Held) && (!usable || HasLostPlay(voice, playing));
             // Stopping an unloaded source hides the lost data. Release its lease in the same operation.
             if (repairLostSound && lost)
             {
@@ -1517,6 +1499,7 @@ namespace WallstopStudios.DxAudio
             active.priority = priority;
             active.startedAt = (float)now;
             active.issued = NextLease();
+            _hosts[index].WentInactive = false;
             SfxLoopHandle started = new(index, active.issued);
             if (looping)
             {
@@ -2018,10 +2001,20 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <summary>Whether the sound of a play is gone: its clip, the data of its clip, or a source that Unity stopped because its object went inactive.</summary>
+        /// <remarks>A held driven loop waits in silence for its next signal, so a stopped source ends only its pass.</remarks>
+        private bool HasLostPlay(int index, bool playing)
+        {
+            AudioSource source = _voices[index];
+            ref VoicePlayback active = ref _plays[index];
+            bool waits = active.Held && active.mode == PlaybackMode.Driven;
+            return (active.Held && source.clip != active.clip) || VoiceClip.HasLostSoundForSource(source, playing) || (!playing && !waits && _hosts[index].WentInactive);
+        }
+
         private bool HasLostHold(int index)
         {
             AudioSource source = _voices[index];
-            return !IsUsable(source) || HasLostPlay(source, source.isPlaying, _plays[index]);
+            return !IsUsable(source) || HasLostPlay(index, source.isPlaying);
         }
 
         private bool OwnsLoop(in SfxLoopHandle handle)
@@ -2091,7 +2084,7 @@ namespace WallstopStudios.DxAudio
             }
 
             bool playing = voice.isPlaying;
-            return HasLostPlay(voice, playing, active) || (!playing && !IsHalted(voice, active) && IsAtRest(voice, active));
+            return HasLostPlay(index, playing) || (!playing && !IsHalted(voice, active) && IsAtRest(voice, active));
         }
 
         /// <summary>Ends the plays whose sound ran out or lost its clip, so that no later pause can make one look alive.</summary>
@@ -2106,7 +2099,7 @@ namespace WallstopStudios.DxAudio
 
                 // A lost clip leaves its source playing. A silent source needs no stop, and one that the game paused can still go on, but not in a fade-out.
                 AudioSource voice = _voices[index];
-                if (voice != null && (_plays[index].ending || HasLostPlay(voice, voice.isPlaying, _plays[index])))
+                if (voice != null && (_plays[index].ending || HasLostPlay(index, voice.isPlaying)))
                 {
                     StopVoice(index);
                 }
@@ -2137,7 +2130,7 @@ namespace WallstopStudios.DxAudio
             // Check even silent holds. Only playback distinguishes an unload from a pending start.
             bool usable = IsUsable(voice);
             bool playing = usable && voice.isPlaying;
-            if ((playing || active.Held) && (!usable || HasLostPlay(voice, playing, active)))
+            if ((playing || active.Held) && (!usable || HasLostPlay(index, playing)))
             {
                 StopVoice(index);
             }

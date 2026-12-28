@@ -14,7 +14,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
-- End every sound when the GameObject of a `SfxPlayer` goes inactive, where a loop stayed silent, held its voice and counted toward the loop limit ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
+- Release a loop from `TryPlayLooping` after the GameObject of its `SfxPlayer` was inactive, where it stayed silent and still counted toward the loop limit ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 - Reuse the effects of a sound that has ended when its clip starts at an offset or was moved with `TrySeekFromStart`, instead of preparing more of them ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 
 ## [0.9.0] - 2026-12-27

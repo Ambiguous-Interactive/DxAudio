@@ -411,7 +411,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [TestCase(false)]
         [TestCase(true)]
-        public void DeactivatingThePlayerEndsEverySoundAndDisablingItEndsNone(bool deactivate)
+        public void AnInactivePlayerEndsItsSoundsButADrivenLoopWaitsForItsNextSignal(bool inactive)
         {
             using MadeObjects made = new();
             SfxCue tap = Cue(made, "tap");
@@ -420,26 +420,51 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             List<SfxVoiceHandle> ended = new();
             player.VoiceStopped += (play, _) => ended.Add(play);
             Assert.That(player.TryPlay(tap, out SfxVoiceHandle shot) && player.TrySetPaused(shot, true), Is.True);
+            Assert.That(player.TryPlayDrivenLoop(hum, out SfxLoopHandle released) && player.StopLoop(released, 100f), Is.True);
+            SfxVoiceHandle fading = released.ToVoiceHandle();
+            Assert.That(player.TrySetPaused(fading, true), Is.True);
             Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
             Assert.That(player.TryPlayDrivenLoop(hum, out SfxLoopHandle driven), Is.True);
-            if (deactivate)
+
+            // Unity tells the voices of a disabled player too, but sends the message only in Play mode.
+            player.enabled = false;
+            player.gameObject.SetActive(!inactive);
+            foreach (AudioFilterHost host in player.GetComponentsInChildren<AudioFilterHost>(includeInactive: true))
             {
-                player.gameObject.SetActive(false);
-            }
-            else
-            {
-                player.enabled = false;
+                host.OnDisable();
             }
 
-            player.OnDisable();
             player.gameObject.SetActive(true);
             player.enabled = true;
-            Assert.That(player.HeldVoiceCount, Is.EqualTo(deactivate ? 0 : 2));
-            Assert.That(player.IsLoopHeld(loop) || player.IsLoopHeld(driven), Is.Not.EqualTo(deactivate));
-            Assert.That(player.TrySetPaused(shot, false), Is.Not.EqualTo(deactivate));
+            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle next), Is.EqualTo(inactive), "a loop that Unity stopped does not count toward the limit");
+            Assert.That(player.IsLoopHeld(loop), Is.Not.EqualTo(inactive));
+            Assert.That(player.TrySetPaused(shot, true) || player.TrySetPaused(fading, true), Is.Not.EqualTo(inactive), "a pause does not keep a sound that Unity stopped");
+            Assert.That(player.IsPlaying(driven.ToVoiceHandle()), Is.Not.EqualTo(inactive));
+            Assert.That(player.IsLoopHeld(driven) && player.RestartLoop(driven) && player.IsPlaying(driven.ToVoiceHandle()), Is.True, "the next signal plays");
             player.Tick(Tick);
-            Assert.That(ended, Is.EqualTo(deactivate ? new[] { shot, loop.ToVoiceHandle(), driven.ToVoiceHandle() } : Array.Empty<SfxVoiceHandle>()));
-            Assert.That(player.TryPlayLooping(hum, out _), Is.EqualTo(deactivate), "a loop that Unity stopped does not count toward the limit");
+            Assert.That(ended, Is.EquivalentTo(inactive ? new[] { shot, fading, loop.ToVoiceHandle() } : Array.Empty<SfxVoiceHandle>()));
+            Assert.That(player.TrySetPaused(next.ToVoiceHandle(), true), Is.EqualTo(inactive));
+            player.Tick(Tick);
+            Assert.That(player.IsLoopHeld(next), Is.EqualTo(inactive), "a pause holds a new loop on the same voice");
+        }
+
+        [Test]
+        public void AGameCanStartALoopAgainThatUnityStopped()
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, "hum", loop: true);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
+            AudioSource voice = Voice(player, loop.ToVoiceHandle());
+            player.gameObject.SetActive(false);
+            voice.GetComponent<AudioFilterHost>().OnDisable();
+            player.gameObject.SetActive(true);
+            voice.Play();
+            player.Tick(Tick);
+            Assert.That(player.IsLoopHeld(loop) && player.IsPlaying(loop.ToVoiceHandle()), Is.True);
+            voice.Stop();
+            player.Tick(Tick);
+            Assert.That(player.IsLoopHeld(loop), Is.False);
         }
 
         [Test]

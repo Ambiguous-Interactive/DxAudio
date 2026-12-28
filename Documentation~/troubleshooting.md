@@ -48,7 +48,8 @@ replaces that bus, it prepares the replacement once. Further changes wait for th
 Use the player and handle from the successful start. Check `IsLoopHeld` after a pool rebuild or clip release.
 A 2D cue rejects `TrySetLoopPosition`. Set **Spatial blend** above zero before starting the loop.
 For a quiet loop, set its gain to one and check the take level, player volume, mute, audition and mixer route.
-See [Follow a moving object](cues.md#follow-a-moving-object).
+See [Follow a moving object](cues.md#follow-a-moving-object). Unity stops the sources of an inactive GameObject, so start a loop from
+`TryPlayLooping` again when the player's object is active again.
 
 A [loop driven by an animation](cues.md#follow-an-animation) can wait in silence for its next signal.
 Use `RestartLoop` after the pause ends. For a continuous engine loop, take offsets have no effect.

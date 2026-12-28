@@ -247,11 +247,16 @@ public sealed class SpeechQueue : MonoBehaviour
 
 The player reports an end in its next `Update`, after it moves its fades, so a handler can play and stop sounds. An end that a
 handler causes is reported in the update after that. The report does not say why a sound ended, so a stop also starts the next
-line here. Compare a loop with `SfxLoopHandle.ToVoiceHandle()`. A driven loop does not end between its passes.
+line here. A line that can never play, such as an empty cue or a looping one, holds up this queue. Compare a loop with
+`SfxLoopHandle.ToVoiceHandle()`. A driven loop does not end between its passes.
 
-When its GameObject goes inactive, the player ends every sound, loops included, because Unity stops its sources. A disabled player
-component leaves its sounds on, and keeps their reports in a list that grows until its next `Update`. A destroyed player reports
-nothing more.
+An error in a handler is logged. It hides that end from the handlers after it, but not the other ends. A sound that ends just as
+the listener pauses is reported after the pause.
+
+When the player's GameObject goes inactive, Unity stops its sources. The player reports those sounds in its first `Update` after the
+object is active again. A loop from `TryPlayLooping` ends too, so start it again. A driven loop keeps its voice, and the next
+`RestartLoop` plays it. A disabled player component leaves its sounds on, and keeps their reports in a list that grows until its next
+`Update`. A destroyed player reports nothing more.
 
 ### Choose the take and the effects of one play
 
