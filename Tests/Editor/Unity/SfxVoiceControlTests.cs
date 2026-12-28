@@ -471,7 +471,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 if (removed)
                 {
-                    UnityEngine.Object.DestroyImmediate(host);
+                    UnityEngine.Object.DestroyImmediate(host); // UNH-SUPPRESS: the test removes the host on purpose
                 }
                 else
                 {
