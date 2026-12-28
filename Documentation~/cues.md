@@ -254,8 +254,8 @@ An error in a handler is logged. It hides that end from the handlers after it, b
 the listener pauses is reported after the pause.
 
 When the player's GameObject goes inactive, Unity stops its sources. The player reports those sounds in its first `Update` after the
-object is active again. A loop from `TryPlayLooping` ends too, so start it again. A driven loop can go on: call `RestartLoop`, and
-start the loop again if that returns `false`. A disabled player component leaves its sounds on, and keeps their reports in a list that
+object is active again. A loop from `TryPlayLooping` ends too, so start it again. A driven loop can go on with `RestartLoop`. If
+`IsLoopHeld` returns `false`, start it again. A disabled player component leaves its sounds on, and keeps their reports in a list that
 grows until its next `Update`. A destroyed player reports nothing more.
 
 ### Choose the take and the effects of one play

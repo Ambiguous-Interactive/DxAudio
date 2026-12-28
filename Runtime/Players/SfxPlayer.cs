@@ -88,8 +88,8 @@ namespace WallstopStudios.DxAudio
         /// A play ends when its sound finishes or stops, or when another cue takes its voice. The player reports it in its next update, so a
         /// handler can play and stop sounds. An error in a handler is logged. It hides that end from the handlers
         /// after it, and the other ends still get their reports. A loop that fades out ends when it is silent, and a driven loop does not end
-        /// between its passes. A GameObject that goes inactive ends every play, and the player reports them when it is active again. Only a held
-        /// driven loop can go on after that, with <see cref="RestartLoop"/>.
+        /// between its passes. A GameObject that goes inactive ends its plays, and the player reports them when it is active again. A held driven
+        /// loop does not end then, and <see cref="RestartLoop"/> plays it again.
         /// A destroyed player reports nothing more.
         /// Compare a loop with <see cref="SfxLoopHandle.ToVoiceHandle"/>.
         /// </remarks>
