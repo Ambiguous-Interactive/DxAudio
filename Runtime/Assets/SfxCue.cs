@@ -126,7 +126,7 @@ namespace WallstopStudios.DxAudio
         private SfxPriority _priority = SfxPriority.Medium;
 
         [SerializeField]
-        [Tooltip("Hold this voice until StopLoop. TryPlayLooping repeats from zero. TryPlayDrivenLoop plays once from the take offset. RestartLoop repeats it.")]
+        [Tooltip("Hold this voice until Stop. TryPlayLooping repeats from zero. TryPlayDrivenLoop plays once from the take offset. RestartLoop repeats it.")]
         private bool _loop;
 
         [SerializeField]

@@ -147,13 +147,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(started[0].loopId, Is.Not.EqualTo(started[1].loopId));
             Assert.That(started[0].key, Is.EqualTo("hum"));
 
-            StopLoop(relay, started[0].loopId);
+            Stop(relay, started[0].loopId);
             Assert.That(player.HeldVoiceCount, Is.EqualTo(1), "an id stops its own loop and no other");
 
-            StopLoop(relay, started[0].loopId);
+            Stop(relay, started[0].loopId);
             Assert.That(player.HeldVoiceCount, Is.EqualTo(1), "an id stops once");
 
-            StopLoop(relay, started[1].loopId);
+            Stop(relay, started[1].loopId);
             Assert.That(player.HeldVoiceCount, Is.Zero);
             Assert.That(relay.HeldLoopCount, Is.Zero);
         }
@@ -171,7 +171,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             EmitLoop(firstRelay, "hum");
             EmitLoop(secondRelay, "hum");
 
-            StopLoop(secondRelay, firstStarted[0].loopId);
+            Stop(secondRelay, firstStarted[0].loopId);
 
             Assert.That(firstStarted[0].loopId, Is.Not.EqualTo(secondStarted[0].loopId), "ids are unique across players");
             Assert.That(first.HeldVoiceCount, Is.EqualTo(1), "the other player's id names no loop here");
@@ -314,7 +314,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             request.EmitGameObjectTargeted(relay.Player.gameObject, _bus);
         }
 
-        private void StopLoop(SfxPlayerMessagingCore relay, long loopId)
+        private void Stop(SfxPlayerMessagingCore relay, long loopId)
         {
             SfxLoopStopRequest request = new(loopId);
             request.EmitGameObjectTargeted(relay.Player.gameObject, _bus);

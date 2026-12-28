@@ -322,18 +322,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue hum = Cue(made, OneShot(made).WithVolume(0.8f).WithLoop());
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioSource voice = OnlyVoice(player);
-            Assert.That(player.TryPlayLooping(hum, new SfxPlayOptions { VolumeScale = 0.5f }, out SfxLoopHandle handle), Is.True);
+            Assert.That(player.TryPlayLooping(hum, new SfxPlayOptions { VolumeScale = 0.5f }, out SfxVoiceHandle handle), Is.True);
             try
             {
                 Assert.That(voice.volume, Is.EqualTo(0.4f).Within(Tolerance));
-                Assert.That(player.TrySetLoopGain(handle, 0.5f), Is.True);
+                Assert.That(player.TrySetVolume(handle, 0.5f), Is.True);
                 Assert.That(voice.volume, Is.EqualTo(0.2f).Within(Tolerance));
-                Assert.That(player.TrySetLoopGain(handle, 1f), Is.True);
+                Assert.That(player.TrySetVolume(handle, 1f), Is.True);
                 Assert.That(voice.volume, Is.EqualTo(0.4f).Within(Tolerance));
             }
             finally
             {
-                _ = player.StopLoop(handle);
+                _ = player.Stop(handle);
             }
         }
 
@@ -588,9 +588,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 voice.Stop();
             }
 
-            Assert.That(player.TryPlayLooping("hum", SfxPlayOptions.Default.WithVariantIndex(2), out SfxLoopHandle loop), Is.True);
+            Assert.That(player.TryPlayLooping("hum", SfxPlayOptions.Default.WithVariantIndex(2), out SfxVoiceHandle loop), Is.True);
             Assert.That(voice.clip == tile, Is.True, "a loop plays the explicit take too");
-            Assert.That(player.StopLoop(loop), Is.True);
+            Assert.That(player.Stop(loop), Is.True);
             Assert.That(player.DropCounts.Total, Is.Zero);
         }
 
@@ -611,8 +611,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxPlayOptions options = SfxPlayOptions.Default.WithVariantIndex(index);
 
             Assert.That(player.Play(cue, options), Is.False);
-            Assert.That(player.TryPlayLooping(hum, options, out SfxLoopHandle loop), Is.False);
-            Assert.That(loop.Equals(new SfxLoopHandle()), Is.True);
+            Assert.That(player.TryPlayLooping(hum, options, out SfxVoiceHandle loop), Is.False);
+            Assert.That(loop.Equals(new SfxVoiceHandle()), Is.True);
             Assert.That(drops, Is.EqualTo(new[] { SfxDropReason.NotPlayable, SfxDropReason.NotPlayable }));
             Assert.That(OnlyVoice(player).isPlaying, Is.False);
             Assert.That(player.Play(cue, options.WithVariantIndex(null)), Is.True, "no index draws a take");
@@ -687,7 +687,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioSource[] voices = player.GetComponentsInChildren<AudioSource>();
             List<SfxDropReason> drops = new();
             player.CueDropped += (_, reason) => drops.Add(reason);
-            List<SfxLoopHandle> held = new();
+            List<SfxVoiceHandle> held = new();
             Vector3 where = new(1f, 2f, 3f);
             SfxPlayOptions changed = new()
             {
@@ -697,48 +697,48 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
             try
             {
-                Assert.That(player.TryPlayLooping("hum", out SfxLoopHandle flat), Is.True);
+                Assert.That(player.TryPlayLooping("hum", out SfxVoiceHandle flat), Is.True);
                 held.Add(flat);
                 Assert.That(voices[flat.voice].loop, Is.True);
                 Assert.That(voices[flat.voice].spatialBlend, Is.Zero);
-                Assert.That(player.TryPlayLooping("hum", where, out SfxLoopHandle placed), Is.True);
+                Assert.That(player.TryPlayLooping("hum", where, out SfxVoiceHandle placed), Is.True);
                 held.Add(placed);
                 Assert.That(voices[placed.voice].spatialBlend, Is.EqualTo(1f));
                 Assert.That((voices[placed.voice].transform.position - where).sqrMagnitude, Is.LessThan(Tolerance));
-                Assert.That(player.TryPlayLooping("hum", changed, out SfxLoopHandle byKey), Is.True);
+                Assert.That(player.TryPlayLooping("hum", changed, out SfxVoiceHandle byKey), Is.True);
                 held.Add(byKey);
                 AssertChanged(voices[byKey.voice]);
-                Assert.That(player.TryPlayLooping(hum, changed, out SfxLoopHandle byReference), Is.True);
+                Assert.That(player.TryPlayLooping(hum, changed, out SfxVoiceHandle byReference), Is.True);
                 held.Add(byReference);
                 AssertChanged(voices[byReference.voice]);
 
-                Assert.That(player.TryPlayDrivenLoop("strike", out SfxLoopHandle driven), Is.True);
+                Assert.That(player.TryPlayDrivenLoop("strike", out SfxVoiceHandle driven), Is.True);
                 held.Add(driven);
                 Assert.That(voices[driven.voice].loop, Is.False, "a driven loop plays one pass per signal");
                 Assert.That(player.RestartLoop(driven), Is.True);
-                Assert.That(player.TryPlayDrivenLoop("strike", where, out SfxLoopHandle drivenPlaced), Is.True);
+                Assert.That(player.TryPlayDrivenLoop("strike", where, out SfxVoiceHandle drivenPlaced), Is.True);
                 held.Add(drivenPlaced);
                 Assert.That(voices[drivenPlaced.voice].spatialBlend, Is.Zero, "a 2D cue ignores the position");
-                Assert.That(player.TryPlayDrivenLoop("strike", changed, out SfxLoopHandle drivenByKey), Is.True);
+                Assert.That(player.TryPlayDrivenLoop("strike", changed, out SfxVoiceHandle drivenByKey), Is.True);
                 held.Add(drivenByKey);
                 Assert.That(player.RestartLoop(drivenByKey), Is.True);
                 AssertChanged(voices[drivenByKey.voice]);
-                Assert.That(player.TryPlayDrivenLoop(strike, changed, out SfxLoopHandle drivenByReference), Is.True);
+                Assert.That(player.TryPlayDrivenLoop(strike, changed, out SfxVoiceHandle drivenByReference), Is.True);
                 held.Add(drivenByReference);
                 AssertChanged(voices[drivenByReference.voice]);
                 Assert.That(player.HeldVoiceCount, Is.EqualTo(8));
             }
             finally
             {
-                foreach (SfxLoopHandle handle in held)
+                foreach (SfxVoiceHandle handle in held)
                 {
-                    _ = player.StopLoop(handle);
+                    _ = player.Stop(handle);
                 }
             }
 
             Assert.That(player.HeldVoiceCount, Is.Zero);
-            Assert.That(player.TryPlayLooping("missing", out SfxLoopHandle missing), Is.False);
-            Assert.That(missing.Equals(new SfxLoopHandle()), Is.True);
+            Assert.That(player.TryPlayLooping("missing", out SfxVoiceHandle missing), Is.False);
+            Assert.That(missing.Equals(new SfxVoiceHandle()), Is.True);
             Assert.That(player.TryPlayDrivenLoop("missing", where, out _), Is.False);
             Assert.That(player.TryPlayLooping("hit", out _), Is.False);
             Assert.That(player.TryPlayDrivenLoop("hit", changed, out _), Is.False);

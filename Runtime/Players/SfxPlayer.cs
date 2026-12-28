@@ -6,64 +6,6 @@ namespace WallstopStudios.DxAudio
     using UnityEngine;
     using UnityEngine.Audio;
 
-    /// <summary>A claim on one voice held for a continuous or caller-driven loop.</summary>
-    /// <remarks>
-    /// Keep the handle the player returns. It identifies the original loop even if another player uses the
-    /// same voice index or the lease counter wraps. Equality compares the two public fields for compatibility.
-    /// A handle rebuilt from those fields alone cannot distinguish a lease reused after a full counter cycle.
-    /// </remarks>
-    public readonly struct SfxLoopHandle : IEquatable<SfxLoopHandle>
-    {
-        public readonly int voice;
-        public readonly int lease;
-
-        private readonly int _generation;
-
-        /// <summary>Rebuilds a handle from the current voice and lease reported by the player.</summary>
-        public SfxLoopHandle(int voice, int lease)
-        {
-            this.voice = voice;
-            this.lease = lease;
-            _generation = 0;
-        }
-
-        internal SfxLoopHandle(int voice, long issued)
-        {
-            this.voice = voice;
-            lease = unchecked((int)issued);
-            _generation = unchecked((int)(issued >> 32));
-        }
-
-        /// <summary>Returns the voice handle for this loop. A handle rebuilt from the public fields has no generation and returns an invalid handle.</summary>
-        public SfxVoiceHandle ToVoiceHandle()
-        {
-            return _generation == 0 || lease == 0 ? SfxVoiceHandle.Invalid : new SfxVoiceHandle(voice, lease, _generation);
-        }
-
-        public bool Equals(SfxLoopHandle other)
-        {
-            return voice == other.voice && lease == other.lease;
-        }
-
-        public override bool Equals(object obj)
-        {
-            return obj is SfxLoopHandle other && Equals(other);
-        }
-
-        public override int GetHashCode()
-        {
-            DxAudioHashCode hash = new();
-            hash.Add(voice);
-            hash.Add(lease);
-            return hash.ToHashCode();
-        }
-
-        internal bool Matches(long current)
-        {
-            return lease != 0 && lease == unchecked((int)current) && (_generation == 0 || _generation == (int)(current >> 32));
-        }
-    }
-
     /// <summary>
     /// Plays sound effect cues on a fixed pool of voices, with priority, per-cue rate limits and no-repeat
     /// variant picks.
@@ -91,7 +33,6 @@ namespace WallstopStudios.DxAudio
         /// between its passes. A GameObject that goes inactive ends its plays, and the player reports them when it is active again. A held driven
         /// loop does not end then, and <see cref="RestartLoop"/> plays it again.
         /// A destroyed player reports nothing more.
-        /// Compare a loop with <see cref="SfxLoopHandle.ToVoiceHandle"/>.
         /// </remarks>
         public event Action<SfxVoiceHandle, SfxCue> VoiceStopped;
 
@@ -579,9 +520,7 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
-            bool started = TryStart(key, PlaybackMode.OneShot, options, out SfxLoopHandle claim);
-            handle = claim.ToVoiceHandle();
-            return started;
+            return TryStart(key, PlaybackMode.OneShot, options, out handle);
         }
 
         /// <summary>Plays a one-shot by reference. A failed play returns <see cref="SfxVoiceHandle.Invalid"/>.</summary>
@@ -596,9 +535,7 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
             using MixMonitorPerformanceCapture.PlayScope measurement = MixMonitorPerformanceCapture.MeasurePlay(this);
 #endif
-            bool started = TryStart(cue, PlaybackMode.OneShot, options, out SfxLoopHandle claim);
-            handle = claim.ToVoiceHandle();
-            return started;
+            return TryStart(cue, PlaybackMode.OneShot, options, out handle);
         }
 
         /// <summary>Whether this exact play is running, including when muted.</summary>
@@ -684,11 +621,43 @@ namespace WallstopStudios.DxAudio
             return _library != null && _library.TryGetCue(key, out SfxCue cue) ? StopCue(cue, fadeOutSeconds, ease) : 0;
         }
 
-        /// <summary>Places a playing spatial voice in world space and replaces its follow target.</summary>
-        /// <returns>False for a 2D cue, a nonfinite position or a play that is not running.</returns>
+        /// <summary>Places or moves one spatial play in world space and replaces its follow target.</summary>
+        /// <remarks>
+        /// Uses the blend, distance range and centering chosen at the start, also for a play that started without a position. Works during a
+        /// pause, before a delayed start and between the passes of a driven loop. The take and the playhead stay.
+        /// </remarks>
+        /// <returns>False for a 2D cue, a nonfinite position or a play that has ended.</returns>
         public bool TrySetPosition(in SfxVoiceHandle handle, Vector3 position)
         {
-            return IsPlaying(handle) && TryPlaceVoice(handle.voice, position);
+            return IsLive(handle) && TryPlaceVoice(handle.voice, position);
+        }
+
+        /// <summary>Scales the level that one play chose at its start, without restarting it.</summary>
+        /// <remarks>
+        /// Finite values clamp to zero through one. One restores the level at the start, with the take's trim and
+        /// <see cref="SfxPlayOptions.VolumeScale"/>. Zero is silent, and the play goes on. A fade, <see cref="Volume"/> and <see cref="Muted"/> still apply.
+        /// </remarks>
+        /// <returns>False for a nonfinite scale or a play that has ended.</returns>
+        public bool TrySetVolume(in SfxVoiceHandle handle, float volumeScale)
+        {
+            if (!AudioMath.IsFinite(volumeScale) || !IsLive(handle))
+            {
+                return false;
+            }
+
+            ref VoicePlayback active = ref _plays[handle.voice];
+            float bounded = AudioMath.Clamp01(volumeScale);
+            if (active.scale != bounded)
+            {
+                // Preserve changes at zero player or audition volume for the next level change.
+                active.scale = bounded;
+                float volume = EffectiveVolume;
+                if (0f < volume && 0f < active.gain)
+                {
+                    _voices[handle.voice].volume = active.Gain * volume;
+                }
+            }
+            return true;
         }
 
         /// <summary>Seeks from this take's starting offset, scaling elapsed seconds by the current pitch.</summary>
@@ -730,38 +699,38 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
-        /// <summary>Starts a looping cue that holds its voice until <see cref="StopLoop"/> is given the handle.</summary>
-        public bool TryPlayLooping(SfxCue cue, out SfxLoopHandle handle)
+        /// <summary>Starts a looping cue that holds its voice until <see cref="Stop"/> is given the handle.</summary>
+        public bool TryPlayLooping(SfxCue cue, out SfxVoiceHandle handle)
         {
             return TryStart(cue, PlaybackMode.Continuous, AsAuthored, out handle);
         }
 
         /// <summary>Starts a held loop at a world position. A 2D cue ignores the position.</summary>
-        public bool TryPlayLooping(SfxCue cue, Vector3 position, out SfxLoopHandle handle)
+        public bool TryPlayLooping(SfxCue cue, Vector3 position, out SfxVoiceHandle handle)
         {
             return TryStart(cue, PlaybackMode.Continuous, new SfxPlayOptions { Position = position }, out handle);
         }
 
         /// <summary>Starts a held loop changed for this play by <paramref name="options"/>.</summary>
-        public bool TryPlayLooping(SfxCue cue, in SfxPlayOptions options, out SfxLoopHandle handle)
+        public bool TryPlayLooping(SfxCue cue, in SfxPlayOptions options, out SfxVoiceHandle handle)
         {
             return TryStart(cue, PlaybackMode.Continuous, options, out handle);
         }
 
         /// <summary>Starts the held loop the library lists under <paramref name="key"/>.</summary>
-        public bool TryPlayLooping(string key, out SfxLoopHandle handle)
+        public bool TryPlayLooping(string key, out SfxVoiceHandle handle)
         {
             return TryStart(key, PlaybackMode.Continuous, AsAuthored, out handle);
         }
 
         /// <summary>Starts the held loop the library lists under <paramref name="key"/> at a world position.</summary>
-        public bool TryPlayLooping(string key, Vector3 position, out SfxLoopHandle handle)
+        public bool TryPlayLooping(string key, Vector3 position, out SfxVoiceHandle handle)
         {
             return TryStart(key, PlaybackMode.Continuous, new SfxPlayOptions { Position = position }, out handle);
         }
 
         /// <summary>Starts the held loop the library lists under <paramref name="key"/>, changed by <paramref name="options"/>.</summary>
-        public bool TryPlayLooping(string key, in SfxPlayOptions options, out SfxLoopHandle handle)
+        public bool TryPlayLooping(string key, in SfxPlayOptions options, out SfxVoiceHandle handle)
         {
             return TryStart(key, PlaybackMode.Continuous, options, out handle);
         }
@@ -769,46 +738,46 @@ namespace WallstopStudios.DxAudio
         /// <summary>Starts one pass of a looping cue at the take's offset. Keeps its voice for the next signal.</summary>
         /// <remarks>
         /// Call <see cref="RestartLoop"/> at each animation or dialogue boundary, even if the previous pass is
-        /// still sounding. Call <see cref="StopLoop"/> to release the voice. A gap still counts towards the loop limit.
+        /// still sounding. Call <see cref="Stop"/> to release the voice. A gap still counts towards the loop limit.
         /// </remarks>
-        public bool TryPlayDrivenLoop(SfxCue cue, out SfxLoopHandle handle)
+        public bool TryPlayDrivenLoop(SfxCue cue, out SfxVoiceHandle handle)
         {
             return TryStart(cue, PlaybackMode.Driven, AsAuthored, out handle);
         }
 
         /// <summary>Starts a driven loop at a world position. A 2D cue ignores the position.</summary>
-        public bool TryPlayDrivenLoop(SfxCue cue, Vector3 position, out SfxLoopHandle handle)
+        public bool TryPlayDrivenLoop(SfxCue cue, Vector3 position, out SfxVoiceHandle handle)
         {
             return TryStart(cue, PlaybackMode.Driven, new SfxPlayOptions { Position = position }, out handle);
         }
 
         /// <summary>Starts a driven loop changed by <paramref name="options"/>. Each restart keeps those changes.</summary>
-        public bool TryPlayDrivenLoop(SfxCue cue, in SfxPlayOptions options, out SfxLoopHandle handle)
+        public bool TryPlayDrivenLoop(SfxCue cue, in SfxPlayOptions options, out SfxVoiceHandle handle)
         {
             return TryStart(cue, PlaybackMode.Driven, options, out handle);
         }
 
         /// <summary>Starts the driven loop the library lists under <paramref name="key"/>.</summary>
-        public bool TryPlayDrivenLoop(string key, out SfxLoopHandle handle)
+        public bool TryPlayDrivenLoop(string key, out SfxVoiceHandle handle)
         {
             return TryStart(key, PlaybackMode.Driven, AsAuthored, out handle);
         }
 
         /// <summary>Starts the driven loop the library lists under <paramref name="key"/> at a world position.</summary>
-        public bool TryPlayDrivenLoop(string key, Vector3 position, out SfxLoopHandle handle)
+        public bool TryPlayDrivenLoop(string key, Vector3 position, out SfxVoiceHandle handle)
         {
             return TryStart(key, PlaybackMode.Driven, new SfxPlayOptions { Position = position }, out handle);
         }
 
         /// <summary>Starts the driven loop the library lists under <paramref name="key"/>, changed by <paramref name="options"/>.</summary>
-        public bool TryPlayDrivenLoop(string key, in SfxPlayOptions options, out SfxLoopHandle handle)
+        public bool TryPlayDrivenLoop(string key, in SfxPlayOptions options, out SfxVoiceHandle handle)
         {
             return TryStart(key, PlaybackMode.Driven, options, out handle);
         }
 
         /// <summary>Restarts the same take at its stored offset without drawing new variation or taking another voice.</summary>
         /// <returns>False for a missing or continuous loop or while a pause applies. Skipped signals are discarded.</returns>
-        public bool RestartLoop(in SfxLoopHandle handle)
+        public bool RestartLoop(in SfxVoiceHandle handle)
         {
             if (_paused || !IsLoopHeld(handle) || _plays[handle.voice].pausedByCaller)
             {
@@ -843,73 +812,18 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Whether this player still holds the loop, including during silence or a pause.</summary>
-        /// <remarks>A lost source or clip frees its voice and invalidates the handle.</remarks>
-        public bool IsLoopHeld(in SfxLoopHandle handle)
+        /// <remarks>A lost source or clip frees its voice and invalidates the handle. A loop that <see cref="Stop"/> fades out is no longer held.</remarks>
+        /// <returns>False for a one-shot, too.</returns>
+        public bool IsLoopHeld(in SfxVoiceHandle handle)
         {
-            if (!OwnsLoop(handle))
-            {
-                return false;
-            }
-
-            if (HasLostHold(handle.voice))
-            {
-                StopVoice(handle.voice);
-                return false;
-            }
-
-            return true;
+            return IsLive(handle) && _plays[handle.voice].Held;
         }
 
-        /// <summary>Scales the original gain of one loop without restarting it.</summary>
-        /// <remarks>
-        /// Finite values clamp to zero through one. Zero keeps the loop held. One restores the level chosen at
-        /// the start, including take trim and <see cref="SfxPlayOptions.VolumeScale"/>. Player volume, mute and audition still apply.
-        /// </remarks>
-        /// <returns>False for a nonfinite scale or a handle the player no longer holds.</returns>
-        public bool TrySetLoopGain(in SfxLoopHandle handle, float scale)
-        {
-            if (!AudioMath.IsFinite(scale) || !IsLoopHeld(handle))
-            {
-                return false;
-            }
-
-            ref VoicePlayback active = ref _plays[handle.voice];
-            float bounded = AudioMath.Clamp01(scale);
-            if (active.scale != bounded)
-            {
-                // Preserve changes at zero player or audition volume for the next level change.
-                active.scale = bounded;
-                float volume = EffectiveVolume;
-                if (0f < volume && 0f < active.gain)
-                {
-                    _voices[handle.voice].volume = active.Gain * volume;
-                }
-            }
-            return true;
-        }
-
-        /// <summary>Places or moves one spatial loop in world space without changing its take or playhead.</summary>
-        /// <remarks>Uses the blend, distance range and centering chosen at the start, even for a loop started without a position.</remarks>
-        /// <returns>False for a 2D cue, a nonfinite placement or a handle the player no longer holds.</returns>
-        public bool TrySetLoopPosition(in SfxLoopHandle handle, Vector3 position)
-        {
-            return IsLoopHeld(handle) && TryPlaceVoice(handle.voice, position);
-        }
-
-        /// <summary>Makes a held spatial loop play flat and stops it following its target. The same handle can place it again.</summary>
-        /// <returns>False for a 2D cue or a handle the player no longer holds.</returns>
-        public bool TryClearLoopPosition(in SfxLoopHandle handle)
+        /// <summary>Makes a held spatial loop play flat and stops it following its target. <see cref="TrySetPosition"/> can place it again.</summary>
+        /// <returns>False for a 2D cue, a one-shot or a loop the player no longer holds.</returns>
+        public bool TryClearLoopPosition(in SfxVoiceHandle handle)
         {
             return IsLoopHeld(handle) && TryPlaceVoice(handle.voice, null);
-        }
-
-        /// <summary>Releases the loop <paramref name="handle"/> holds and stops it, or fades it out as <see cref="Stop"/> does. A stale handle stops nothing.</summary>
-        /// <remarks>The hold ends at once, so a loop that fades out does not count toward the loop limit. A second call can end the fade sooner.</remarks>
-        /// <returns>False for a loop that has ended. True also when the source of a held loop has disappeared.</returns>
-        public bool StopLoop(in SfxLoopHandle handle, float fadeOutSeconds = 0f, MusicEase ease = MusicEase.OutSine)
-        {
-            int index = handle.voice;
-            return 0 <= index && index < _plays.Length && _plays[index].IsLoop && handle.Matches(_plays[index].issued) && EndPlay(index, fadeOutSeconds, ease);
         }
 
         /// <summary>Prepares shuffle storage, synthetic clips, and effects for a reference cue before it plays.</summary>
@@ -1249,7 +1163,7 @@ namespace WallstopStudios.DxAudio
             return Drop(null, SfxDropReason.NotPlayable);
         }
 
-        private bool TryStart(string key, PlaybackMode mode, in SfxPlayOptions options, out SfxLoopHandle handle)
+        private bool TryStart(string key, PlaybackMode mode, in SfxPlayOptions options, out SfxVoiceHandle handle)
         {
             if (TryResolve(key, out SfxCue cue))
             {
@@ -1260,7 +1174,7 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        private bool TryStart(SfxCue cue, PlaybackMode mode, in SfxPlayOptions options, out SfxLoopHandle handle)
+        private bool TryStart(SfxCue cue, PlaybackMode mode, in SfxPlayOptions options, out SfxVoiceHandle handle)
         {
             bool looping = mode != PlaybackMode.OneShot;
             if (_preparing)
@@ -1502,7 +1416,7 @@ namespace WallstopStudios.DxAudio
             active.startedAt = (float)now;
             active.issued = NextLease();
             _hosts[index].WentInactive = false;
-            SfxLoopHandle started = new(index, active.issued);
+            SfxVoiceHandle started = new(index, active.issued);
             if (looping)
             {
                 active.slot = _heldCount;
@@ -2037,12 +1951,6 @@ namespace WallstopStudios.DxAudio
             return !IsUsable(source) || HasLostPlay(index, source.isPlaying);
         }
 
-        private bool OwnsLoop(in SfxLoopHandle handle)
-        {
-            int index = handle.voice;
-            return 0 <= index && index < _plays.Length && handle.Matches(_plays[index].LoopLease);
-        }
-
         private bool OwnsPlay(in SfxVoiceHandle handle)
         {
             int index = handle.voice;
@@ -2296,7 +2204,7 @@ namespace WallstopStudios.DxAudio
             ref VoicePlayback active = ref _plays[index];
             if (VoiceStopped != null && active.issued != 0)
             {
-                _stoppedPlays.Enqueue((new SfxLoopHandle(index, active.issued).ToVoiceHandle(), active.cue));
+                _stoppedPlays.Enqueue((new SfxVoiceHandle(index, active.issued), active.cue));
             }
 
             ReleaseHold(index);

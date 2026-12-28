@@ -2,10 +2,11 @@ namespace WallstopStudios.DxAudio
 {
     using System;
 
-    /// <summary>Identifies one play on a pooled voice. A one-shot can still lose its voice to a higher priority.</summary>
+    /// <summary>Identifies one play of a loop or a one-shot on a pooled voice.</summary>
     /// <remarks>
-    /// Keep the handle the player returns. Equality also checks the generation, so a reused lease identifies a different play.
-    /// A copy of a loop's voice handle works across driven restarts, and through a fade-out after the player releases the loop.
+    /// A loop holds its voice until its handle stops it. A one-shot can still lose its voice to a cue of equal or higher priority.
+    /// Keep the handle the player returns: it works until the play ends, across driven restarts and through a fade-out. Equality also
+    /// checks the generation, so a reused lease identifies a different play.
     /// </remarks>
     public readonly struct SfxVoiceHandle : IEquatable<SfxVoiceHandle>
     {
@@ -20,11 +21,11 @@ namespace WallstopStudios.DxAudio
 
         private readonly int _generation;
 
-        internal SfxVoiceHandle(int voice, int lease, int generation)
+        internal SfxVoiceHandle(int voice, long issued)
         {
             this.voice = voice;
-            this.lease = lease;
-            _generation = generation;
+            lease = unchecked((int)issued);
+            _generation = unchecked((int)(issued >> 32));
         }
 
         public bool Equals(SfxVoiceHandle other)

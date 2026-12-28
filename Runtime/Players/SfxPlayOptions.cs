@@ -19,7 +19,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Multiplies the take's level for this play. Defaults to one.</summary>
         /// <remarks>
         /// The player limits the scale to [0, 1], reads NaN as one, and applies it to the take's level after limiting that
-        /// level to [0, 1]. <see cref="SfxPlayer.TrySetLoopGain"/> scales the result, so a gain of one returns to it.
+        /// level to [0, 1]. <see cref="SfxPlayer.TrySetVolume"/> scales the result, so a scale of one returns to it.
         /// </remarks>
         public float VolumeScale
         {
@@ -63,7 +63,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>A transform the voice follows while it plays, in place of <see cref="Position"/>. Null leaves the voice where it starts.</summary>
         /// <remarks>
         /// A positional cue starts at the target and moves to it on every update of an enabled player, still heard centred when the cue says so. The voice
-        /// stops following when the target is destroyed or <see cref="SfxPlayer.TrySetPosition"/> or <see cref="SfxPlayer.TrySetLoopPosition"/> places it.
+        /// stops following when the target is destroyed or <see cref="SfxPlayer.TrySetPosition"/> places it.
         /// A cue with no spatial blend ignores the target. A destroyed target counts as none.
         /// </remarks>
         public Transform FollowTarget { readonly get; set; }
@@ -87,7 +87,7 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// The rise starts with the sound, after any delay, and holds while the player or the listener is paused. It moves in the player's
         /// update, so it also holds while the player is disabled. A zero, negative or non-finite time starts at the full level.
-        /// <see cref="SfxPlayer.Volume"/> and <see cref="SfxPlayer.TrySetLoopGain"/> scale the rising level.
+        /// <see cref="SfxPlayer.Volume"/> and <see cref="SfxPlayer.TrySetVolume"/> scale the rising level.
         /// </remarks>
         public float FadeInSeconds { readonly get; set; }
 

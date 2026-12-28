@@ -50,7 +50,7 @@ namespace WallstopStudios.DxAudio.Integration
             get { return _loops.Count; }
         }
 
-        private readonly Dictionary<long, SfxLoopHandle> _loops = new(InitialLoopCapacity);
+        private readonly Dictionary<long, SfxVoiceHandle> _loops = new(InitialLoopCapacity);
 
         /* Keys are collected before any removal: a dictionary throws when it is changed while enumerated. */
         private readonly List<long> _endedLoops = new(InitialLoopCapacity);
@@ -155,7 +155,7 @@ namespace WallstopStudios.DxAudio.Integration
                 return;
             }
 
-            SfxLoopHandle handle;
+            SfxVoiceHandle handle;
             bool started = request.isPositional ? _player.TryPlayLooping(cue, request.position, out handle) : _player.TryPlayLooping(cue, out handle);
             if (!started)
             {
@@ -170,7 +170,7 @@ namespace WallstopStudios.DxAudio.Integration
 
         private void HandleStopLoop(SfxLoopStopRequest request)
         {
-            if (!_loops.TryGetValue(request.loopId, out SfxLoopHandle handle))
+            if (!_loops.TryGetValue(request.loopId, out SfxVoiceHandle handle))
             {
                 return;
             }
@@ -182,7 +182,7 @@ namespace WallstopStudios.DxAudio.Integration
                 return;
             }
 
-            _ = _player.StopLoop(handle);
+            _ = _player.Stop(handle);
         }
 
         private void HandleStopAll(SfxStopAllRequest request)
@@ -245,7 +245,7 @@ namespace WallstopStudios.DxAudio.Integration
                 return;
             }
 
-            foreach (KeyValuePair<long, SfxLoopHandle> held in _loops)
+            foreach (KeyValuePair<long, SfxVoiceHandle> held in _loops)
             {
                 if (!_player.IsLoopHeld(held.Value))
                 {
@@ -270,9 +270,9 @@ namespace WallstopStudios.DxAudio.Integration
 
             if (_player != null)
             {
-                foreach (KeyValuePair<long, SfxLoopHandle> held in _loops)
+                foreach (KeyValuePair<long, SfxVoiceHandle> held in _loops)
                 {
-                    _ = _player.StopLoop(held.Value);
+                    _ = _player.Stop(held.Value);
                 }
             }
 

@@ -316,7 +316,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             MusicPlayContextRequest play = new("town");
             play.EmitUntargeted(_bus);
-            Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
+            Assert.That(sfx.TryPlayLooping(hum, out SfxVoiceHandle loop), Is.True);
             try
             {
                 sfx.Muted = true;
@@ -352,7 +352,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             finally
             {
-                _ = sfx.StopLoop(loop);
+                _ = sfx.Stop(loop);
             }
         }
 

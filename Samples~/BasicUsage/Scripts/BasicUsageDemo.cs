@@ -31,7 +31,7 @@ namespace WallstopStudios.DxAudio.Samples
         private MusicTrack _musicTrack;
         private MusicLibrary _musicLibrary;
         private MusicDuck _duck;
-        private SfxLoopHandle _humHandle;
+        private SfxVoiceHandle _humHandle;
         private MusicDuckLease _duckLease;
         private bool _loopHeld;
         private string _message = "Start the scene to hear a cue, a loop and music.";
@@ -173,7 +173,7 @@ namespace WallstopStudios.DxAudio.Samples
         {
             if (_loopHeld)
             {
-                _sfx.StopLoop(_humHandle);
+                _sfx.Stop(_humHandle);
                 _loopHeld = false;
                 _message = "Stopped the loop.";
                 return;

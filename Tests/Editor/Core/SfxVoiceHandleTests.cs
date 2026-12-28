@@ -4,29 +4,34 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
     public sealed class SfxVoiceHandleTests
     {
+        private static long Issued(int generation, int lease)
+        {
+            return ((long)generation << 32) | (uint)lease;
+        }
+
         [Test]
         public void OnlyTheSameVoiceLeaseAndGenerationIdentifyTheSamePlay()
         {
-            SfxVoiceHandle issued = new(1, int.MinValue, 7);
-            SfxVoiceHandle copy = new(1, int.MinValue, 7);
-            SfxVoiceHandle reused = new(1, int.MinValue, 8);
+            SfxVoiceHandle issued = new(1, Issued(7, int.MinValue));
+            SfxVoiceHandle copy = new(1, Issued(7, int.MinValue));
+            SfxVoiceHandle reused = new(1, Issued(8, int.MinValue));
             Assert.That(issued.voice, Is.EqualTo(1));
             Assert.That(issued.lease, Is.EqualTo(int.MinValue));
             Assert.That(issued, Is.EqualTo(copy));
             Assert.That(issued.Equals((object)copy), Is.True);
             Assert.That(issued.GetHashCode(), Is.EqualTo(copy.GetHashCode()));
-            Assert.That(issued, Is.Not.EqualTo(new SfxVoiceHandle(2, int.MinValue, 7)));
-            Assert.That(issued, Is.Not.EqualTo(new SfxVoiceHandle(1, int.MinValue + 1, 7)));
+            Assert.That(issued, Is.Not.EqualTo(new SfxVoiceHandle(2, Issued(7, int.MinValue))));
+            Assert.That(issued, Is.Not.EqualTo(new SfxVoiceHandle(1, Issued(7, int.MinValue + 1))));
             Assert.That(issued, Is.Not.EqualTo(reused));
             Assert.That(issued.GetHashCode(), Is.Not.EqualTo(reused.GetHashCode()));
-            Assert.That(issued.Matches((7L << 32) + 0x80000000L), Is.True);
-            Assert.That(reused.Matches((7L << 32) + 0x80000000L), Is.False);
-            Assert.That(issued.Matches((7L << 32) + 1), Is.False);
-            Assert.That(new SfxVoiceHandle(1, 1, int.MinValue).Matches(long.MinValue + 1), Is.True);
+            Assert.That(issued.Matches(Issued(7, int.MinValue)), Is.True);
+            Assert.That(reused.Matches(Issued(7, int.MinValue)), Is.False);
+            Assert.That(issued.Matches(Issued(7, 1)), Is.False);
+            Assert.That(new SfxVoiceHandle(1, Issued(int.MinValue, 1)).Matches(Issued(int.MinValue, 1)), Is.True);
             Assert.That(new SfxVoiceHandle(), Is.EqualTo(SfxVoiceHandle.Invalid));
             Assert.That(SfxVoiceHandle.Invalid.Matches(0L), Is.False);
-            Assert.That(new SfxVoiceHandle(1, 0, 7).Matches(7L << 32), Is.False);
-            Assert.That(new SfxVoiceHandle(1, 5, 0).Matches(5L), Is.False);
+            Assert.That(new SfxVoiceHandle(1, Issued(7, 0)).Matches(Issued(7, 0)), Is.False);
+            Assert.That(new SfxVoiceHandle(1, Issued(0, 5)).Matches(5L), Is.False);
         }
 
         [TestCase(0f, 0.125f, 2f, false, 1000, false, TestName = "A zero seek restores the unscaled trim")]

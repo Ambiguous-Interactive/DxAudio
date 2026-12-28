@@ -23,7 +23,7 @@ Never stealing between equals is deliberate: cutting an audible sound is worse t
 1. `SfxVoiceArbiter.TryChoose` is pure and engine-free. Keep it that way; the .NET lane is the fast feedback loop.
 2. `IsFree` means not playing. `CanBeTakenFrom` excludes loops and voices already past their end.
 3. Ordering inside a priority tier is by `startedAtUnscaledTime`, oldest first. Do not replace it with voice index; index order would repeatedly cut the same slot.
-4. A looping cue holds its voice until its own handle stops it. `StopLoop` with a stale handle must stop nothing; handles carry voice generation.
+4. A looping cue holds its voice until its own handle stops it. `Stop` with a stale handle must stop nothing; handles carry voice generation.
 5. Dropped plays report through `SfxPlayer.CueDropped` with a `SfxPriority`-independent reason (`Throttled`, `NoVoice`, `LoopLimit`). Do not log per drop in the steady state.
 
 ## Changing the policy

@@ -46,8 +46,8 @@ replaces that bus, it prepares the replacement once. Further changes wait for th
 ## A loop stays in one place or goes silent
 
 Use the player and handle from the successful start. Check `IsLoopHeld` after a pool rebuild or clip release.
-A 2D cue rejects `TrySetLoopPosition`. Set **Spatial blend** above zero before starting the loop.
-For a quiet loop, set its gain to one and check the take level, player volume, mute, audition and mixer route.
+A 2D cue rejects `TrySetPosition`. Set **Spatial blend** above zero before starting the loop.
+For a quiet loop, set its volume to one and check the take level, player volume, mute, audition and mixer route.
 See [Follow a moving object](cues.md#follow-a-moving-object). Unity stops the sources of an inactive GameObject, so start a loop from
 `TryPlayLooping` again when the player's object is active again.
 
@@ -81,7 +81,7 @@ nothing and unrelated ones lose 3 dB, which is normal for a wide sound.
 
 ## A loop does not stop
 
-`StopLoop` takes the handle from `TryPlayLooping` or `TryPlayDrivenLoop`. A handle from an earlier loop, or from a voice another cue
+`Stop` takes the handle from `TryPlayLooping` or `TryPlayDrivenLoop`. A handle from an earlier loop, or from a voice another cue
 reused, matches nothing, so it stops nothing and returns `false`. Store the handle from the call that started the loop
 and clear it after a stop. `StopCue` ends every loop of one cue without a handle, and `StopAll` ends everything.
 
