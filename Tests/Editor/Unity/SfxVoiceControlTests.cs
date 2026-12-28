@@ -455,6 +455,80 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [TestCase(false)]
         [TestCase(true)]
+        public void ALoopThatUnityStoppedEndsWithoutItsFilterHost(bool removed)
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, "hum", loop: true);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            List<SfxVoiceHandle> ended = new();
+            player.VoiceStopped += (play, _) => ended.Add(play);
+            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
+            AudioSource voice = Voice(player, loop.ToVoiceHandle());
+            AudioFilterHost host = voice.GetComponent<AudioFilterHost>();
+            if (removed)
+            {
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+            else
+            {
+                host.enabled = false;
+            }
+
+            Assert.That(player.TrySetPaused(loop.ToVoiceHandle(), true), Is.True);
+            player.Tick(Tick);
+            Assert.That(player.TrySetPaused(loop.ToVoiceHandle(), false), Is.True);
+            player.Tick(Tick);
+            Assert.That(player.IsLoopHeld(loop), Is.True, "a loop does not need its host");
+            voice.timeSamples = ClipRate;
+            voice.Pause();
+            player.Tick(Tick);
+            Assert.That(player.IsLoopHeld(loop), Is.True, "the game can pause its source");
+            voice.UnPause();
+
+            // Unity sends no message to a component that is disabled or gone.
+            player.gameObject.SetActive(false);
+            player.gameObject.SetActive(true);
+            player.Tick(Tick);
+            Assert.That(player.IsLoopHeld(loop), Is.False);
+            Assert.That(ended, Is.EqualTo(new[] { loop.ToVoiceHandle() }));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void APauseBetweenPassesHoldsAnUnfinishedFadeIn(bool wholePlayer)
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, "hum", loop: true);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            SfxPlayOptions rising = SfxPlayOptions.Default.WithFadeInSeconds(4f * Tick).WithFadeInEase(MusicEase.Linear);
+            Assert.That(player.TryPlayDrivenLoop(hum, rising, out SfxLoopHandle loop), Is.True);
+            SfxVoiceHandle play = loop.ToVoiceHandle();
+            AudioSource voice = Voice(player, play);
+            player.Tick(Tick);
+            AssertLevel(voice, 0.25f, "the first pass rises");
+            voice.Stop();
+            if (wholePlayer)
+            {
+                player.Paused = true;
+            }
+            else
+            {
+                Assert.That(player.TrySetPaused(play, true), Is.True);
+            }
+
+            player.Tick(Tick);
+            player.Tick(Tick);
+            AssertLevel(voice, 0.25f, "a pause holds the fade");
+            player.Paused = false;
+            Assert.That(player.TrySetPaused(play, false), Is.True);
+            Assert.That(player.IsPlaying(play), Is.False, "the gap stays silent after the pause");
+            Assert.That(player.RestartLoop(loop), Is.True);
+            player.Tick(Tick);
+            AssertLevel(voice, 0.5f, "the next pass goes on from there");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void ASoundThatStartsAfterItsPlayerWasInactiveHoldsInAPause(bool listener)
         {
             using MadeObjects made = new();

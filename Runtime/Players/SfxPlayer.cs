@@ -2009,15 +2009,26 @@ namespace WallstopStudios.DxAudio
         {
             AudioSource source = _voices[index];
             ref VoicePlayback active = ref _plays[index];
+            if ((active.Held && source.clip != active.clip) || VoiceClip.HasLostSoundForSource(source, playing))
+            {
+                return true;
+            }
+
             AudioFilterHost host = _hosts[index];
             if (playing)
             {
-                // The game started the source again.
+                // The game can start a source again that Unity stopped.
                 host.WentInactive = false;
+                return false;
             }
 
-            bool waits = active.Held && active.mode == PlaybackMode.Driven;
-            return (active.Held && source.clip != active.clip) || VoiceClip.HasLostSoundForSource(source, playing) || (!waits && host.WentInactive);
+            if (active.Held && active.mode == PlaybackMode.Driven)
+            {
+                return false;
+            }
+
+            // Unity tells nothing to a host that the game disabled or removed, so the source has to show the stop.
+            return host.WentInactive || ((host == null || !host.isActiveAndEnabled) && !IsHalted(source, active) && IsAtRest(source, active));
         }
 
         private bool HasLostHold(int index)
@@ -2210,7 +2221,7 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Moves every follow and fade on by <paramref name="step"/> seconds, and stops ticking a voice with neither left.</summary>
         /// <remarks>
-        /// A fade waits for a delayed or scheduled sound to start, and holds while the player or the listener pauses its voice. A voice
+        /// A fade waits for a delayed or scheduled sound to start, and holds in each pause, also between the passes of a driven loop. A voice
         /// that keeps playing past its follow target's destruction stays where the target was.
         /// </remarks>
         private void AnimateVoices(float step, int frame, double now)
@@ -2242,7 +2253,7 @@ namespace WallstopStudios.DxAudio
                     voice.transform.position = location;
                 }
 
-                if (active.fading && !IsHalted(voice, active))
+                if (active.fading && !_paused && !active.pausedByCaller && !IsHalted(voice, active))
                 {
                     Fade(voice, ref active, step, volume, frame, now);
                 }

@@ -432,6 +432,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(loudest, Is.GreaterThan(0.5f * level), "with its sound");
             Assert.That(ends, Is.EqualTo(5), "a driven loop goes on");
             Assert.That(sfx.StopLoop(driven), Is.True);
+
+            source.GetComponent<AudioFilterHost>().enabled = false;
+            Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle untold), Is.True);
+            rig.SetActive(false);
+            rig.SetActive(true);
+            yield return RenderFrames(2);
+            Assert.That(sfx.HeldVoiceCount, Is.Zero, "a loop also ends when its host was disabled before");
+            Assert.That(ends, Is.EqualTo(7));
+            Assert.That(ended, Is.EqualTo(untold.ToVoiceHandle()));
         }
 
         private static AudioClip CreateStereoTone(MadeObjects made)
