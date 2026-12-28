@@ -1108,6 +1108,20 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <summary>Ends every play when the object goes inactive, because Unity stops its sources. A disabled component leaves them on.</summary>
+        internal void OnDisable()
+        {
+            if (gameObject.activeInHierarchy)
+            {
+                return;
+            }
+
+            for (int index = 0; index < _voices.Length; ++index)
+            {
+                StopVoice(index);
+            }
+        }
+
         /// <summary>Re-prepares every pooled and active DSP slot when the audio output device changes.</summary>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
@@ -1219,20 +1233,6 @@ namespace WallstopStudios.DxAudio
             if (0 < _hosts.Length && !_dspPool.MatchesDevice())
             {
                 OnAudioConfigurationChanged(deviceChanged: true);
-            }
-        }
-
-        /// <summary>Ends every play when the object goes inactive, because Unity stops its sources. A disabled component leaves them on.</summary>
-        internal void OnDisable()
-        {
-            if (gameObject.activeInHierarchy)
-            {
-                return;
-            }
-
-            for (int index = 0; index < _voices.Length; ++index)
-            {
-                StopVoice(index);
             }
         }
 
