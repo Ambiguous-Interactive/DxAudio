@@ -2,8 +2,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
     using System.Collections.Generic;
+    using System.Text.RegularExpressions;
     using NUnit.Framework;
     using UnityEngine;
+    using UnityEngine.TestTools;
 
     /// <summary>Stops, fades, pauses, times and pitches one play, and hears each play end.</summary>
     public sealed class SfxVoiceControlTests
@@ -361,12 +363,99 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(taken.voice, Is.EqualTo(other.voice));
             Assert.That(player.IsPlaying(idle), Is.True);
             Assert.That(voice.isPlaying && Voice(player, other).isPlaying, Is.True, "the pause does not reach the next play on the voice");
-            Assert.That(player.TrySetPaused(other, false), Is.False);
+            Assert.That(player.TrySetPaused(other, true) || player.TrySetPaused(other, false), Is.False);
+            Assert.That(player.TryGetPlaybackTime(other, out float gone), Is.False, "nor does its handle read the next play");
+            Assert.That(gone, Is.Zero);
+            Assert.That(player.IsPlaying(taken), Is.True);
             player.Paused = true;
             player.Paused = false;
             Assert.That(player.IsPlaying(taken), Is.True, "nor does it come back with the next pause of the player");
             Voice(player, taken).Stop();
             Assert.That(player.TrySetPaused(taken, true), Is.False, "a sound that ran out cannot pause");
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void APlayWhoseSourceIsOffCannotPauseAndHasNoTime(bool loop, bool time)
+        {
+            using MadeObjects made = new();
+            SfxCue tap = Cue(made, "tap", loop: loop);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(tap) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            SfxVoiceHandle play;
+            if (loop)
+            {
+                Assert.That(player.TryPlayLooping(tap, out SfxLoopHandle held), Is.True);
+                play = held.ToVoiceHandle();
+            }
+            else
+            {
+                Assert.That(player.TryPlay(tap, out play), Is.True);
+            }
+
+            // A listener pause hides whether a one-shot has ended.
+            bool saved = AudioListener.pause;
+            try
+            {
+                AudioListener.pause = true;
+                Voice(player, play).enabled = false;
+                Assert.That(time ? player.TryGetPlaybackTime(play, out _) : player.TrySetPaused(play, true), Is.False);
+                Assert.That(player.HeldVoiceCount, Is.Zero);
+            }
+            finally
+            {
+                AudioListener.pause = saved;
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DeactivatingThePlayerEndsEverySoundAndDisablingItEndsNone(bool deactivate)
+        {
+            using MadeObjects made = new();
+            SfxCue tap = Cue(made, "tap");
+            SfxCue hum = Cue(made, "hum", loop: true);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(tap, hum) { VoiceCount = 4, LoopingVoiceLimit = 2 }));
+            List<SfxVoiceHandle> ended = new();
+            player.VoiceStopped += (play, _) => ended.Add(play);
+            Assert.That(player.TryPlay(tap, out SfxVoiceHandle shot) && player.TrySetPaused(shot, true), Is.True);
+            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.TryPlayDrivenLoop(hum, out SfxLoopHandle driven), Is.True);
+            if (deactivate)
+            {
+                player.gameObject.SetActive(false);
+            }
+            else
+            {
+                player.enabled = false;
+            }
+
+            player.OnDisable();
+            player.gameObject.SetActive(true);
+            player.enabled = true;
+            Assert.That(player.HeldVoiceCount, Is.EqualTo(deactivate ? 0 : 2));
+            Assert.That(player.IsLoopHeld(loop) || player.IsLoopHeld(driven), Is.Not.EqualTo(deactivate));
+            Assert.That(player.TrySetPaused(shot, false), Is.Not.EqualTo(deactivate));
+            player.Tick(Tick);
+            Assert.That(ended, Is.EqualTo(deactivate ? new[] { shot, loop.ToVoiceHandle(), driven.ToVoiceHandle() } : Array.Empty<SfxVoiceHandle>()));
+            Assert.That(player.TryPlayLooping(hum, out _), Is.EqualTo(deactivate), "a loop that Unity stopped does not count toward the limit");
+        }
+
+        [Test]
+        public void AHandleCannotPauseOrTimeAClipThatTheGamePutOnItsSource()
+        {
+            using MadeObjects made = new();
+            SfxCue tap = Cue(made, "tap");
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(tap) { VoiceCount = 1 }));
+            Assert.That(player.TryPlay(tap, out SfxVoiceHandle play), Is.True);
+            AudioSource voice = Voice(player, play);
+            voice.Stop();
+            voice.clip = made.Track(AudioClip.Create("own", ClipSamples, 1, ClipRate, stream: false));
+            voice.Play();
+            Assert.That(player.TrySetPaused(play, true), Is.False);
+            Assert.That(player.TryGetPlaybackTime(play, out _), Is.False);
+            Assert.That(voice.isPlaying, Is.True);
         }
 
         [Test]
@@ -404,8 +493,19 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.TryPlayDrivenLoop(hum, out SfxLoopHandle loop), Is.True);
             SfxVoiceHandle play = loop.ToVoiceHandle();
 
-            // A pass that runs out leaves its source at the last position that was set.
+            Assert.That(player.TryGetPlaybackTime(play, out float begun), Is.True, "a pass that plays has a time");
+            Assert.That(begun, Is.LessThan(1f));
+            Assert.That(player.TrySeekFromStart(play, 2f), Is.True);
+            Playhead held = Playhead.Mark();
+            Assert.That(player.TrySetPaused(play, true), Is.True);
             AudioSource voice = Voice(player, play);
+            voice.timeSamples += ClipRate;
+            Assert.That(player.TryGetPlaybackTime(play, out float paused), Is.True, "a pause in a pass keeps its time");
+            Assert.That(paused, Is.InRange(2.9f, 4.5f));
+            held.AssertFrom(voice, (int)((startSeconds + 3f) * ClipRate));
+            Assert.That(player.TrySetPaused(play, false), Is.True);
+
+            // A pass that runs out leaves its source at the last position that was set.
             voice.Stop();
             voice.timeSamples = (int)(startSeconds * ClipRate);
             Assert.That(player.TryGetPlaybackTime(play, out float between), Is.False);
@@ -541,28 +641,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxPlayer player = Player(made, SfxLibrary.Create(new(tap) { VoiceCount = 2 }));
             List<SfxVoiceHandle> ended = new();
             SfxVoiceHandle next = SfxVoiceHandle.Invalid;
-            bool fails = true;
             player.VoiceStopped += (play, cue) =>
             {
                 ended.Add(play);
-                if (fails)
+                if (ended.Count == 1)
                 {
-                    fails = false;
                     throw new InvalidOperationException("handler");
                 }
 
-                Assert.That(player.TryPlay(cue, out next), Is.True);
-                player.Stop(next);
+                if (ended.Count == 2)
+                {
+                    Assert.That(player.TryPlay(cue, out next), Is.True);
+                    Assert.That(player.Stop(next), Is.True);
+                }
             };
             Assert.That(player.TryPlay(tap, out SfxVoiceHandle first), Is.True);
             Assert.That(player.TryPlay(tap, out SfxVoiceHandle second), Is.True);
             player.StopAll();
-            Assert.Throws<InvalidOperationException>(() => player.Tick(Tick));
+            LogAssert.Expect(LogType.Exception, new Regex("handler"));
             player.Tick(Tick);
-            Assert.That(ended, Is.EqualTo(new[] { first, second }));
-            SfxVoiceHandle inHandler = next;
+            Assert.That(ended, Is.EqualTo(new[] { first, second }), "an error in one report does not hold up the next one");
             player.Tick(Tick);
-            Assert.That(ended, Is.EqualTo(new[] { first, second, inHandler }), "a sound that ends in a handler is reported in the next update");
+            Assert.That(ended, Is.EqualTo(new[] { first, second, next }), "a sound that ends in a handler is reported in the next update");
         }
 
         [Test]

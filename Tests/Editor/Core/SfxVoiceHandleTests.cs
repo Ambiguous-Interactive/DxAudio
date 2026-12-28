@@ -92,14 +92,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [TestCase(true)]
         public void ASeekToTheElapsedTimeReturnsToTheSameSample(bool continuous)
         {
+            // A float time names each of the first 2^23 samples after the start, which is 174 seconds here. A start lies on or just under its offset.
             const int Rate = 48_000;
-            const int Samples = 120 * Rate;
+            const int Samples = 3_600 * Rate;
+            const int Exact = 1 << 23;
             SfxXoshiro256StarStar random = new(461);
             for (int draw = 0; draw < 20_000; ++draw)
             {
-                int first = continuous ? 0 : AudioMath.TruncateToInt(random.NextDouble() * (Samples / 2), 0, Samples / 2);
-                int sample = AudioMath.TruncateToInt(random.NextDouble() * Samples, first, Samples - 1);
-                float offset = (float)first / Rate;
+                float offset = continuous ? 0f : (float)(random.NextDouble() * (Samples - 2 * Exact) / Rate);
+                int first = AudioMath.FloorToInt((double)offset * Rate, 0, Samples);
+                int sample = first + (draw < 1_000 ? 1 + draw % 100 : AudioMath.TruncateToInt(random.NextDouble() * Exact, 1, Exact - 1));
                 float pitch = 0.125f + (float)(random.NextDouble() * 2.875d);
                 float elapsed = SfxVoiceSeek.ElapsedSeconds(sample, offset, pitch, Rate);
                 Assert.That(SfxVoiceSeek.TryResolve(elapsed, offset, pitch, Rate, Samples, continuous, out int back, out bool ended), Is.True);

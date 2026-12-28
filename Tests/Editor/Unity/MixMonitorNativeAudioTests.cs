@@ -410,6 +410,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(loudest, Is.GreaterThan(0.1f), "it sounds after the pause");
             Assert.That(ends, Is.EqualTo(4), "and then it ends");
             Assert.That(ended, Is.EqualTo(waiting), "with its own report");
+
+            Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle silenced), Is.True);
+            sfx.enabled = true;
+            sfx.gameObject.SetActive(false);
+            sfx.gameObject.SetActive(true);
+            sfx.enabled = false;
+            Assert.That(sfx.HeldVoiceCount, Is.Zero, "an inactive player holds no loop that Unity stopped");
+            sfx.Tick(1f / Time.captureFramerate);
+            Assert.That(ends, Is.EqualTo(5), "it reports the loop");
+            Assert.That(ended, Is.EqualTo(silenced.ToVoiceHandle()), "with its own handle");
         }
 
         private static AudioClip CreateStereoTone(MadeObjects made)

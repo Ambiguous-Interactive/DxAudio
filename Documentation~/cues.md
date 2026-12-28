@@ -128,7 +128,7 @@ _sfx.Play(cue, new SfxPlayOptions { StartDspTime = AudioSettings.dspTime + 1.0 }
 
 A voice stops following when its target is destroyed, you set its position, or you clear a loop position.
 A delayed or scheduled play takes its voice at once, and the voice counts as busy while it waits.
-A fade-in starts with the sound and holds while the player or the listener is paused. `Volume` and
+A fade-in starts with the sound and holds while the sound, the player or the listener is paused. `Volume` and
 `TrySetLoopGain` scale the rising level. `RestartLoop` starts a driven pass at once and keeps the fade where it
 is. Follows and fades move in `Update`, so they hold while the player is disabled, and `Update` does no work for
 a voice that does not follow or fade.
@@ -149,7 +149,7 @@ if (_sfx.TryPlay(cue, out SfxVoiceHandle play))
 ```
 
 `IsPlaying`, `TrySetPosition` and `TrySeekFromStart` return `false` before playback starts or between driven passes.
-Pausing the player also blocks these calls. Pausing the listener blocks them unless the cue sets `IgnoresListenerPause`.
+A pause of the sound or the player also blocks these calls. Pausing the listener blocks them unless the cue sets `IgnoresListenerPause`.
 They also return `false` for an expired, stolen, stopped or foreign play. Muting keeps playback active.
 `TrySetPosition` takes a finite world position. A spatial cue keeps its distance range even if you start it flat.
 A 2D cue refuses the move.
@@ -192,7 +192,8 @@ Each stop takes an optional fade in seconds and an ease. `Stop` and `StopLoop` r
 - **`TrySetPaused` and `Paused` are two pauses.** A sound goes on when both have ended. A paused one-shot can still lose its voice
   to a cue of equal or higher priority.
 - **`TryGetPlaybackTime` counts from the take's start offset at the current pitch.** It also reads a paused sound. A continuous
-  loop counts from zero again in each pass.
+  loop counts from zero again in each pass. A seek back finds the same sample for the first 174 seconds of a pass at
+  48 kHz. Later it can miss by a few samples.
 - **`Pitch` scales the pitch and speed of every voice**, from 0.125 to 3. Unity limits the result to 3.
 
 ### Know when a sound ends
@@ -212,42 +213,45 @@ public sealed class SpeechQueue : MonoBehaviour
     public SfxCue[] lines;
 
     private SfxVoiceHandle _current;
+    private bool _speaking;
     private int _next;
 
-    private void OnEnable()
-    {
-        player.VoiceStopped += OnVoiceStopped;
-        PlayNext();
-    }
+    private void OnEnable() => player.VoiceStopped += OnVoiceStopped;
 
     private void OnDisable()
     {
         player.VoiceStopped -= OnVoiceStopped;
         player.Stop(_current, 0.1f);
+        _speaking = false;
+    }
+
+    private void Update()
+    {
+        // A line that finds no free voice tries again in the next frame.
+        if (!_speaking && _next < lines.Length && player.TryPlay(lines[_next], out _current))
+        {
+            _speaking = true;
+            ++_next;
+        }
     }
 
     private void OnVoiceStopped(SfxVoiceHandle play, SfxCue cue)
     {
         if (play.Equals(_current))
         {
-            PlayNext();
-        }
-    }
-
-    private void PlayNext()
-    {
-        if (_next < lines.Length && player.TryPlay(lines[_next], out _current))
-        {
-            ++_next;
+            _speaking = false;
         }
     }
 }
 ```
 
 The player reports an end in its next `Update`, after it moves its fades, so a handler can play and stop sounds. An end that a
-handler causes is reported in the update after that. Compare a loop with `SfxLoopHandle.ToVoiceHandle()`. A driven loop does not
-end between its passes. While the player is disabled, it keeps its reports for the next update. A destroyed player
-reports nothing more.
+handler causes is reported in the update after that. The report does not say why a sound ended, so a stop also starts the next
+line here. Compare a loop with `SfxLoopHandle.ToVoiceHandle()`. A driven loop does not end between its passes.
+
+When its GameObject goes inactive, the player ends every sound, loops included, because Unity stops its sources. A disabled player
+component leaves its sounds on, and keeps their reports in a list that grows until its next `Update`. A destroyed player reports
+nothing more.
 
 ### Choose the take and the effects of one play
 
