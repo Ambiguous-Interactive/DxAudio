@@ -414,6 +414,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(ended, Is.EqualTo(waiting), "with its own report");
 
             Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle silenced), Is.True);
+            yield return RenderFrames(3);
+            Assert.That(loudest, Is.GreaterThan(0.5f * level));
             rig.SetActive(false);
             rig.SetActive(true);
             yield return RenderFrames(2);
@@ -423,6 +425,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(ended, Is.EqualTo(silenced.ToVoiceHandle()), "with its own handle");
 
             Assert.That(sfx.TryPlayDrivenLoop(hum, out SfxLoopHandle driven), Is.True);
+            yield return RenderFrames(3);
+            Assert.That(loudest, Is.GreaterThan(0.5f * level));
             rig.SetActive(false);
             rig.SetActive(true);
             yield return RenderFrames(2);
@@ -435,6 +439,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             source.GetComponent<AudioFilterHost>().enabled = false;
             Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle untold), Is.True);
+            yield return RenderFrames(3);
+            Assert.That(loudest, Is.GreaterThan(0.5f * level));
             rig.SetActive(false);
             rig.SetActive(true);
             yield return RenderFrames(2);

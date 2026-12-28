@@ -2027,8 +2027,8 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            // Unity tells nothing to a host that the game disabled or removed, so the source has to show the stop.
-            return host.WentInactive || ((host == null || !host.isActiveAndEnabled) && !IsHalted(source, active) && IsAtRest(source, active));
+            // Unity tells nothing to a host that the game disabled or removed, so the source of a loop has to show the stop.
+            return host.WentInactive || (active.Held && (host == null || !host.isActiveAndEnabled) && !IsHalted(source, active) && IsAtRest(source, active));
         }
 
         private bool HasLostHold(int index)

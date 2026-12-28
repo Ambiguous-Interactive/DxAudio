@@ -459,21 +459,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue hum = Cue(made, "hum", loop: true);
-            SfxPlayer player = Player(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            SfxCue tap = Cue(made, "tap");
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(hum, tap) { VoiceCount = 2, LoopingVoiceLimit = 1 }));
             List<SfxVoiceHandle> ended = new();
             player.VoiceStopped += (play, _) => ended.Add(play);
             Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.TryPlay(tap, out SfxVoiceHandle shot), Is.True);
             AudioSource voice = Voice(player, loop.ToVoiceHandle());
-            AudioFilterHost host = voice.GetComponent<AudioFilterHost>();
-            if (removed)
+            AudioSource single = Voice(player, shot);
+            foreach (AudioFilterHost host in player.GetComponentsInChildren<AudioFilterHost>())
             {
-                UnityEngine.Object.DestroyImmediate(host);
-            }
-            else
-            {
-                host.enabled = false;
+                if (removed)
+                {
+                    UnityEngine.Object.DestroyImmediate(host);
+                }
+                else
+                {
+                    host.enabled = false;
+                }
             }
 
+            single.Pause();
+            player.Tick(Tick);
+            single.UnPause();
+            Assert.That(single.isPlaying, Is.True, "a single sound that the game paused at its start goes on");
+            ended.Clear();
             Assert.That(player.TrySetPaused(loop.ToVoiceHandle(), true), Is.True);
             player.Tick(Tick);
             Assert.That(player.TrySetPaused(loop.ToVoiceHandle(), false), Is.True);
@@ -491,6 +501,21 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Tick(Tick);
             Assert.That(player.IsLoopHeld(loop), Is.False);
             Assert.That(ended, Is.EqualTo(new[] { loop.ToVoiceHandle() }));
+        }
+
+        [Test]
+        public void ALoopThatTheGamePausesAtItsStartStaysHeld()
+        {
+            using MadeObjects made = new();
+            SfxCue hum = Cue(made, "hum", loop: true);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
+            AudioSource voice = Voice(player, loop.ToVoiceHandle());
+            voice.Pause();
+            player.Tick(Tick);
+            Assert.That(player.IsLoopHeld(loop), Is.True);
+            voice.UnPause();
+            Assert.That(player.IsPlaying(loop.ToVoiceHandle()), Is.True);
         }
 
         [TestCase(false)]
