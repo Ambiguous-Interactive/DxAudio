@@ -979,7 +979,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             MusicTrack theme = Track(made, "theme");
             MusicTrack bridge = Track(made, "bridge");
-            MusicPlayer player = Player(made, theme, bridge, fade: 1f);
+            MusicPlayer player = Player(made, theme, fade: 1f);
             int stoppedCount = 0;
             player.Stopped += () => ++stoppedCount;
 
