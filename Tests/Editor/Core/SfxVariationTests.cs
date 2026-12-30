@@ -135,5 +135,34 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             live.Process(afterBypass, 1);
             Assert.That(afterBypass, Is.All.Zero, "re-enabling after bypass starts from clean state");
         }
+
+        [Test]
+        public void BypassAndReEnableResetsEveryChannelShapeEvenWithoutAnInterveningBlock()
+        {
+            SfxLowPass stage = new(48_000, 64, 2);
+            stage.Begin(2_000f);
+
+            float[] stereo = new float[128];
+            int stereoLength = stereo.Length;
+            for (int index = 0; index < stereoLength; ++index)
+            {
+                stereo[index] = 1f;
+            }
+
+            stage.Process(stereo, 2);
+            Assert.That(stereo[126], Is.GreaterThan(0.5f), "stereo left filter state has charged");
+            Assert.That(stereo[127], Is.GreaterThan(0.5f), "stereo right filter state has charged");
+
+            // Bypass and re-enable before any stereo block observes zero (only a mono block runs while bypassed).
+            stage.SetCutoff(0f);
+            float[] monoDry = { 0.5f, -0.5f };
+            stage.Process(monoDry, 1);
+            Assert.That(monoDry, Is.EqualTo(new[] { 0.5f, -0.5f }));
+
+            stage.SetCutoff(2_000f);
+            float[] silence = new float[8];
+            stage.Process(silence, 2);
+            Assert.That(silence, Is.All.Zero, "stereo shape resets cleanly after bypass even when only mono ran at zero");
+        }
     }
 }

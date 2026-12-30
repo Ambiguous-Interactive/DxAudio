@@ -60,6 +60,10 @@ namespace WallstopStudios.DxAudio
             Volatile.Write(ref _sequence, sequence + 1);
             Thread.MemoryBarrier();
             Volatile.Write(ref _cutoffBits, BitConverter.SingleToInt32Bits(cutoffHertz));
+            if (cutoffHertz <= 0f)
+            {
+                Volatile.Write(ref _generation, unchecked(++_generation));
+            }
             Volatile.Write(ref _sequence, sequence + 2);
         }
 

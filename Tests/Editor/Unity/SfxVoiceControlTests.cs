@@ -1248,6 +1248,68 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.TryPlay(tap, out SfxVoiceHandle shot), Is.True);
             Assert.That(Voice(player, shot).pitch, Is.EqualTo(1f).Within(Tolerance));
             AssertLevel(Voice(player, shot), 1f, "next play starts at authored level");
+
+            // Non-linear ease, immediate cancellation, and simultaneous fade-out composition.
+            Assert.That(player.TrySetPitch(shot, 2f, 2f * Tick, MusicEase.OutSine), Is.True);
+            player.Tick(Tick);
+            float easedHalfway = AudioMath.Lerp(1f, 2f, MusicEasing.Evaluate(MusicEase.OutSine, 0.5f));
+            Assert.That(Voice(player, shot).pitch, Is.EqualTo(easedHalfway).Within(Tolerance), "non-linear ease applies to pitch ramp");
+
+            // Cancelling mid-ramp with zero, negative, or nonfinite duration applies immediately and stops animating.
+            Assert.That(player.TrySetPitch(shot, 1.25f, float.NaN), Is.True);
+            Assert.That(Voice(player, shot).pitch, Is.EqualTo(1.25f).Within(Tolerance));
+            Assert.That(player.AnimatedVoiceCount, Is.Zero, "immediate pitch update ends ramp animation");
+
+            // Retargeting a running volume ramp to its current scale cancels the ramp cleanly.
+            Assert.That(player.TrySetVolume(shot, 0.2f, 4f * Tick, MusicEase.Linear), Is.True);
+            player.Tick(2f * Tick);
+            AssertLevel(Voice(player, shot), 0.6f, "halfway volume scale");
+            Assert.That(player.TrySetVolume(shot, 0.6f, 4f * Tick, MusicEase.Linear), Is.True);
+            Assert.That(player.AnimatedVoiceCount, Is.Zero, "retargeting to current value stops volume ramp");
+
+            // Live volume ramp composes with Stop fade-out.
+            Assert.That(player.TrySetVolume(shot, 0.2f, 2f * Tick, MusicEase.Linear), Is.True);
+            Assert.That(player.Stop(shot, 2f * Tick, MusicEase.Linear), Is.True);
+            player.Tick(Tick);
+            AssertLevel(Voice(player, shot), 0.4f * 0.5f, "live volume ramp and fade-out compose");
+            Assert.That(player.Stop(shot), Is.True);
+        }
+
+        [Test]
+        public void DelayedPlayRampWaitsForStartAndLaterRampSkipsItsOwnStartFrame()
+        {
+            using MadeObjects made = new();
+            SfxCue tap = Cue(made, "tap");
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(tap) { VoiceCount = 2 }));
+            int frame = Time.frameCount;
+            double now = AudioSettings.dspTime;
+
+            // Case 1: ramp queued before a delayed start waits until startsAt, then advances only elapsed audio time.
+            Assert.That(player.TryPlay(tap, SfxPlayOptions.Default.WithDelaySeconds(0.5f), out SfxVoiceHandle waiting), Is.True);
+            AudioSource waitingVoice = Voice(player, waiting);
+            Assert.That(player.TrySetPitch(waiting, 2f, 1f, MusicEase.Linear), Is.True);
+            Assert.That(player.TrySetVolume(waiting, 0f, 1f, MusicEase.Linear), Is.True);
+            player.Tick(0.25f, unchecked(frame + 1), now + 0.25d);
+            Assert.That(waitingVoice.pitch, Is.EqualTo(1f).Within(Tolerance), "pitch ramp waits for delayed start");
+            AssertLevel(waitingVoice, 1f, "volume ramp waits for delayed start");
+            player.Tick(0.25f, unchecked(frame + 2), now + 0.6d);
+            Assert.That(waitingVoice.pitch, Is.EqualTo(1.1f).Within(Tolerance), "pitch ramp counts only time after start");
+            AssertLevel(waitingVoice, 0.9f, "volume ramp counts only time after start");
+            Assert.That(player.Stop(waiting), Is.True);
+
+            // Case 2: delayed play without fade-in starts, then a ramp begins later; same-frame Tick must not advance it.
+            Assert.That(player.TryPlay(tap, SfxPlayOptions.Default.WithDelaySeconds(0.5f), out SfxVoiceHandle started), Is.True);
+            AudioSource startedVoice = Voice(player, started);
+            Assert.That(player.AnimatedVoiceCount, Is.Zero, "unanimated delayed play leaves startsAt pending");
+            Assert.That(player.TrySetPitch(started, 2f, 1f, MusicEase.Linear), Is.True);
+            Assert.That(player.TrySetVolume(started, 0f, 1f, MusicEase.Linear), Is.True);
+            player.Tick(0.5f, frame, now + 5d);
+            Assert.That(startedVoice.pitch, Is.EqualTo(1f).Within(Tolerance), "same-frame update must not advance new pitch ramp");
+            AssertLevel(startedVoice, 1f, "same-frame update must not advance new volume ramp");
+            player.Tick(0.5f, unchecked(frame + 1), now + 5.5d);
+            Assert.That(startedVoice.pitch, Is.EqualTo(1.5f).Within(Tolerance), "next frame advances pitch ramp");
+            AssertLevel(startedVoice, 0.5f, "next frame advances volume ramp");
+            Assert.That(player.Stop(started), Is.True);
         }
 
         [Test]
@@ -1288,9 +1350,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.pitch, Is.EqualTo(2f).Within(Tolerance), "detaching follow did not cancel pitch ramp");
             Assert.That(player.AnimatedVoiceCount, Is.Zero);
 
-            // Re-attaching switches to a new target and moves immediately.
+            // Non-finite target position is refused without altering current follow or voice position.
+            Transform broken = made.Track(new GameObject("broken")).transform;
+            broken.position = new Vector3(float.NaN, 0f, 0f);
             Assert.That(player.TrySetFollowTarget(play, second), Is.True);
             Assert.That((voice.transform.position - second.position).sqrMagnitude, Is.LessThan(Tolerance));
+            Assert.That(player.TrySetFollowTarget(play, broken), Is.False, "non-finite target position rejected");
+            second.position = new Vector3(7f, 8f, 9f);
+            player.Tick(Tick);
+            Assert.That((voice.transform.position - second.position).sqrMagnitude, Is.LessThan(Tolerance), "existing follow target stays active");
+
+            // Destroyed target detaches cleanly, leaving the voice where it is.
+            Transform ephemeral = made.Track(new GameObject("ephemeral")).transform;
+            ephemeral.position = new Vector3(10f, 0f, 0f);
+            Assert.That(player.TrySetFollowTarget(play, ephemeral), Is.True);
+            made.DestroyNow(ephemeral.gameObject);
+            Assert.That(player.TrySetFollowTarget(play, ephemeral), Is.True, "destroyed target detaches like null");
+            Assert.That(player.AnimatedVoiceCount, Is.Zero, "detaching with destroyed target ends animation");
+            Assert.That((voice.transform.position - new Vector3(10f, 0f, 0f)).sqrMagnitude, Is.LessThan(Tolerance));
+
             Assert.That(player.Stop(play), Is.True);
             Assert.That(player.TrySetFollowTarget(play, first), Is.False, "stale handle rejected");
         }
@@ -1330,15 +1408,67 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxPlayer player = Player(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
             Assert.That(player.Warm(playChain, 1), Is.True);
 
+            // Verify TrySetLowPass actually filters audio, clamps, glides without click, bypasses at 0, and resets on reuse.
+            AudioClip rawClip = made.Track(AudioClip.Create("raw", ClipSamples, 1, ClipRate, stream: false));
+            SfxCue rawCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(rawClip) }) { MinimumIntervalSeconds = 0f }));
+            SfxPlayer lowPassPlayer = Player(made, SfxLibrary.Create(new(rawCue) { VoiceCount = 1 }));
+            Assert.That(lowPassPlayer.TryPlay(rawCue, out SfxVoiceHandle lpFirst), Is.True);
+            AudioFilterHost lpHost = Voice(lowPassPlayer, lpFirst).GetComponent<AudioFilterHost>();
+
+            Assert.That(
+                lowPassPlayer.TrySetLowPass(lpFirst, float.NaN) || lowPassPlayer.TrySetLowPass(lpFirst, -100f) || lowPassPlayer.TrySetLowPass(lpFirst, float.PositiveInfinity),
+                Is.False
+            );
+
+            // At 800 Hz, a Nyquist (+1/-1) buffer is strongly attenuated while DC passes and charges filter state.
+            Assert.That(lowPassPlayer.TrySetLowPass(lpFirst, 800f), Is.True);
+            float[] nyquist = new float[64];
+            int nyquistLength = nyquist.Length;
+            for (int index = 0; index < nyquistLength; ++index)
+            {
+                nyquist[index] = (index & 1) == 0 ? 1f : -1f;
+            }
+            lpHost.ProcessBuffer(nyquist, 1);
+            Assert.That(Math.Abs(nyquist[63]), Is.LessThan(0.25f), "live low-pass attenuates high frequencies");
+
+            // Charge DC state, glide to 1,200 Hz without resetting, then verify tail stays non-zero.
+            float[] dc = new float[64];
+            int dcLength = dc.Length;
+            for (int index = 0; index < dcLength; ++index)
+            {
+                dc[index] = 1f;
+            }
+            lpHost.ProcessBuffer(dc, 1);
+            Assert.That(lowPassPlayer.TrySetLowPass(lpFirst, 1_200f), Is.True);
+            float[] glideTail = new float[8];
+            lpHost.ProcessBuffer(glideTail, 1);
+            Assert.That(glideTail[0], Is.GreaterThan(0.3f), "live cutoff update preserves filter state");
+
+            // Clamping below minimum and above maximum succeeds; 0 Hz bypasses dry.
+            Assert.That(lowPassPlayer.TrySetLowPass(lpFirst, 100f), Is.True);
+            Assert.That(lowPassPlayer.TrySetLowPass(lpFirst, 50_000f), Is.True);
+            Assert.That(lowPassPlayer.TrySetLowPass(lpFirst, 0f), Is.True);
+            float[] bypassed = { 1f, -1f, 0.5f, -0.5f };
+            lpHost.ProcessBuffer(bypassed, 1);
+            Assert.That(bypassed, Is.EqualTo(new[] { 1f, -1f, 0.5f, -0.5f }), "zero cutoff bypasses dry");
+
+            // Leave live low-pass active on stop, then reuse the voice and confirm authored dry (0 Hz) returns.
+            Assert.That(lowPassPlayer.TrySetLowPass(lpFirst, 800f), Is.True);
+            Assert.That(lowPassPlayer.Stop(lpFirst), Is.True);
+            Assert.That(lowPassPlayer.TryPlay(rawCue, out SfxVoiceHandle lpSecond), Is.True);
+            float[] reusedDry = { 1f, -1f, 0.5f, -0.5f };
+            lpHost.ProcessBuffer(reusedDry, 1);
+            Assert.That(reusedDry, Is.EqualTo(new[] { 1f, -1f, 0.5f, -0.5f }), "reused voice restores authored bypass");
+            Assert.That(lowPassPlayer.Stop(lpSecond), Is.True);
+
             SfxPlayOptions appended = SfxPlayOptions.Default.WithChain(playChain).WithChainMode(SfxDspOverrideMode.AppendAfterCue);
             Assert.That(player.TryPlay(cue, appended, out SfxVoiceHandle first), Is.True);
             AudioFilterHost host = Voice(player, first).GetComponent<AudioFilterHost>();
 
-            Assert.That(player.TrySetLowPass(first, float.NaN) || player.TrySetLowPass(first, -100f) || player.TrySetLowPass(first, float.PositiveInfinity), Is.False);
-            Assert.That(player.TrySetLowPass(first, 800f), Is.True);
-            Assert.That(player.TrySetLowPass(first, 0f), Is.True);
-
             Assert.That(player.TrySetDspParameter(first, "frequencyHz", 900f), Is.True);
+            host.ProcessBuffer(new float[64], 1);
+            Assert.That(host.LivePlayChain.TryGetParameter(0, "frequencyHz", out float playHzByKey), Is.True);
+            Assert.That(playHzByKey, Is.EqualTo(900f).Within(Tolerance), "key-based DSP update also reaches appended play chain");
             Assert.That(player.TrySetDspParameter(first, 0, "quality", 1.5f), Is.True);
             Assert.That(player.TrySetDspParameter(first, 1, "frequencyHz", 1_100f), Is.True, "effect index continues into appended play chain");
             Assert.That(player.TrySetDspParameter(first, 2, "frequencyHz", 1_100f), Is.False);
@@ -1375,8 +1505,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Is.False
             );
 
-            // Reusing the same voice restores authored DSP values in every shape.
+            // Reusing the same voice restores authored DSP values in every shape, and the stale handle cannot mutate the new play.
             Assert.That(player.TryPlay(cue, appended, out SfxVoiceHandle second), Is.True);
+            Assert.That(
+                player.TrySetLowPass(first, 500f)
+                    || player.TrySetDspParameter(first, "frequencyHz", 500f)
+                    || player.TrySetDspParameter(first, 0, "quality", 2f)
+                    || player.TrySetGraphParameter(first, branchFreq, 500f),
+                Is.False,
+                "stale handle cannot mutate DSP or low-pass of the new play on the same voice"
+            );
             for (int channels = 1; channels <= maxChannels; ++channels)
             {
                 host.ProcessBuffer(new float[64 * channels], channels);
@@ -1395,6 +1533,164 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(graphHz, Is.EqualTo(1_500f).Within(Tolerance));
             }
             Assert.That(player.Stop(second), Is.True);
+        }
+
+        [TestCase(11UL)]
+        [TestCase(12UL)]
+        [TestCase(13UL)]
+        public void ARandomLiveRtpcHistoryMaintainsInvariantsAndResetsOnReuse(ulong seed)
+        {
+            const int Steps = 2_000;
+            using MadeObjects made = new();
+            DspFilterAsset filter = made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_000f, Quality = 0.7071f }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(filter)));
+            DspChainAsset branch = made.Track(DspChainAsset.Create(new(made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_500f, Quality = 0.7071f })))));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("branch", branch), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("branch", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
+                )
+            );
+            AudioClip clip = made.Track(AudioClip.Create("rtpc", ClipSamples, 1, ClipRate, stream: false));
+            SfxCue shot = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(clip) })
+                    {
+                        MinimumIntervalSeconds = 0f,
+                        SpatialBlend = 1f,
+                        Volume = CueVolume,
+                        Chain = chain,
+                        Graph = graph,
+                    }
+                )
+            );
+            SfxCue loopCue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(clip) })
+                    {
+                        Loop = true,
+                        MinimumIntervalSeconds = 0f,
+                        SpatialBlend = 1f,
+                        Chain = chain,
+                        Graph = graph,
+                    }
+                )
+            );
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(shot, loopCue) { VoiceCount = 3, LoopingVoiceLimit = 2 }));
+            Transform targetA = made.Track(new GameObject("targetA")).transform;
+            Transform targetB = made.Track(new GameObject("targetB")).transform;
+            targetA.position = new Vector3(1f, 2f, 3f);
+            targetB.position = new Vector3(-2f, 4f, 1f);
+            DspParameterAddress branchFreq = new("branch", "frequencyHz", 0);
+            SfxXoshiro256StarStar random = new(seed);
+            List<SfxVoiceHandle> plays = new();
+            Dictionary<SfxVoiceHandle, SfxCue> open = new();
+            int reported = 0;
+            player.VoiceStopped += (play, cue) =>
+            {
+                Assert.That(open.TryGetValue(play, out SfxCue expected), Is.True);
+                Assert.That(cue, Is.SameAs(expected));
+                _ = open.Remove(play);
+                ++reported;
+            };
+
+            for (int step = 0; step < Steps; ++step)
+            {
+                SfxVoiceHandle any = plays.Count == 0 ? SfxVoiceHandle.Invalid : plays[(int)(random.NextUInt64() % (ulong)Math.Min(plays.Count, 5)) + Math.Max(0, plays.Count - 5)];
+                float ramp = random.NextUInt64() % 2UL == 0UL ? 0f : Tick * (1UL + (random.NextUInt64() % 4UL));
+                switch (random.NextUInt64() % 14UL)
+                {
+                    case 0UL:
+                    case 1UL:
+                        if (player.TryPlay(shot, SfxPlayOptions.Default.WithFadeInSeconds(ramp), out SfxVoiceHandle started))
+                        {
+                            plays.Add(started);
+                            open.Add(started, shot);
+                        }
+                        break;
+                    case 2UL:
+                        SfxVoiceHandle loop;
+                        if (random.NextUInt64() % 2UL == 0UL ? player.TryPlayLooping(loopCue, out loop) : player.TryPlayDrivenLoop(loopCue, out loop))
+                        {
+                            plays.Add(loop);
+                            open.Add(loop, loopCue);
+                        }
+                        break;
+                    case 3UL:
+                        float pitchScale = 0.25f + (0.25f * (random.NextUInt64() % 10UL));
+                        _ = player.TrySetPitch(any, pitchScale, ramp, (random.NextUInt64() & 1UL) == 0UL ? MusicEase.Linear : MusicEase.OutSine);
+                        break;
+                    case 4UL:
+                        float volumeScale = 0.1f * (random.NextUInt64() % 11UL);
+                        _ = player.TrySetVolume(any, volumeScale, ramp, (random.NextUInt64() & 1UL) == 0UL ? MusicEase.Linear : MusicEase.InOutSine);
+                        break;
+                    case 5UL:
+                        ulong targetChoice = random.NextUInt64() % 3UL;
+                        Transform chosen =
+                            targetChoice == 0UL ? null
+                            : targetChoice == 1UL ? targetA
+                            : targetB;
+                        _ = player.TrySetFollowTarget(any, chosen);
+                        break;
+                    case 6UL:
+                        _ = player.TrySetPosition(any, new Vector3((float)(step % 7), 0f, 1f));
+                        break;
+                    case 7UL:
+                        float cutoff = (random.NextUInt64() % 3UL) == 0UL ? 0f : 600f + (200f * (random.NextUInt64() % 10UL));
+                        _ = player.TrySetLowPass(any, cutoff);
+                        break;
+                    case 8UL:
+                        _ = player.TrySetDspParameter(any, "frequencyHz", 700f + (100f * (random.NextUInt64() % 8UL)));
+                        _ = player.TrySetDspParameter(any, 0, "quality", 0.7f + (0.1f * (random.NextUInt64() % 6UL)));
+                        break;
+                    case 9UL:
+                        _ = player.TrySetGraphParameter(any, branchFreq, 500f + (100f * (random.NextUInt64() % 8UL)));
+                        break;
+                    case 10UL:
+                        _ = player.TrySetPaused(any, (random.NextUInt64() & 1UL) == 0UL);
+                        break;
+                    case 11UL:
+                        _ = player.Stop(any, ramp);
+                        break;
+                    case 12UL:
+                        _ = player.RestartLoop(any);
+                        break;
+                    default:
+                        targetA.position = new Vector3((float)(step % 11), 1f, 0f);
+                        player.Tick(Tick);
+                        break;
+                }
+
+                Assert.That(player.AnimatedVoiceCount, Is.InRange(0, player.VoiceCount), $"step {step}");
+                Assert.That(player.HeldVoiceCount, Is.InRange(0, 2), $"step {step}");
+            }
+
+            player.Paused = false;
+            player.StopAll();
+            player.Tick(Tick);
+            Assert.That(open, Is.Empty);
+            Assert.That(reported, Is.EqualTo(plays.Count));
+            Assert.That(player.AnimatedVoiceCount, Is.Zero);
+
+            // Reusing a voice after a randomized RTPC history starts from clean authored defaults.
+            Assert.That(player.TryPlay(shot, out SfxVoiceHandle fresh), Is.True);
+            AudioSource voice = Voice(player, fresh);
+            AudioFilterHost host = voice.GetComponent<AudioFilterHost>();
+            Assert.That(voice.pitch, Is.EqualTo(1f).Within(Tolerance));
+            AssertLevel(voice, 1f, "reused voice starts at authored gain");
+            host.ProcessBuffer(new float[64], 1);
+            Assert.That(host.LiveChain.TryGetParameter(0, "frequencyHz", out float chainHz), Is.True);
+            Assert.That(chainHz, Is.EqualTo(2_000f).Within(Tolerance));
+            Assert.That(host.LiveGraph.TryFindNode("branch", out int node), Is.True);
+            Assert.That(host.LiveGraph.TryGetChain(node, out DspChain graphChain), Is.True);
+            Assert.That(graphChain.TryGetParameter(0, "frequencyHz", out float graphHz), Is.True);
+            Assert.That(graphHz, Is.EqualTo(1_500f).Within(Tolerance));
+            Assert.That(player.Stop(fresh), Is.True);
         }
 
         public enum PlayEnd

@@ -126,12 +126,12 @@ _sfx.Play(cue, new SfxPlayOptions { DelaySeconds = 0.25f });                    
 _sfx.Play(cue, new SfxPlayOptions { StartDspTime = AudioSettings.dspTime + 1.0 });    // on the audio clock
 ```
 
-A voice stops following when its target is destroyed, you set its position, or you clear a loop position.
+A voice stops following when its target is destroyed, you pass `null` to `TrySetFollowTarget`, you set its position, or you clear a loop position.
 A delayed or scheduled play takes its voice at once, and the voice counts as busy while it waits.
 A fade-in starts with the sound and holds while the sound, the player or the listener is paused. `Volume` and
 `TrySetVolume` scale the rising level. `RestartLoop` starts a driven pass at once and keeps the fade where it
-is. Follows and fades move in `Update`, so they hold while the player is disabled, and `Update` does no work for
-a voice that does not follow or fade.
+is. Follows, fades and live ramps move in `Update`, so they hold while the player is disabled, and `Update` does no work for
+a voice that does not follow, fade or ramp.
 
 ### Move, level, pitch or shape one play
 
@@ -148,7 +148,8 @@ if (_sfx.TryPlay(cue, out SfxVoiceHandle play))
     _sfx.TrySetVolume(play, 0.5f, rampSeconds: 0.25f);         // ramp to half the starting level
     _sfx.TrySetPitch(play, 1.25f, rampSeconds: 0.25f);         // ramp pitch smoothly
     _sfx.TrySetLowPass(play, 1_200f);                          // per-voice occlusion
-    _sfx.TrySetDspParameter(play, "frequencyHz", 900f);        // live chain parameter
+    _sfx.TrySetDspParameter(play, "frequencyHz", 900f);        // live chain parameter by key
+    _sfx.TrySetDspParameter(play, 0, "quality", 1.5f);         // live chain parameter by effect index
     _sfx.TrySetGraphParameter(play, new DspParameterAddress("branch", "frequencyHz", 0), 900f);
     _sfx.TrySeekFromStart(play, elapsedSeconds);
 }
@@ -166,7 +167,8 @@ stolen, stopped or foreign play, and for NaN or infinity.
   `rampSeconds`. One restores that level. Zero is silent, and the playhead goes on. The player still applies its volume and mute, and a
   fade goes on.
 - **`TrySetPitch` scales the pitch at the start**, limited as in `AudioPitchMath.ClampPitchScale`, immediately or over `rampSeconds`.
-  `SfxPlayer.Pitch` still applies. Both volume and pitch ramps hold while the play or player is paused.
+  `SfxPlayer.Pitch` still applies. Both volume and pitch ramps hold while the play, player or listener is paused, while the player is
+  disabled, and while a delayed start waits.
 - **`TrySetLowPass` sets a live low-pass cutoff** from 500 to 20,000 Hz without resetting filter state, or 0 to bypass.
 - **`TrySetDspParameter` and `TrySetGraphParameter`** update running chain, appended play chain, and graph parameters across every
   prepared channel shape. The authored values return when the voice is reused.

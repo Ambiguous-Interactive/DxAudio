@@ -2351,7 +2351,7 @@ namespace WallstopStudios.DxAudio
                 volumeDirty = true;
             }
 
-            if (active.scaling && (startedNow || active.scaleStartFrame != frame))
+            if (active.scaling && active.scaleStartFrame != frame)
             {
                 active.scale = active.scaleRamp.Advance(advance);
                 if (active.scaleRamp.IsFinished)
@@ -2368,7 +2368,7 @@ namespace WallstopStudios.DxAudio
                 voice.volume = active.Gain * volume;
             }
 
-            if (active.pitching && (startedNow || active.pitchStartFrame != frame))
+            if (active.pitching && active.pitchStartFrame != frame)
             {
                 active.pitchScale = active.pitchRamp.Advance(advance);
                 if (active.pitchRamp.IsFinished)
