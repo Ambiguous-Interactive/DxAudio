@@ -1172,7 +1172,7 @@ namespace WallstopStudios.DxAudio
                     ref VoicePlayback held = ref _plays[index];
                     int currentSamples = source.timeSamples;
                     held.lastSamples = currentSamples;
-                    if (0d < held.startsAt && (currentSamples != held.origin || held.startsAt <= AudioSettings.dspTime))
+                    if (!held.fading && !held.scaling && !held.pitching && 0d < held.startsAt && (currentSamples != held.origin || held.startsAt <= AudioSettings.dspTime))
                     {
                         held.startsAt = 0d;
                         held.startsAtUnscaled = 0d;
@@ -2836,6 +2836,7 @@ namespace WallstopStudios.DxAudio
                 _warming = false;
                 _preparing = false;
                 _rebuildPending = false;
+                _recoverVoicesPending = false;
             }
         }
 
