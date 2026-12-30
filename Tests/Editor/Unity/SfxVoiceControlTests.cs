@@ -1282,31 +1282,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue tap = Cue(made, "tap");
             SfxPlayer player = Player(made, SfxLibrary.Create(new(tap) { VoiceCount = 2 }));
             int frame = Time.frameCount;
-            double now = AudioSettings.dspTime;
+            double start = AudioSettings.dspTime + 600d;
 
-            // Case 1: ramp queued before a delayed start waits until startsAt, then advances only elapsed audio time.
-            Assert.That(player.TryPlay(tap, SfxPlayOptions.Default.WithDelaySeconds(0.5f), out SfxVoiceHandle waiting), Is.True);
+            // Case 1: ramp queued before a scheduled/delayed start waits until startsAt, then advances only elapsed audio time.
+            Assert.That(player.TryPlay(tap, SfxPlayOptions.Default.WithStartDspTime(start).WithDelaySeconds(0.5f), out SfxVoiceHandle waiting), Is.True);
             AudioSource waitingVoice = Voice(player, waiting);
             Assert.That(player.TrySetPitch(waiting, 2f, 1f, MusicEase.Linear), Is.True);
             Assert.That(player.TrySetVolume(waiting, 0f, 1f, MusicEase.Linear), Is.True);
-            player.Tick(0.25f, unchecked(frame + 1), now + 0.25d);
+            player.Tick(0.25f, unchecked(frame + 1), start + 0.25d);
             Assert.That(waitingVoice.pitch, Is.EqualTo(1f).Within(Tolerance), "pitch ramp waits for delayed start");
             AssertLevel(waitingVoice, 1f, "volume ramp waits for delayed start");
-            player.Tick(0.25f, unchecked(frame + 2), now + 0.6d);
+            player.Tick(0.25f, unchecked(frame + 2), start + 0.6d);
             Assert.That(waitingVoice.pitch, Is.EqualTo(1.1f).Within(Tolerance), "pitch ramp counts only time after start");
             AssertLevel(waitingVoice, 0.9f, "volume ramp counts only time after start");
             Assert.That(player.Stop(waiting), Is.True);
 
-            // Case 2: delayed play without fade-in starts, then a ramp begins later; same-frame Tick must not advance it.
-            Assert.That(player.TryPlay(tap, SfxPlayOptions.Default.WithDelaySeconds(0.5f), out SfxVoiceHandle started), Is.True);
+            // Case 2: scheduled/delayed play without fade-in starts, then a ramp begins later; same-frame Tick must not advance it.
+            Assert.That(player.TryPlay(tap, SfxPlayOptions.Default.WithStartDspTime(start).WithDelaySeconds(0.5f), out SfxVoiceHandle started), Is.True);
             AudioSource startedVoice = Voice(player, started);
             Assert.That(player.AnimatedVoiceCount, Is.Zero, "unanimated delayed play leaves startsAt pending");
             Assert.That(player.TrySetPitch(started, 2f, 1f, MusicEase.Linear), Is.True);
             Assert.That(player.TrySetVolume(started, 0f, 1f, MusicEase.Linear), Is.True);
-            player.Tick(0.5f, frame, now + 5d);
+            player.Tick(0.5f, frame, start + 5d);
             Assert.That(startedVoice.pitch, Is.EqualTo(1f).Within(Tolerance), "same-frame update must not advance new pitch ramp");
             AssertLevel(startedVoice, 1f, "same-frame update must not advance new volume ramp");
-            player.Tick(0.5f, unchecked(frame + 1), now + 5.5d);
+            player.Tick(0.5f, unchecked(frame + 1), start + 5.5d);
             Assert.That(startedVoice.pitch, Is.EqualTo(1.5f).Within(Tolerance), "next frame advances pitch ramp");
             AssertLevel(startedVoice, 0.5f, "next frame advances volume ramp");
             Assert.That(player.Stop(started), Is.True);
@@ -1350,12 +1350,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.pitch, Is.EqualTo(2f).Within(Tolerance), "detaching follow did not cancel pitch ramp");
             Assert.That(player.AnimatedVoiceCount, Is.Zero);
 
-            // Non-finite target position is refused without altering current follow or voice position.
-            Transform broken = made.Track(new GameObject("broken")).transform;
-            broken.position = new Vector3(float.NaN, 0f, 0f);
+            // Re-attaching switches to a new target and moves immediately; a rejected non-finite position leaves follow intact.
             Assert.That(player.TrySetFollowTarget(play, second), Is.True);
             Assert.That((voice.transform.position - second.position).sqrMagnitude, Is.LessThan(Tolerance));
-            Assert.That(player.TrySetFollowTarget(play, broken), Is.False, "non-finite target position rejected");
+            Assert.That(player.TrySetPosition(play, new Vector3(float.NaN, 0f, 0f)), Is.False, "non-finite position rejected");
             second.position = new Vector3(7f, 8f, 9f);
             player.Tick(Tick);
             Assert.That((voice.transform.position - second.position).sqrMagnitude, Is.LessThan(Tolerance), "existing follow target stays active");
