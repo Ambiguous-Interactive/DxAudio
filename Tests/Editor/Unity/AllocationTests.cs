@@ -858,6 +858,82 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [Test]
         [Category(BaseCategory)]
+        public void LiveRtpcVoiceControlsAndRampsDoNotAllocate()
+        {
+            using MadeObjects made = new();
+            DspFilterAsset filter = made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_000f, Quality = 0.7071f }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(filter)));
+            DspChainAsset branch = made.Track(DspChainAsset.Create(new(made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_500f, Quality = 0.7071f })))));
+            DspGraphAsset graph = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { new DspGraphNode("in", null), new DspGraphNode("branch", branch), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("in", "branch"), new DspGraphEdge("branch", "out") },
+                        InputNode = "in",
+                        OutputNode = "out",
+                    }
+                )
+            );
+            SfxCue hum = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(Clip(made)) })
+                    {
+                        Key = "hum",
+                        Loop = true,
+                        SpatialBlend = 1f,
+                        Chain = chain,
+                        Graph = graph,
+                    }
+                )
+            );
+            SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            Transform target = made.Track(new GameObject("target")).transform;
+            target.position = Vector3.right;
+            Assert.That(player.TryPlayLooping(hum, Vector3.zero, out SfxVoiceHandle loop), Is.True);
+            DspParameterAddress branchFreq = new("branch", "frequencyHz", 0);
+            int updates = 0;
+
+            void Modulate()
+            {
+                float phase = (updates & 1) == 0 ? 0.5f : 1f;
+                if (
+                    player.TrySetPitch(loop, 0.75f + (0.5f * phase), 0.02f, MusicEase.OutSine)
+                    && player.TrySetVolume(loop, phase, 0.02f, MusicEase.Linear)
+                    && player.TrySetFollowTarget(loop, (updates & 1) == 0 ? target : null)
+                    && player.TrySetLowPass(loop, 800f + (400f * phase))
+                    && player.TrySetDspParameter(loop, "frequencyHz", 900f + (200f * phase))
+                    && player.TrySetDspParameter(loop, 0, "quality", 0.8f + (0.2f * phase))
+                    && player.TrySetGraphParameter(loop, branchFreq, 1_000f + (200f * phase))
+                )
+                {
+                    ++updates;
+                }
+
+                player.Tick(0.01f);
+            }
+
+            try
+            {
+                Action exercise = Modulate;
+                for (int index = 0; index < WarmupCalls; ++index)
+                {
+                    exercise();
+                }
+
+                Assert.That(updates, Is.EqualTo(WarmupCalls));
+                updates = 0;
+                AllocationCounter.AssertNoAllocations(exercise, MeasuredCalls, "Live RTPC pitch, volume, follow, low-pass and DSP voice updates");
+                Assert.That(updates, Is.EqualTo(MeasuredCalls), "every measured live update must apply");
+            }
+            finally
+            {
+                _ = player.Stop(loop);
+            }
+        }
+
+        [Test]
+        [Category(BaseCategory)]
         public void PlayingATakeWithPerPlayChainsAndGraphsDoesNotAllocate()
         {
             using MadeObjects made = new();

@@ -60,7 +60,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             Assert.That(player.IsPlaying(handle), Is.False);
             Assert.That(player.TrySetPosition(handle, Vector3.up), Is.False);
+            Assert.That(player.TrySetFollowTarget(handle, null), Is.False);
             Assert.That(player.TrySetVolume(handle, 0.5f), Is.False);
+            Assert.That(player.TrySetVolume(handle, 0.5f, 0.1f), Is.False);
+            Assert.That(player.TrySetPitch(handle, 1.5f), Is.False);
+            Assert.That(player.TrySetPitch(handle, 1.5f, 0.1f), Is.False);
+            Assert.That(player.TrySetLowPass(handle, 1_000f), Is.False);
+            Assert.That(player.TrySetDspParameter(handle, "frequencyHz", 900f), Is.False);
+            Assert.That(player.TrySetDspParameter(handle, 0, "frequencyHz", 900f), Is.False);
+            Assert.That(player.TrySetGraphParameter(handle, new DspParameterAddress("branch", "frequencyHz", 0), 900f), Is.False);
             Assert.That(player.TrySeekFromStart(handle, 1f), Is.False);
         }
 
@@ -74,6 +82,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AssertLevel(voice, baseVolume * 0.25f, "a play that goes on changes level in its silence");
             Assert.That(player.TrySetVolume(handle, 0.5f), Is.True);
             AssertLevel(voice, baseVolume * 0.5f, "a later level change in silence takes effect");
+            float originalPitch = voice.pitch;
+            Assert.That(player.TrySetPitch(handle, 1.5f), Is.True);
+            Assert.That(voice.pitch, Is.EqualTo(originalPitch * 1.5f).Within(Tolerance), "a play that goes on changes pitch in its silence");
+            Assert.That(player.TrySetPitch(handle, 1f), Is.True);
+            Assert.That(player.TrySetLowPass(handle, 1_000f), Is.True);
+            Assert.That(player.TrySetLowPass(handle, 0f), Is.True);
         }
 
         [Test]

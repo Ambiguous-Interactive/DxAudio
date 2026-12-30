@@ -19,6 +19,9 @@ namespace WallstopStudios.DxAudio
         /// <summary>How many channel block shapes this slot has prepared.</summary>
         internal int PreparedShapeCount => _chains.Length;
 
+        /// <summary>How many effects each prepared chain holds.</summary>
+        internal int EffectCount => 0 < _chains.Length ? _chains[0].Count : 0;
+
         private DspChain[] _chains = Array.Empty<DspChain>();
 #if UNITY_EDITOR
         private DspEffectAsset[] _meterStages = Array.Empty<DspEffectAsset>();

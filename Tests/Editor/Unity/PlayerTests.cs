@@ -77,7 +77,15 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.RestartLoop(handle), Is.False);
             Assert.That(player.TryClearLoopPosition(handle), Is.False);
             Assert.That(player.TrySetVolume(handle, 0f), Is.False);
+            Assert.That(player.TrySetVolume(handle, 0.5f, 0.1f), Is.False);
+            Assert.That(player.TrySetPitch(handle, 1.5f), Is.False);
+            Assert.That(player.TrySetPitch(handle, 1.5f, 0.1f), Is.False);
             Assert.That(player.TrySetPosition(handle, Vector3.zero), Is.False);
+            Assert.That(player.TrySetFollowTarget(handle, null), Is.False);
+            Assert.That(player.TrySetLowPass(handle, 1_000f), Is.False);
+            Assert.That(player.TrySetDspParameter(handle, "frequencyHz", 900f), Is.False);
+            Assert.That(player.TrySetDspParameter(handle, 0, "frequencyHz", 900f), Is.False);
+            Assert.That(player.TrySetGraphParameter(handle, new DspParameterAddress("branch", "frequencyHz", 0), 900f), Is.False);
             Assert.That(player.Stop(handle), Is.False);
         }
 

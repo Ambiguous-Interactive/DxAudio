@@ -10,7 +10,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Pause one sound with `SfxPlayer.TrySetPaused` and read where it is with `TryGetPlaybackTime` ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 - Scale the pitch and speed of every sound with `SfxPlayer.Pitch`, such as for slow motion ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 - Mark a voice that fades out with `SfxVoiceState.isFadingOut`, which a new cue takes before every other busy voice ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
-- Set the volume of any single sound with `SfxPlayer.TrySetVolume` ([#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
+- Set or ramp the volume and pitch, follow a transform, and update low-pass and DSP parameters on any live sound with `SfxPlayer.TrySetVolume`, `TrySetPitch`, `TrySetFollowTarget`, `TrySetLowPass`, `TrySetDspParameter` and `TrySetGraphParameter` ([#462](https://github.com/Ambiguous-Interactive/DxAudio/issues/462), [#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
 - Hear each sound end with `SfxPlayer.VoiceStopped` ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 
 ### Changed

@@ -8,8 +8,8 @@ namespace WallstopStudios.DxAudio
     /// A 32-bit seqlock publishes the cutoff and its reset generation as three ints. <c>Interlocked</c>
     /// on a <c>long</c> is atomic on a 32-bit player but takes a process-global lock, and the audio
     /// callback must never wait on one. Full fences on both sides of the data keep the seqlock correct
-    /// on weakly ordered ARM. The writer is the main thread at cue start; the reader retries only while
-    /// those three stores are in flight, then falls back to the latest whole cutoff word and the last
+    /// on weakly ordered ARM. The writer is the main thread at cue start or during live cutoff updates; the reader retries only while
+    /// those stores are in flight, then falls back to the latest whole cutoff word and the last
     /// generation and forces a reset, so a writer preempted on a single-core device cannot stall the
     /// callback and a same-cutoff restart cannot keep stale filter state. Only a preemption before the
     /// first cutoff store leaves one block dry.
@@ -50,6 +50,20 @@ namespace WallstopStudios.DxAudio
             Thread.MemoryBarrier();
             Volatile.Write(ref _cutoffBits, BitConverter.SingleToInt32Bits(cutoffHertz));
             Volatile.Write(ref _generation, unchecked(++_generation));
+            Volatile.Write(ref _sequence, sequence + 2);
+        }
+
+        /// <summary>Updates the cutoff for an active play without resetting the filter's delay state.</summary>
+        internal void SetCutoff(float cutoffHertz)
+        {
+            int sequence = Volatile.Read(ref _sequence);
+            Volatile.Write(ref _sequence, sequence + 1);
+            Thread.MemoryBarrier();
+            Volatile.Write(ref _cutoffBits, BitConverter.SingleToInt32Bits(cutoffHertz));
+            if (cutoffHertz <= 0f)
+            {
+                Volatile.Write(ref _generation, unchecked(++_generation));
+            }
             Volatile.Write(ref _sequence, sequence + 2);
         }
 
@@ -95,18 +109,28 @@ namespace WallstopStudios.DxAudio
             }
 
             float cutoff = BitConverter.Int32BitsToSingle(cutoffBits);
-            if (cutoff <= 0f || channels <= 0 || _filters.Length < channels)
+            if (channels <= 0 || _filters.Length < channels)
             {
                 return;
             }
 
-            long request = ((long)generation << 32) | (uint)cutoffBits;
             int index = channels - 1;
+            if (cutoff <= 0f)
+            {
+                _applied[index] = 0L;
+                return;
+            }
+
+            long request = ((long)generation << 32) | (uint)cutoffBits;
+            long previous = _applied[index];
             DspFilter filter = _filters[index];
-            if (!consistent || _applied[index] != request)
+            if (!consistent || previous != request)
             {
                 filter.FrequencyHz = cutoff;
-                filter.Reset();
+                if (!consistent || previous == 0L || unchecked((int)(previous >> 32)) != generation)
+                {
+                    filter.Reset();
+                }
                 _applied[index] = request;
             }
 

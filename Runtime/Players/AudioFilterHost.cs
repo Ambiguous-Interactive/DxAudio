@@ -681,6 +681,53 @@ namespace WallstopStudios.DxAudio
             Volatile.Read(ref _cueLowPass)?.Begin(cutoffHertz);
         }
 
+        internal void SetCueLowPassLive(float cutoffHertz)
+        {
+            if (cutoffHertz == _cueLowPassHertz)
+            {
+                return;
+            }
+
+            _cueLowPassHertz = cutoffHertz;
+            Volatile.Read(ref _cueLowPass)?.SetCutoff(cutoffHertz);
+        }
+
+        internal bool TrySetVoiceChainParameter(string parameterKey, float value)
+        {
+            DspChainSlot running = Volatile.Read(ref _running);
+            DspChainSlot playChain = Volatile.Read(ref _runningPlayChain);
+            bool updated = running != null && running.TrySetParameter(parameterKey, value);
+            if (playChain != null && playChain.TrySetParameter(parameterKey, value))
+            {
+                updated = true;
+            }
+
+            return updated;
+        }
+
+        internal bool TrySetVoiceChainParameter(int effectIndex, string parameterKey, float value)
+        {
+            if (effectIndex < 0)
+            {
+                return false;
+            }
+
+            DspChainSlot running = Volatile.Read(ref _running);
+            if (running != null)
+            {
+                int runningCount = running.EffectCount;
+                if (effectIndex < runningCount)
+                {
+                    return running.TrySetParameter(effectIndex, parameterKey, value);
+                }
+
+                effectIndex -= runningCount;
+            }
+
+            DspChainSlot playChain = Volatile.Read(ref _runningPlayChain);
+            return playChain != null && playChain.TrySetParameter(effectIndex, parameterKey, value);
+        }
+
         /// <summary>Whether a chain for <paramref name="asset" /> is already prepared here, so it cannot allocate.</summary>
         internal bool IsPrepared(DspChainAsset asset)
         {
