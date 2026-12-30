@@ -614,8 +614,11 @@ namespace WallstopStudios.DxAudio
 
         internal void AttachExternalPlayChain(DspChainSlot slot)
         {
-            SetPlayChain(slot);
+            slot?.RestoreAuthoredParameters();
             _externalPlayChain = slot != null;
+            _playChain = slot?.Asset;
+            slot?.RequestClear();
+            _ = Interlocked.Exchange(ref _runningPlayChain, slot);
         }
 
         internal void AttachExternalGraph(DspGraphSlot slot)
@@ -885,7 +888,10 @@ namespace WallstopStudios.DxAudio
                     }
                     finally
                     {
-                        _carryChain = null;
+                        if (!_chooseChain.Active)
+                        {
+                            _carryChain = null;
+                        }
                     }
                 }
             }
@@ -903,7 +909,10 @@ namespace WallstopStudios.DxAudio
                     }
                     finally
                     {
-                        _carryPlayChain = null;
+                        if (!_choosePlayChain.Active)
+                        {
+                            _carryPlayChain = null;
+                        }
                     }
                 }
             }
@@ -918,7 +927,10 @@ namespace WallstopStudios.DxAudio
                 }
                 finally
                 {
-                    _carryBus = null;
+                    if (!_chooseBus.Active)
+                    {
+                        _carryBus = null;
+                    }
                 }
             }
 
@@ -934,7 +946,10 @@ namespace WallstopStudios.DxAudio
                     }
                     finally
                     {
-                        _carryGraph = null;
+                        if (!_chooseGraph.Active)
+                        {
+                            _carryGraph = null;
+                        }
                     }
                 }
             }
@@ -942,6 +957,11 @@ namespace WallstopStudios.DxAudio
 
         private void SelectChain(DspChainAsset asset, bool warm = false)
         {
+            if (!warm && !_layout.Rebuilding)
+            {
+                _carryChain = null;
+            }
+
             DspChainSlot cached = SlotFor(asset, _chainSlots, prepare: false);
             if (!_chooseChain.Active && (cached != null || asset == null))
             {
@@ -958,6 +978,11 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
+                if (!_chooseChain.Active)
+                {
+                    _carryChain = null;
+                }
+
                 if (!warm && !_chooseChain.Active && _chain != null && Volatile.Read(ref _running) == null && _chain != asset)
                 {
                     try
@@ -974,12 +999,14 @@ namespace WallstopStudios.DxAudio
 
         private void SetChain(DspChainSlot prepared)
         {
+            DspChainSlot carry = _carryChain;
+            _carryChain = null;
             if (prepared != null)
             {
                 prepared.RestoreAuthoredParameters();
-                if (_carryChain != null && _carryChain.Asset != null && _carryChain.Asset == prepared.Asset)
+                if (carry != null && carry.Asset != null && carry.Asset == prepared.Asset)
                 {
-                    _carryChain.CopyLiveChangesTo(prepared);
+                    carry.CopyLiveChangesTo(prepared);
                 }
             }
 
@@ -992,6 +1019,11 @@ namespace WallstopStudios.DxAudio
 
         private void SelectPlayChain(DspChainAsset asset, bool warm = false)
         {
+            if (!warm && !_layout.Rebuilding)
+            {
+                _carryPlayChain = null;
+            }
+
             DspChainSlot cached = SlotFor(asset, _playChainSlots, prepare: false);
             if (!_choosePlayChain.Active && (cached != null || asset == null))
             {
@@ -1014,6 +1046,11 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
+                if (!_choosePlayChain.Active)
+                {
+                    _carryPlayChain = null;
+                }
+
                 if (!warm && !_choosePlayChain.Active && _playChain != null && Volatile.Read(ref _runningPlayChain) == null && _playChain != asset)
                 {
                     try
@@ -1031,12 +1068,14 @@ namespace WallstopStudios.DxAudio
         private void SetPlayChain(DspChainSlot prepared)
         {
             // Unlike Chain, a play chain can change during a play, so the bus keeps its history.
+            DspChainSlot carry = _carryPlayChain;
+            _carryPlayChain = null;
             if (prepared != null)
             {
                 prepared.RestoreAuthoredParameters();
-                if (_carryPlayChain != null && _carryPlayChain.Asset != null && _carryPlayChain.Asset == prepared.Asset)
+                if (carry != null && carry.Asset != null && carry.Asset == prepared.Asset)
                 {
-                    _carryPlayChain.CopyLiveChangesTo(prepared);
+                    carry.CopyLiveChangesTo(prepared);
                 }
             }
 
@@ -1048,6 +1087,11 @@ namespace WallstopStudios.DxAudio
 
         private void SelectBus(DspChainAsset asset)
         {
+            if (!_layout.Rebuilding)
+            {
+                _carryBus = null;
+            }
+
             DspChainSlot cached = SlotFor(asset, _busSlots, prepare: false);
             if (!_chooseBus.Active && (cached != null || asset == null))
             {
@@ -1061,6 +1105,11 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
+                if (!_chooseBus.Active)
+                {
+                    _carryBus = null;
+                }
+
                 if (!_chooseBus.Active && _busChain != null && Volatile.Read(ref _bus) == null && _busChain != asset)
                 {
                     try
@@ -1077,6 +1126,11 @@ namespace WallstopStudios.DxAudio
 
         private void SelectGraph(DspGraphAsset asset, bool warm = false)
         {
+            if (!warm && !_layout.Rebuilding)
+            {
+                _carryGraph = null;
+            }
+
             DspGraphSlot cached = GraphSlotFor(asset, prepare: false);
             if (!_chooseGraph.Active && (cached != null || asset == null))
             {
@@ -1093,6 +1147,11 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
+                if (!_chooseGraph.Active)
+                {
+                    _carryGraph = null;
+                }
+
                 if (!warm && !_chooseGraph.Active && _graph != null && Volatile.Read(ref _runningGraph) == null && _graph != asset)
                 {
                     try
@@ -1109,12 +1168,14 @@ namespace WallstopStudios.DxAudio
 
         private void SetGraph(DspGraphSlot prepared)
         {
+            DspGraphSlot carry = _carryGraph;
+            _carryGraph = null;
             if (prepared != null)
             {
                 prepared.RestoreAuthoredParameters();
-                if (_carryGraph != null && _carryGraph.Asset != null && _carryGraph.Asset == prepared.Asset)
+                if (carry != null && carry.Asset != null && carry.Asset == prepared.Asset)
                 {
-                    _carryGraph.CopyLiveChangesTo(prepared);
+                    carry.CopyLiveChangesTo(prepared);
                 }
             }
 
@@ -1126,12 +1187,14 @@ namespace WallstopStudios.DxAudio
 
         private void SetBus(DspChainSlot prepared)
         {
+            DspChainSlot carry = _carryBus;
+            _carryBus = null;
             if (prepared != null)
             {
                 prepared.RestoreAuthoredParameters();
-                if (_carryBus != null && _carryBus.Asset != null && _carryBus.Asset == prepared.Asset)
+                if (carry != null && carry.Asset != null && carry.Asset == prepared.Asset)
                 {
-                    _carryBus.CopyLiveChangesTo(prepared);
+                    carry.CopyLiveChangesTo(prepared);
                 }
             }
 

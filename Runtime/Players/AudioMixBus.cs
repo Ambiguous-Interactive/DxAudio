@@ -277,7 +277,10 @@ namespace WallstopStudios.DxAudio
                 }
                 finally
                 {
-                    _carry = null;
+                    if (!_selection.Active)
+                    {
+                        _carry = null;
+                    }
                 }
             }
         }
@@ -328,6 +331,11 @@ namespace WallstopStudios.DxAudio
         /// <summary>Publishes the prepared slot for <paramref name="asset" />, owing it a clear first.</summary>
         private void Select(DspChainAsset asset, bool warm = false)
         {
+            if (!warm && !_layout.Rebuilding)
+            {
+                _carry = null;
+            }
+
             DspChainSlot cached = SlotFor(asset, prepare: false);
             if (!_selection.Active && (cached != null || asset == null))
             {
@@ -343,6 +351,11 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
+                if (!_selection.Active)
+                {
+                    _carry = null;
+                }
+
                 if (!warm && !_selection.Active && _chain != null && _running == null && _chain != asset)
                 {
                     try
@@ -359,12 +372,14 @@ namespace WallstopStudios.DxAudio
 
         private void SetMix(DspChainSlot prepared)
         {
+            DspChainSlot carry = _carry;
+            _carry = null;
             if (prepared != null)
             {
                 prepared.RestoreAuthoredParameters();
-                if (_carry != null && _carry.Asset != null && _carry.Asset == prepared.Asset)
+                if (carry != null && carry.Asset != null && carry.Asset == prepared.Asset)
                 {
-                    _carry.CopyLiveChangesTo(prepared);
+                    carry.CopyLiveChangesTo(prepared);
                 }
 
                 prepared.RequestClear();

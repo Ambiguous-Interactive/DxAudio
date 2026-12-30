@@ -773,9 +773,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 AudioLayout layout = new();
                 layout.Refresh();
                 int rate = Math.Max(1, AudioSettings.outputSampleRate);
-                AudioClip clip = made.Track(AudioClip.Create("Reset tone", rate, 1, rate, stream: false));
-                float[] pcm = new float[rate];
-                for (int index = 0; index < rate; ++index)
+                int clipSamples = rate * 4;
+                AudioClip clip = made.Track(AudioClip.Create("Reset tone", clipSamples, 1, rate, stream: false));
+                float[] pcm = new float[clipSamples];
+                for (int index = 0; index < clipSamples; ++index)
                 {
                     pcm[index] = 0.5f * (float)Math.Sin(2d * Math.PI * 440d * index / rate);
                 }

@@ -312,6 +312,7 @@ namespace WallstopStudios.DxAudio
         private AudioClip _pendingClip;
         private bool _reportingDrop;
         private bool _rebuildPending;
+        private bool _recoverVoicesPending;
         private bool _seedPending;
         private bool _busPending;
         private bool _warming;
@@ -411,17 +412,22 @@ namespace WallstopStudios.DxAudio
             {
                 double startAt = startDspTime + delay;
                 voice.PlayScheduled(startAt);
+                double now = AudioSettings.dspTime;
+                double remaining = startAt - now;
                 // A time already past starts the sound now, so its fade counts from now.
-                active.startsAt = Math.Max(startAt, AudioSettings.dspTime);
+                active.startsAt = Math.Max(startAt, now);
+                active.startsAtUnscaled = 0d < remaining ? Time.unscaledTimeAsDouble + remaining : 0d;
             }
             else if (0f < delay)
             {
                 active.startsAt = AudioSettings.dspTime + delay;
+                active.startsAtUnscaled = Time.unscaledTimeAsDouble + delay;
                 voice.PlayDelayed(delay);
             }
             else
             {
                 active.startsAt = 0d;
+                active.startsAtUnscaled = 0d;
                 voice.Play();
             }
         }
@@ -988,6 +994,7 @@ namespace WallstopStudios.DxAudio
             // A restart sounds now, even when the first pass still waits, and a fade carries on from its level.
             voice.Play();
             active.startsAt = 0d;
+            active.startsAtUnscaled = 0d;
             return true;
         }
 
@@ -1162,7 +1169,14 @@ namespace WallstopStudios.DxAudio
                 }
                 else if (playing && _plays[index].mode == PlaybackMode.Continuous)
                 {
-                    _plays[index].lastSamples = source.timeSamples;
+                    ref VoicePlayback held = ref _plays[index];
+                    int currentSamples = source.timeSamples;
+                    held.lastSamples = currentSamples;
+                    if (0d < held.startsAt && (currentSamples != held.origin || held.startsAt <= AudioSettings.dspTime))
+                    {
+                        held.startsAt = 0d;
+                        held.startsAtUnscaled = 0d;
+                    }
                 }
             }
         }
@@ -1218,6 +1232,7 @@ namespace WallstopStudios.DxAudio
             bool nested = _preparing;
             bool wasWarming = _warming;
             SfxLibrary selected = _library;
+            _recoverVoicesPending = true;
             _preparing = true;
             _warming = true;
             try
@@ -1231,11 +1246,6 @@ namespace WallstopStudios.DxAudio
                 {
                     _ = FinishSetup(selected);
                 }
-            }
-
-            if (!nested && ReferenceEquals(selected, _library))
-            {
-                RecoverVoicesAfterConfigurationChange();
             }
         }
 
@@ -2286,6 +2296,7 @@ namespace WallstopStudios.DxAudio
         private void RecoverVoicesAfterConfigurationChange()
         {
             double now = AudioSettings.dspTime;
+            double unscaledNow = Time.unscaledTimeAsDouble;
             int count = _voices.Length;
             for (int index = 0; index < count; ++index)
             {
@@ -2329,7 +2340,8 @@ namespace WallstopStudios.DxAudio
 
                 bool continuous = active.mode == PlaybackMode.Continuous;
                 bool keepPaused = _paused || active.paused || active.pausedByCaller;
-                bool waitingFuture = 0d < active.startsAt && now < active.startsAt;
+                double remainingDelay = 0d < active.startsAtUnscaled ? active.startsAtUnscaled - unscaledNow : 0d;
+                bool waitingFuture = 0d < remainingDelay;
                 if (!continuous && !active.paused && !waitingFuture)
                 {
                     continue;
@@ -2340,11 +2352,14 @@ namespace WallstopStudios.DxAudio
                 source.timeSamples = resumeSamples;
                 if (waitingFuture)
                 {
-                    source.PlayScheduled(active.startsAt);
+                    double rescheduled = now + remainingDelay;
+                    active.startsAt = rescheduled;
+                    source.PlayScheduled(rescheduled);
                 }
                 else
                 {
                     active.startsAt = 0d;
+                    active.startsAtUnscaled = 0d;
                     source.Play();
                 }
 
@@ -2388,6 +2403,7 @@ namespace WallstopStudios.DxAudio
             active.fade = new MusicRamp(active.level, 0f, seconds, ease);
             active.startFrame = Time.frameCount;
             active.startsAt = 0d;
+            active.startsAtUnscaled = 0d;
             active.fading = true;
             Animate(ref active);
             return true;
@@ -2473,6 +2489,7 @@ namespace WallstopStudios.DxAudio
                 // Count only the part of this frame after the sound started.
                 advance = Math.Min(step, (float)(now - active.startsAt));
                 active.startsAt = 0d;
+                active.startsAtUnscaled = 0d;
                 startedNow = true;
             }
 
@@ -2728,11 +2745,17 @@ namespace WallstopStudios.DxAudio
                 _pendingClip = null;
                 _preparing = false;
                 rebuilt = _rebuildPending;
+                bool recoverVoices = _recoverVoicesPending;
+                _recoverVoicesPending = false;
                 if (rebuilt)
                 {
                     _rebuildPending = false;
                     _playback.ClearHistory();
                     BuildVoices(clearWarmClips: !ReferenceEquals(selected, _library));
+                }
+                else if (recoverVoices && ReferenceEquals(selected, _library))
+                {
+                    RecoverVoicesAfterConfigurationChange();
                 }
             }
             return rebuilt;
@@ -2896,6 +2919,7 @@ namespace WallstopStudios.DxAudio
             public MusicRamp scaleRamp;
             public MusicRamp pitchRamp;
             public double startsAt;
+            public double startsAtUnscaled;
 
             // The last sample the player moved this source to: its start or a seek. Zero for a continuous loop, which wraps past it.
             public int origin;

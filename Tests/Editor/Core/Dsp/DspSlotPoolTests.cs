@@ -888,6 +888,26 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(carried, Is.EqualTo(700f), "first recorded entry for an address wins in CopyLiveChangesTo");
             }
 
+            // 3. Duplicate effect instance in an unedited chain records its authored value once and restores cleanly.
+            DspFilter sharedMono = new() { FrequencyHz = 2_200f };
+            DspFilter sharedStereo = new() { FrequencyHz = 2_200f };
+            DspChain dupMono = new();
+            dupMono.Add(sharedMono);
+            dupMono.Add(sharedMono);
+            Assert.That(dupMono.TryPrepare(48_000, 256, 1), Is.True);
+            DspChain dupStereo = new();
+            dupStereo.Add(sharedStereo);
+            dupStereo.Add(sharedStereo);
+            Assert.That(dupStereo.TryPrepare(48_000, 256, 2), Is.True);
+            PreparedChainSlot dupSlot = new(new[] { dupMono, dupStereo });
+            dupSlot.NotePrepared(6);
+            Assert.That(dupSlot.TrySetParameter(0, "frequencyHz", 900f), Is.True);
+            Assert.That(dupSlot.TrySetParameter(1, "frequencyHz", 900f), Is.True);
+            Assert.That(dupSlot.ChangedParameterCount, Is.EqualTo(1), "shared effect instance is recorded once");
+            dupSlot.RestoreAuthoredParameters();
+            Assert.That(sharedMono.FrequencyHz, Is.EqualTo(2_200f));
+            Assert.That(sharedStereo.FrequencyHz, Is.EqualTo(2_200f));
+
             static DspChain FilterChain(int channels)
             {
                 DspChain chain = new();

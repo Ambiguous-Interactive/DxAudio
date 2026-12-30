@@ -601,22 +601,7 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                AudioClip clip = source.clip;
-                if (!source.loop && clip != null && clip.samples <= voice.lastSamples)
-                {
-                    if (voice == _current)
-                    {
-                        lostCurrent = voice;
-                    }
-                    else
-                    {
-                        Silence(voice);
-                    }
-
-                    continue;
-                }
-
-                source.timeSamples = ClampSamples(clip, voice.lastSamples);
+                source.timeSamples = ClampSamples(source.clip, voice.lastSamples);
                 source.Play();
                 if (_paused)
                 {

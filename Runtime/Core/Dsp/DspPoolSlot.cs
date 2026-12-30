@@ -187,16 +187,21 @@ namespace WallstopStudios.DxAudio
                 // Recorded before the write, so a shape that throws after another took the value still leaves the way back.
                 if (ReadStructure() == _preparedStructure)
                 {
-                    if (!IsChanged(in address) && TryReadShape(0, node, effect, parameterKey, out float authored))
+                    if (!IsChanged(in address))
                     {
-                        int entry = AppendChange(in address, authored);
-                        int row = entry * shapes;
-                        for (int shape = 0; shape < shapes; ++shape)
+                        object firstTarget = ResolveTarget(0, node, effect);
+                        if (firstTarget != null && !HasRecordedTarget(0, firstTarget, parameterKey) && TryReadShape(0, node, effect, parameterKey, out float authored))
                         {
-                            _targets[row + shape] = ResolveTarget(shape, node, effect);
-                        }
+                            int entry = AppendChange(in address, authored);
+                            int row = entry * shapes;
+                            _targets[row] = firstTarget;
+                            for (int shape = 1; shape < shapes; ++shape)
+                            {
+                                _targets[row + shape] = ResolveTarget(shape, node, effect);
+                            }
 
-                        added = 1;
+                            added = 1;
+                        }
                     }
                 }
                 else

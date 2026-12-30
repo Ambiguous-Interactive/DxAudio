@@ -2656,28 +2656,72 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.GreaterThanOrEqualTo(3_000f));
 
             host.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.EqualTo(800f).Within(1e-3f), "device change carries the live knob before any block runs");
             foreach (int channels in Shapes(host))
             {
-                // Read before processing so the wire has not overwritten the carried knob yet.
+                host.ProcessBuffer(new float[64 * channels], channels);
                 DspGraph rebuilt = host.LiveGraph;
-                if (channels != host.ChannelCount)
-                {
-                    host.ProcessBuffer(new float[64 * channels], channels);
-                    rebuilt = host.LiveGraph;
-                    Assert.That(rebuilt.TryFindNode("branch", out int branchNode), Is.True);
-                    Assert.That(rebuilt.TryGetChain(branchNode, out DspChain branchChain), Is.True);
-                    Assert.That(branchChain.TryGetParameter(0, "frequencyHz", out float liveVal), Is.True);
-                    float knob = rebuilt.UnmodulatedValue(branchNode, branchChain[0], "frequencyHz", liveVal) ?? liveVal;
-                    Assert.That(knob, Is.EqualTo(800f).Within(1e-3f), $"device change keeps the live knob under the wire at {channels}ch");
-                }
-                else
-                {
-                    Assert.That(GraphChainValue(rebuilt, "branch", 0, "frequencyHz"), Is.EqualTo(800f).Within(1e-3f), $"device change carries the live knob at {channels}ch");
-                }
+                Assert.That(rebuilt.TryFindNode("branch", out int branchNode), Is.True);
+                Assert.That(rebuilt.TryGetChain(branchNode, out DspChain branchChain), Is.True);
+                Assert.That(branchChain.TryGetParameter(0, "frequencyHz", out float liveVal), Is.True);
+                float knob = rebuilt.UnmodulatedValue(branchNode, branchChain[0], "frequencyHz", liveVal) ?? liveVal;
+                Assert.That(knob, Is.EqualTo(800f).Within(1e-3f), $"device change keeps the live knob under the wire at {channels}ch");
             }
 
             host.Graph = graph;
             Assert.That(GraphChainValue(host.LiveGraph, "branch", 0, "frequencyHz"), Is.EqualTo(1_000f).Within(1e-3f), "a new play starts from the knob under the wire");
+        }
+
+        [Test]
+        public void DeviceRefreshDuringWarmStillPreservesLiveChangesOnRunningChainAndMixBus()
+        {
+            using MadeObjects made = new();
+            DspChainAsset running = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_400f })));
+            CallbackGainAsset warmEffect = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            DspChainAsset warmed = Chain(made, warmEffect);
+
+            AudioFilterHost host = made.Track(new GameObject("warm-refresh-host")).AddComponent<AudioFilterHost>();
+            host.enabled = false;
+            host.Chain = running;
+            Assert.That(host.TrySetChainParameter(0, "frequencyHz", 720f), Is.True);
+
+            bool fired = false;
+            warmEffect.OnCreate = () =>
+            {
+                if (!fired)
+                {
+                    fired = true;
+                    host.OnAudioConfigurationChanged(deviceChanged: true);
+                }
+            };
+            host.Warm(warmed);
+            foreach (int channels in Shapes(host))
+            {
+                host.ProcessBuffer(new float[64 * channels], channels);
+                Assert.That(ChainValue(host.LiveChain, 0, "frequencyHz"), Is.EqualTo(720f).Within(1e-3f), $"host keeps live change across Warm refresh at {channels}ch");
+            }
+
+            host.Chain = running;
+            Assert.That(ChainValue(host.LiveChain, 0, "frequencyHz"), Is.EqualTo(2_400f).Within(1e-3f), "host still restores authored value after Warm refresh");
+
+            AudioMixBus mixBus = made.Track(new GameObject("warm-refresh-bus")).AddComponent<AudioMixBus>();
+            mixBus.Chain = running;
+            Assert.That(mixBus.TrySetParameter(0, "frequencyHz", 680f), Is.True);
+            fired = false;
+            warmEffect.OnCreate = () =>
+            {
+                if (!fired)
+                {
+                    fired = true;
+                    mixBus.OnAudioConfigurationChanged(deviceChanged: true);
+                }
+            };
+            mixBus.Warm(warmed);
+            foreach (int channels in Shapes(host))
+            {
+                mixBus.ProcessBuffer(new float[64 * channels], channels);
+                Assert.That(ChainValue(mixBus.LiveChain, 0, "frequencyHz"), Is.EqualTo(680f).Within(1e-3f), $"mix bus keeps live change across Warm refresh at {channels}ch");
+            }
         }
 
         [Test]
