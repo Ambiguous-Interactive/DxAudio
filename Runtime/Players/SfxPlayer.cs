@@ -252,7 +252,7 @@ namespace WallstopStudios.DxAudio
 
         internal DspVoicePool DspPool => _dspPool;
 
-        /// <summary>How many voices fade or follow a target, so <c>Update</c> has per-voice work.</summary>
+        /// <summary>How many voices fade, ramp or follow a target, so <c>Update</c> has per-voice work.</summary>
         internal int AnimatedVoiceCount => _animatedCount;
 
         internal int HistoryEntryCount => _throttle.Count + _playback.HistoryEntryCount;
@@ -653,7 +653,8 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Finite values clamp to zero through one. One restores the level at the start, with the take's trim and
         /// <see cref="SfxPlayOptions.VolumeScale"/>. Zero is silent, and the play goes on. A fade, <see cref="Volume"/> and <see cref="Muted"/> still apply.
-        /// A ramp moves in the player's update, holds during a pause and while the player is disabled, and starts from the current scale.
+        /// Nonpositive or nonfinite <paramref name="rampSeconds"/> apply immediately. A ramp moves in the player's update, waits for a delayed or
+        /// scheduled start, holds during a pause and while the player is disabled, and starts from the current scale.
         /// </remarks>
         /// <returns>False for a nonfinite scale or a play that has ended.</returns>
         public bool TrySetVolume(in SfxVoiceHandle handle, float volumeScale, float rampSeconds = 0f, MusicEase ease = MusicEase.Linear)
@@ -688,9 +689,18 @@ namespace WallstopStudios.DxAudio
                 return true;
             }
 
+            if (active.scaling && active.scaleRamp.to == bounded && active.scaleRamp.seconds == duration && active.scaleRamp.ease == ease)
+            {
+                return true;
+            }
+
             active.scaleRamp = new MusicRamp(active.scale, bounded, duration, ease);
-            active.scaleStartFrame = Time.frameCount;
-            active.scaling = true;
+            if (!active.scaling)
+            {
+                active.scaleStartFrame = Time.frameCount;
+                active.scaling = true;
+            }
+
             Animate(ref active);
             return true;
         }
@@ -699,7 +709,8 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Finite values clamp as in <see cref="AudioPitchMath.ClampPitchScale"/>, and Unity limits the final pitch of each voice to 3.
         /// One restores the pitch at the start, with the take's pitch and <see cref="SfxPlayOptions.PitchScale"/>. <see cref="Pitch"/> still applies.
-        /// A ramp moves in the player's update, holds during a pause and while the player is disabled, and starts from the current pitch scale.
+        /// Nonpositive or nonfinite <paramref name="rampSeconds"/> apply immediately. A ramp moves in the player's update, waits for a delayed or
+        /// scheduled start, holds during a pause and while the player is disabled, and starts from the current pitch scale.
         /// </remarks>
         /// <returns>False for a nonfinite scale or a play that has ended.</returns>
         public bool TrySetPitch(in SfxVoiceHandle handle, float pitchScale, float rampSeconds = 0f, MusicEase ease = MusicEase.Linear)
@@ -729,9 +740,18 @@ namespace WallstopStudios.DxAudio
                 return true;
             }
 
+            if (active.pitching && active.pitchRamp.to == bounded && active.pitchRamp.seconds == duration && active.pitchRamp.ease == ease)
+            {
+                return true;
+            }
+
             active.pitchRamp = new MusicRamp(active.pitchScale, bounded, duration, ease);
-            active.pitchStartFrame = Time.frameCount;
-            active.pitching = true;
+            if (!active.pitching)
+            {
+                active.pitchStartFrame = Time.frameCount;
+                active.pitching = true;
+            }
+
             Animate(ref active);
             return true;
         }
@@ -1123,11 +1143,11 @@ namespace WallstopStudios.DxAudio
             Tick(deltaSeconds, unchecked(Time.frameCount + 1), AudioSettings.dspTime);
         }
 
-        /// <summary>Frees lost holds and finished effects, and moves fades and follows on by <paramref name="deltaSeconds"/>. Called each frame.</summary>
+        /// <summary>Frees lost holds and finished effects, and moves fades, live ramps and follows on by <paramref name="deltaSeconds"/>. Called each frame.</summary>
         /// <param name="deltaSeconds">The time since the last update.</param>
-        /// <param name="frame">The frame this update runs in. A fade that started earlier in it does not move yet.</param>
+        /// <param name="frame">The frame this update runs in. A fade or ramp that started earlier in it does not move yet.</param>
         /// <param name="dspTime">The DSP time of this update, which tells when a delayed or scheduled sound starts.</param>
-        /// <remarks>Beside one look at each active one-shot, a step costs nothing per voice when it has nothing to do: no hold, no fade and no follow.</remarks>
+        /// <remarks>Beside one look at each active one-shot, a step costs nothing per voice when it has nothing to do: no hold, no fade, no ramp and no follow.</remarks>
         internal void Tick(float deltaSeconds, int frame, double dspTime)
         {
             ReclaimLostHolds();
@@ -2274,9 +2294,9 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Moves every follow and fade on by <paramref name="step"/> seconds, and stops ticking a voice with neither left.</summary>
+        /// <summary>Moves every follow, fade and live ramp on by <paramref name="step"/> seconds, and stops ticking a voice with none left.</summary>
         /// <remarks>
-        /// A fade waits for a delayed or scheduled sound to start, and holds in each pause, also between the passes of a driven loop. A voice
+        /// Fades and live ramps wait for a delayed or scheduled sound to start, and hold in each pause, also between the passes of a driven loop. A voice
         /// that keeps playing past its follow target's destruction stays where the target was.
         /// </remarks>
         private void AnimateVoices(float step, int frame, double now)

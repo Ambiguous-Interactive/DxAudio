@@ -683,7 +683,7 @@ namespace WallstopStudios.DxAudio
 
         internal void SetCueLowPassLive(float cutoffHertz)
         {
-            if (cutoffHertz == 0f && _cueLowPassHertz == 0f)
+            if (cutoffHertz == _cueLowPassHertz)
             {
                 return;
             }

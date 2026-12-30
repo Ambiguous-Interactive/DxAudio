@@ -1444,10 +1444,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             lpHost.ProcessBuffer(glideTail, 1);
             Assert.That(glideTail[0], Is.GreaterThan(0.3f), "live cutoff update preserves filter state");
 
-            // Clamping below minimum and above maximum succeeds; 0 Hz bypasses dry.
+            // Clamping below minimum and above maximum updates CueLowPassHertz; 0 Hz bypasses dry.
             Assert.That(lowPassPlayer.TrySetLowPass(lpFirst, 100f), Is.True);
+            Assert.That(lpHost.CueLowPassHertz, Is.EqualTo(SfxVariation.LowestLowPassHertz).Within(Tolerance));
             Assert.That(lowPassPlayer.TrySetLowPass(lpFirst, 50_000f), Is.True);
+            Assert.That(lpHost.CueLowPassHertz, Is.EqualTo(SfxVariation.HighestLowPassHertz).Within(Tolerance));
+            Assert.That(lowPassPlayer.TrySetLowPass(lpFirst, 50_000f), Is.True, "unchanged positive cutoff succeeds as a no-op");
             Assert.That(lowPassPlayer.TrySetLowPass(lpFirst, 0f), Is.True);
+            Assert.That(lpHost.CueLowPassHertz, Is.Zero);
             float[] bypassed = { 1f, -1f, 0.5f, -0.5f };
             lpHost.ProcessBuffer(bypassed, 1);
             Assert.That(bypassed, Is.EqualTo(new[] { 1f, -1f, 0.5f, -0.5f }), "zero cutoff bypasses dry");
@@ -1533,6 +1537,162 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(graphHz, Is.EqualTo(1_500f).Within(Tolerance));
             }
             Assert.That(player.Stop(second), Is.True);
+
+            // TrySetDspParameter leaves BusChain untouched and reaches an AppendAfterCue chain when the cue has no Chain.
+            DspFilterAsset busFilter = made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 4_000f, Quality = 0.7071f }));
+            DspChainAsset busChain = made.Track(DspChainAsset.Create(new(busFilter)));
+            SfxCue plainCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(rawClip) }) { MinimumIntervalSeconds = 0f }));
+            SfxPlayer busPlayer = Player(made, SfxLibrary.Create(new(plainCue) { VoiceCount = 1 }));
+            busPlayer.BusChain = busChain;
+            Assert.That(busPlayer.Warm(playChain, 1), Is.True);
+            Assert.That(busPlayer.TryPlay(plainCue, appended, out SfxVoiceHandle onlyPlayChain), Is.True);
+            AudioFilterHost busHost = Voice(busPlayer, onlyPlayChain).GetComponent<AudioFilterHost>();
+            Assert.That(busPlayer.TrySetDspParameter(onlyPlayChain, 0, "frequencyHz", 1_300f), Is.True, "index 0 targets appended play chain when cue has no chain");
+            busHost.ProcessBuffer(new float[64], 1);
+            Assert.That(busHost.LivePlayChain.TryGetParameter(0, "frequencyHz", out float onlyPlayHz), Is.True);
+            Assert.That(onlyPlayHz, Is.EqualTo(1_300f).Within(Tolerance));
+            Assert.That(busHost.LiveBusChain.TryGetParameter(0, "frequencyHz", out float busHz), Is.True);
+            Assert.That(busHz, Is.EqualTo(4_000f).Within(Tolerance), "voice DSP control never mutates player bus chain");
+            Assert.That(busPlayer.Stop(onlyPlayChain), Is.True);
+        }
+
+        [Test]
+        public void RepeatedRampedCallsKeepEaseProgressAndRespectPausesAndFadeIn()
+        {
+            using MadeObjects made = new();
+            SfxCue normal = Cue(made, "normal", loop: true);
+            AudioClip clip = made.Track(AudioClip.Create("ignores", ClipSamples, 1, ClipRate, stream: false));
+            SfxCue ignoresPause = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(clip) })
+                    {
+                        Loop = true,
+                        IgnoresListenerPause = true,
+                        Volume = CueVolume,
+                    }
+                )
+            );
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(normal, ignoresPause) { VoiceCount = 2, LoopingVoiceLimit = 2 }));
+            SfxPlayOptions fadeIn = SfxPlayOptions.Default.WithFadeInSeconds(4f * Tick).WithFadeInEase(MusicEase.Linear);
+            Assert.That(player.TryPlayLooping(normal, fadeIn, out SfxVoiceHandle loop), Is.True);
+            AudioSource voice = Voice(player, loop);
+            int frame = Time.frameCount;
+            double now = AudioSettings.dspTime;
+
+            Assert.That(player.TrySetPitch(loop, 2f, 4f * Tick, MusicEase.InQuad), Is.True);
+            Assert.That(player.TrySetVolume(loop, 0.2f, 4f * Tick, MusicEase.InQuad), Is.True);
+            player.Tick(Tick, frame, now);
+            Assert.That(voice.pitch, Is.EqualTo(1f).Within(Tolerance), "initial start frame does not advance");
+
+            // Calling TrySetPitch / TrySetVolume again each frame with the same target preserves InQuad progress.
+            for (int step = 1; step <= 2; ++step)
+            {
+                Assert.That(player.TrySetPitch(loop, 2f, 4f * Tick, MusicEase.InQuad), Is.True);
+                Assert.That(player.TrySetVolume(loop, 0.2f, 4f * Tick, MusicEase.InQuad), Is.True);
+                player.Tick(Tick, unchecked(frame + step), now);
+                float eased = MusicEasing.Evaluate(MusicEase.InQuad, step * 0.25f);
+                float expectedPitch = AudioMath.Lerp(1f, 2f, eased);
+                float expectedScale = AudioMath.Lerp(1f, 0.2f, eased);
+                float expectedFade = step * 0.25f;
+                Assert.That(voice.pitch, Is.EqualTo(expectedPitch).Within(Tolerance), $"InQuad pitch step {step}");
+                AssertLevel(voice, expectedScale * expectedFade, $"InQuad volume ramp composed with fade-in step {step}");
+            }
+
+            // Player.Paused holds both ramps.
+            float heldPitch = voice.pitch;
+            float heldVolume = voice.volume;
+            player.Paused = true;
+            player.Tick(Tick, unchecked(frame + 3), now);
+            Assert.That(voice.pitch, Is.EqualTo(heldPitch).Within(Tolerance), "player pause holds pitch ramp");
+            Assert.That(voice.volume, Is.EqualTo(heldVolume).Within(Tolerance), "player pause holds volume ramp");
+            player.Paused = false;
+
+            // AudioListener.pause holds normal cue ramps while IgnoresListenerPause cue ramps advance.
+            Assert.That(player.TryPlayLooping(ignoresPause, out SfxVoiceHandle unpaused), Is.True);
+            Assert.That(player.TrySetPitch(unpaused, 2f, 2f * Tick, MusicEase.Linear), Is.True);
+            bool savedListenerPause = AudioListener.pause;
+            try
+            {
+                AudioListener.pause = true;
+                player.Tick(Tick, unchecked(frame + 4), now);
+                Assert.That(voice.pitch, Is.EqualTo(heldPitch).Within(Tolerance), "listener pause holds normal cue ramp");
+                Assert.That(Voice(player, unpaused).pitch, Is.EqualTo(1.5f).Within(Tolerance), "IgnoresListenerPause cue ramp advances");
+            }
+            finally
+            {
+                AudioListener.pause = savedListenerPause;
+            }
+
+            Assert.That(player.Stop(loop), Is.True);
+            Assert.That(player.Stop(unpaused), Is.True);
+        }
+
+        [Test]
+        public void CentredFollowTargetAndDrivenLoopRestartPreserveLiveRtpc()
+        {
+            using MadeObjects made = new();
+            AudioListener listener = made.Track(new GameObject("listener")).AddComponent<AudioListener>();
+            listener.transform.position = Vector3.zero;
+
+            DspFilterAsset filter = made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_000f, Quality = 0.7071f }));
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new(filter)));
+            AudioClip clip = made.Track(AudioClip.Create("centred", ClipSamples, 1, ClipRate, stream: false));
+            SfxCue cue = made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { new SfxVariant(clip) })
+                    {
+                        Loop = true,
+                        SpatialBlend = 1f,
+                        HeardCentred = true,
+                        MinimumIntervalSeconds = 0f,
+                        Volume = CueVolume,
+                        Chain = chain,
+                    }
+                )
+            );
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
+            player.Listener = listener;
+            Transform target = made.Track(new GameObject("target")).transform;
+            target.position = new Vector3(3f, 0f, 4f);
+
+            Assert.That(player.TryPlayDrivenLoop(cue, out SfxVoiceHandle driven), Is.True);
+            AudioSource voice = Voice(player, driven);
+            AudioFilterHost host = voice.GetComponent<AudioFilterHost>();
+
+            Assert.That(player.TrySetFollowTarget(driven, target), Is.True);
+            Assert.That((voice.transform.position - new Vector3(0f, 0f, 5f)).sqrMagnitude, Is.LessThan(Tolerance), "centred follow places straight ahead at target distance");
+            Assert.That(player.TrySetPitch(driven, 2f, 2f * Tick, MusicEase.Linear), Is.True);
+            Assert.That(player.TrySetVolume(driven, 0.2f, 2f * Tick, MusicEase.Linear), Is.True);
+            Assert.That(player.TrySetLowPass(driven, 900f), Is.True);
+            Assert.That(player.TrySetDspParameter(driven, "frequencyHz", 750f), Is.True);
+
+            // Charge low-pass DC state and advance ramps halfway.
+            float[] dc = new float[64];
+            int dcLength = dc.Length;
+            for (int index = 0; index < dcLength; ++index)
+            {
+                dc[index] = 1f;
+            }
+            host.ProcessBuffer(dc, 1);
+            player.Tick(Tick);
+            Assert.That(voice.pitch, Is.EqualTo(1.5f).Within(Tolerance));
+            AssertLevel(voice, 0.6f, "halfway volume ramp before restart");
+
+            // RestartLoop keeps live ramps, follow, low-pass cutoff, and DSP parameter while resetting filter history.
+            target.position = new Vector3(0f, 0f, 10f);
+            Assert.That(player.RestartLoop(driven), Is.True);
+            float[] silence = new float[8];
+            host.ProcessBuffer(silence, 1);
+            Assert.That(silence, Is.All.Zero, "RestartLoop resets low-pass filter history");
+            Assert.That(host.CueLowPassHertz, Is.EqualTo(900f).Within(Tolerance), "RestartLoop keeps live low-pass cutoff");
+            Assert.That(host.LiveChain.TryGetParameter(0, "frequencyHz", out float restartedHz), Is.True);
+            Assert.That(restartedHz, Is.EqualTo(750f).Within(Tolerance), "RestartLoop keeps live DSP parameter");
+
+            player.Tick(Tick);
+            Assert.That((voice.transform.position - new Vector3(0f, 0f, 10f)).sqrMagnitude, Is.LessThan(Tolerance), "RestartLoop keeps centred follow target");
+            Assert.That(voice.pitch, Is.EqualTo(2f).Within(Tolerance), "RestartLoop carries on pitch ramp");
+            AssertLevel(voice, 0.2f, "RestartLoop carries on volume ramp");
+            Assert.That(player.Stop(driven), Is.True);
         }
 
         [TestCase(11UL)]

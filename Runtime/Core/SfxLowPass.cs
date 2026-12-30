@@ -8,8 +8,8 @@ namespace WallstopStudios.DxAudio
     /// A 32-bit seqlock publishes the cutoff and its reset generation as three ints. <c>Interlocked</c>
     /// on a <c>long</c> is atomic on a 32-bit player but takes a process-global lock, and the audio
     /// callback must never wait on one. Full fences on both sides of the data keep the seqlock correct
-    /// on weakly ordered ARM. The writer is the main thread at cue start; the reader retries only while
-    /// those three stores are in flight, then falls back to the latest whole cutoff word and the last
+    /// on weakly ordered ARM. The writer is the main thread at cue start or during live cutoff updates; the reader retries only while
+    /// those stores are in flight, then falls back to the latest whole cutoff word and the last
     /// generation and forces a reset, so a writer preempted on a single-core device cannot stall the
     /// callback and a same-cutoff restart cannot keep stale filter state. Only a preemption before the
     /// first cutoff store leaves one block dry.
