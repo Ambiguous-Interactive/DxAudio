@@ -78,7 +78,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue other = Cue(made, Clip(made), loop: true);
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 2, LoopingVoiceLimit = 1 }));
 
-            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle held), Is.True);
+            Assert.That(player.TryPlayLooping(hum, out SfxVoiceHandle held), Is.True);
             Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
 
             made.DestroyNow(clip);
@@ -86,13 +86,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             // The same entry point the component's Update calls each frame. A Unity message cannot run in EditMode.
             player.ReclaimLostHolds();
             int heldAfterRelease = player.HeldVoiceCount;
-            bool staleStops = player.StopLoop(held);
-            bool restarted = player.TryPlayLooping(other, out SfxLoopHandle restartedHandle);
+            bool staleStops = player.Stop(held);
+            bool restarted = player.TryPlayLooping(other, out SfxVoiceHandle restartedHandle);
 
             Assert.That(heldAfterRelease, Is.Zero, "a released clip must not hold a voice for the session");
             Assert.That(staleStops, Is.False, "the hold is gone, so its handle stops nothing");
             Assert.That(restarted, Is.True, "a released clip no longer counts against the looping limit");
-            Assert.That(player.StopLoop(restartedHandle), Is.True);
+            Assert.That(player.Stop(restartedHandle), Is.True);
         }
 
         [Test]
@@ -220,7 +220,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue hum = Cue(made, Clip(made), loop: true);
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1 }));
-            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle held), Is.True);
+            Assert.That(player.TryPlayLooping(hum, out SfxVoiceHandle held), Is.True);
             AudioSource voice = player.GetMonitorSource(held.voice);
             voice.Stop();
             if (destroySource)
@@ -232,9 +232,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 voice.clip = null;
             }
             player.Paused = pause;
-            Assert.That(player.StopLoop(held), Is.EqualTo(!pause));
+            Assert.That(player.Stop(held), Is.EqualTo(!pause));
             Assert.That(player.HeldVoiceCount, Is.Zero);
-            Assert.That(player.StopLoop(held), Is.False);
+            Assert.That(player.Stop(held), Is.False);
         }
 
         [Test]
@@ -246,13 +246,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 SfxCue cue = Cue(made, clip, loop: true);
                 SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1 }));
-                Assert.That(player.TryPlayLooping(cue, out SfxLoopHandle held), Is.True);
+                Assert.That(player.TryPlayLooping(cue, out SfxVoiceHandle held), Is.True);
                 player.Paused = true;
                 Assert.That(clip.UnloadAudioData(), Is.True);
                 player.ReclaimLostHolds();
                 Assert.That(player.IsLoopHeld(held), Is.True);
-                Assert.That(player.TrySetLoopGain(held, 0.5f), Is.True);
-                Assert.That(player.StopLoop(held), Is.True);
+                Assert.That(player.TrySetVolume(held, 0.5f), Is.True);
+                Assert.That(player.Stop(held), Is.True);
             }
             finally
             {
@@ -273,7 +273,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 SfxCue other = Cue(made, Clip(made), loop: true);
                 SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 2, LoopingVoiceLimit = 1 }));
 
-                Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle held), Is.True);
+                Assert.That(player.TryPlayLooping(hum, out SfxVoiceHandle held), Is.True);
                 Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
                 Assert.That(unloaded.UnloadAudioData(), Is.True, "an imported clip unloads its audio data");
                 Assert.That(unloaded.loadState, Is.EqualTo(AudioDataLoadState.Unloaded));
@@ -295,7 +295,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
                 player.ReclaimLostHolds();
                 int heldAfterUnload = player.HeldVoiceCount;
-                bool staleStops = player.StopLoop(held);
+                bool staleStops = player.Stop(held);
                 if (!player.TryGetVoiceState(held.voice, out SfxVoiceState read, out int lease))
                 {
                     Assert.Fail("The voice must still describe its state after the clip unloads.");
@@ -306,8 +306,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(staleStops, Is.False, "the hold is gone, so its handle stops nothing");
                 Assert.That(read.isUsable, Is.True, "the voice itself is still there for the next cue");
                 Assert.That(lease, Is.Zero, "a freed voice holds no lease");
-                Assert.That(player.TryPlayLooping(other, out SfxLoopHandle restarted), Is.True, "a clip with no data no longer counts against the looping limit");
-                Assert.That(player.StopLoop(restarted), Is.True);
+                Assert.That(player.TryPlayLooping(other, out SfxVoiceHandle restarted), Is.True, "a clip with no data no longer counts against the looping limit");
+                Assert.That(player.Stop(restarted), Is.True);
             }
             finally
             {

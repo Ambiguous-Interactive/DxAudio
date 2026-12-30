@@ -60,7 +60,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             Assert.That(player.IsPlaying(handle), Is.False);
             Assert.That(player.TrySetPosition(handle, Vector3.up), Is.False);
+            Assert.That(player.TrySetVolume(handle, 0.5f), Is.False);
             Assert.That(player.TrySeekFromStart(handle, 1f), Is.False);
+        }
+
+        private static void AssertSilentPlayCanMove(SfxPlayer player, SfxVoiceHandle handle, AudioSource voice, float baseVolume)
+        {
+            Assert.That(player.IsPlaying(handle), Is.False);
+            Assert.That(player.TrySeekFromStart(handle, 1f), Is.False);
+            Assert.That(player.TrySetPosition(handle, Vector3.up), Is.True);
+            AssertAt(voice, Vector3.up, "a play that goes on moves in its silence");
+            Assert.That(player.TrySetVolume(handle, 0.25f), Is.True);
+            AssertLevel(voice, baseVolume * 0.25f, "a play that goes on changes level in its silence");
+            Assert.That(player.TrySetVolume(handle, 0.5f), Is.True);
+            AssertLevel(voice, baseVolume * 0.5f, "a later level change in silence takes effect");
         }
 
         [Test]
@@ -97,7 +110,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(state.isHeld, Is.False);
             Assert.That(state.isPlaying, Is.True);
             Assert.That(lease, Is.Zero);
-            Assert.That(player.StopLoop(new SfxLoopHandle(first.voice, first.lease)), Is.False);
             Assert.That(player.TryPlay(cue, out SfxVoiceHandle dropped), Is.False);
             Assert.That(dropped, Is.EqualTo(SfxVoiceHandle.Invalid));
             Assert.That(player.DropCounts.noVoice, Is.EqualTo(1));
@@ -184,25 +196,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 foreach (SfxPlayOptions options in new[] { delayed, scheduled })
                 {
                     Assert.That(player.TryPlay(cue, options, out SfxVoiceHandle waiting), Is.True);
-                    AssertVoiceRefused(player, waiting);
+                    AssertSilentPlayCanMove(player, waiting, OnlyVoice(player), CueVolume);
                     player.StopAll();
                 }
 
                 player.Paused = true;
                 Assert.That(player.TryPlay(cue, out SfxVoiceHandle held), Is.True);
-                AssertVoiceRefused(player, held);
+                AssertSilentPlayCanMove(player, held, OnlyVoice(player), CueVolume);
                 player.Paused = false;
                 Assert.That(player.IsPlaying(held), Is.True);
                 AudioListener.pause = true;
                 Assert.That(player.IsPlaying(held), Is.EqualTo(ignoresListener));
-                Assert.That(player.TrySetPosition(held, Vector3.forward), Is.EqualTo(ignoresListener));
+                Assert.That(player.TrySetPosition(held, Vector3.forward), Is.True);
+                Assert.That(player.TrySetVolume(held, 0.75f), Is.True);
+                AssertLevel(OnlyVoice(player), CueVolume * 0.75f, "a listener pause keeps volume changes");
                 Assert.That(player.TrySeekFromStart(held, 2f), Is.EqualTo(ignoresListener));
                 AudioListener.pause = false;
                 Assert.That(player.TrySeekFromStart(held, 4f), Is.True);
                 player.Paused = true;
                 AudioSource voice = OnlyVoice(player);
                 int sample = voice.timeSamples;
-                AssertVoiceRefused(player, held);
+                AssertSilentPlayCanMove(player, held, voice, CueVolume);
                 Assert.That(voice.timeSamples, Is.EqualTo(sample));
             }
             finally
@@ -296,35 +310,32 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.TryPlay(cue, out SfxVoiceHandle wrong), Is.False);
             Assert.That(wrong, Is.EqualTo(SfxVoiceHandle.Invalid));
             SfxPlayOptions options = SfxPlayOptions.Default.WithPitchScale(0.5f);
-            Assert.That(player.TryPlayLooping(cue, options, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.TryPlayLooping(cue, options, out SfxVoiceHandle loop), Is.True);
             try
             {
-                SfxVoiceHandle continuous = loop.ToVoiceHandle();
-                Assert.That(new SfxLoopHandle(loop.voice, loop.lease).ToVoiceHandle(), Is.EqualTo(SfxVoiceHandle.Invalid));
                 Playhead wrapped = Playhead.Mark();
-                Assert.That(player.TrySeekFromStart(continuous, 44f), Is.True);
+                Assert.That(player.TrySeekFromStart(loop, 44f), Is.True);
                 wrapped.AssertFrom(voice, 16_000);
                 Assert.That(player.IsLoopHeld(loop), Is.True);
-                Assert.That(player.StopLoop(loop), Is.True);
-                Assert.That(player.TryPlayDrivenLoop(cue, options, out SfxLoopHandle driven), Is.True);
-                SfxVoiceHandle pass = driven.ToVoiceHandle();
-                AssertVoiceRefused(player, continuous);
-                Assert.That(player.TrySetPosition(pass, Vector3.right), Is.True);
-                Assert.That(player.TrySetLoopGain(driven, 0.5f), Is.True);
-                Assert.That(player.TrySeekFromStart(pass, 19.5f), Is.True);
-                AssertVoiceRefused(player, pass);
+                Assert.That(player.Stop(loop), Is.True);
+                Assert.That(player.TryPlayDrivenLoop(cue, options, out SfxVoiceHandle driven), Is.True);
+                AssertVoiceRefused(player, loop);
+                Assert.That(player.TrySetPosition(driven, Vector3.right), Is.True);
+                Assert.That(player.TrySetVolume(driven, 0.5f), Is.True);
+                Assert.That(player.TrySeekFromStart(driven, 19.5f), Is.True);
+                AssertSilentPlayCanMove(player, driven, voice, 1f);
                 Assert.That(player.IsLoopHeld(driven), Is.True);
                 Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
                 Assert.That(player.TryPlayLooping(cue, out _), Is.False);
                 Assert.That(player.DropCounts.loopLimit, Is.EqualTo(1));
                 Assert.That(player.RestartLoop(driven), Is.True);
                 Playhead restarted = Playhead.Mark();
-                Assert.That(player.TrySeekFromStart(pass, 2f), Is.True);
+                Assert.That(player.TrySeekFromStart(driven, 2f), Is.True);
                 restarted.AssertFrom(voice, 10_000);
-                AssertAt(voice, Vector3.right, "a restart keeps its placement");
+                AssertAt(voice, Vector3.up, "a restart keeps its placement");
                 AssertLevel(voice, 0.5f, "a restart keeps its gain");
-                Assert.That(player.StopLoop(driven), Is.True);
-                AssertVoiceRefused(player, pass);
+                Assert.That(player.Stop(driven), Is.True);
+                AssertVoiceRefused(player, driven);
                 Assert.That(player.HeldVoiceCount, Is.Zero);
             }
             finally
@@ -343,8 +354,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = made.Track(AudioClip.Create("pass", 80_000, 1, 8_000, stream: false));
             SfxCue cue = Cue(made, new SfxCueOptions(new[] { new SfxVariant(clip) }) { Loop = true });
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
-            Assert.That(player.TryPlayDrivenLoop(cue, SfxPlayOptions.Default, out SfxLoopHandle loop), Is.True);
-            Assert.That(player.TrySeekFromStart(loop.ToVoiceHandle(), 20f), Is.True);
+            Assert.That(player.TryPlayDrivenLoop(cue, SfxPlayOptions.Default, out SfxVoiceHandle loop), Is.True);
+            Assert.That(player.TrySeekFromStart(loop, 20f), Is.True);
             AudioSource voice = OnlyVoice(player);
             if (replace)
             {
@@ -476,16 +487,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue hum = Cue(made, OneShot(made).WithLoop());
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
-            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.TryPlayLooping(hum, out SfxVoiceHandle loop), Is.True);
             try
             {
                 Assert.That(player.TryClearLoopPosition(loop), Is.False);
-                Assert.That(player.TrySetLoopPosition(loop, Vector3.up), Is.False);
+                Assert.That(player.TrySetPosition(loop, Vector3.up), Is.False);
                 Assert.That(player.IsLoopHeld(loop), Is.True);
             }
             finally
             {
-                _ = player.StopLoop(loop);
+                _ = player.Stop(loop);
             }
         }
 
@@ -498,10 +509,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioSource voice = OnlyVoice(player);
             Transform target = Target(made, Vector3.right);
             SfxPlayOptions options = new() { FollowTarget = target, FadeInSeconds = 1f };
-            Assert.That(player.TryPlayLooping(hum, options, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.TryPlayLooping(hum, options, out SfxVoiceHandle loop), Is.True);
             try
             {
-                Assert.That(player.TrySetLoopGain(loop, 0.5f), Is.True);
+                Assert.That(player.TrySetVolume(loop, 0.5f), Is.True);
                 player.Tick(0.25f);
                 player.Paused = true;
                 voice.timeSamples = 8_000;
@@ -516,13 +527,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(voice.transform.localPosition == Vector3.zero, Is.True);
                 AssertLevel(voice, CueVolume * 0.5f, "clearing the position preserves the fade and the loop gain");
                 Assert.That(player.AnimatedVoiceCount, Is.Zero);
-                Assert.That(player.TrySetLoopPosition(loop, Vector3.left), Is.True);
+                Assert.That(player.TrySetPosition(loop, Vector3.left), Is.True);
                 Assert.That(voice.spatialBlend, Is.EqualTo(0.75f));
                 AssertAt(voice, Vector3.left, "placing it again restores the authored blend");
             }
             finally
             {
-                _ = player.StopLoop(loop);
+                _ = player.Stop(loop);
             }
         }
 
@@ -535,9 +546,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioSource voice = OnlyVoice(player);
             Transform target = Target(made, Vector3.forward);
             SfxPlayOptions options = new() { FollowTarget = target };
-            Assert.That(player.TryPlayLooping(hum, options, out SfxLoopHandle stale), Is.True);
-            Assert.That(player.StopLoop(stale), Is.True);
-            Assert.That(player.TryPlayDrivenLoop(hum, options, out SfxLoopHandle live), Is.True);
+            Assert.That(player.TryPlayLooping(hum, options, out SfxVoiceHandle stale), Is.True);
+            Assert.That(player.Stop(stale), Is.True);
+            Assert.That(player.TryPlayDrivenLoop(hum, options, out SfxVoiceHandle live), Is.True);
             try
             {
                 voice.Stop();
@@ -547,12 +558,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(player.AnimatedVoiceCount, Is.Zero);
                 Assert.That(player.RestartLoop(live), Is.True);
                 Assert.That(voice.spatialBlend, Is.Zero);
-                Assert.That(player.TrySetLoopPosition(live, Vector3.up), Is.True);
+                Assert.That(player.TrySetPosition(live, Vector3.up), Is.True);
                 AssertAt(voice, Vector3.up, "the same hold can move after a restart");
             }
             finally
             {
-                _ = player.StopLoop(live);
+                _ = player.Stop(live);
             }
         }
 
@@ -566,16 +577,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Transform target = Target(made, new Vector3(1f, 0f, 0f));
             Vector3 placedAt = new(7f, 8f, 9f);
 
-            Assert.That(player.TryPlayLooping(hum, new SfxPlayOptions { FollowTarget = target }, out SfxLoopHandle handle), Is.True);
+            Assert.That(player.TryPlayLooping(hum, new SfxPlayOptions { FollowTarget = target }, out SfxVoiceHandle handle), Is.True);
             try
             {
-                Assert.That(player.TrySetLoopGain(handle, 0.5f), Is.True);
+                Assert.That(player.TrySetVolume(handle, 0.5f), Is.True);
                 AssertLevel(voice, CueVolume * 0.5f, "a loop gain scales a following loop");
                 target.position = new Vector3(2f, 0f, 0f);
                 player.Tick(Tick);
                 AssertAt(voice, new Vector3(2f, 0f, 0f), "a gain change keeps the follow");
 
-                Assert.That(player.TrySetLoopPosition(handle, placedAt), Is.True);
+                Assert.That(player.TrySetPosition(handle, placedAt), Is.True);
                 AssertAt(voice, placedAt, "a loop placement moves the voice");
                 Assert.That(player.AnimatedVoiceCount, Is.Zero, "a placement ends the follow");
                 target.position = new Vector3(3f, 0f, 0f);
@@ -584,7 +595,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             finally
             {
-                _ = player.StopLoop(handle);
+                _ = player.Stop(handle);
             }
         }
 
@@ -633,25 +644,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioSource voice = OnlyVoice(player);
 
-            Assert.That(player.TryPlayLooping(hum, new SfxPlayOptions { FadeInSeconds = 1f }, out SfxLoopHandle handle), Is.True);
+            Assert.That(player.TryPlayLooping(hum, new SfxPlayOptions { FadeInSeconds = 1f }, out SfxVoiceHandle handle), Is.True);
             try
             {
                 AssertLevel(voice, 0f, "a fading loop starts from silence");
                 player.Tick(0.5f);
                 AssertLevel(voice, CueVolume * 0.5f, "halfway through the fade");
-                Assert.That(player.TrySetLoopGain(handle, 0.5f), Is.True);
+                Assert.That(player.TrySetVolume(handle, 0.5f), Is.True);
                 AssertLevel(voice, CueVolume * 0.5f * 0.5f, "a loop gain scales the rising level at once");
                 player.Tick(0.25f);
                 AssertLevel(voice, CueVolume * 0.75f * 0.5f, "the fade carries on at the new gain");
                 player.Tick(1f);
                 AssertLevel(voice, CueVolume * 0.5f, "the fade ends at the scaled level");
                 Assert.That(player.AnimatedVoiceCount, Is.Zero);
-                Assert.That(player.TrySetLoopGain(handle, 1f), Is.True);
+                Assert.That(player.TrySetVolume(handle, 1f), Is.True);
                 AssertLevel(voice, CueVolume, "a gain of one returns to the play's level");
             }
             finally
             {
-                _ = player.StopLoop(handle);
+                _ = player.Stop(handle);
             }
 
             Assert.That(player.AnimatedVoiceCount, Is.Zero);
@@ -900,7 +911,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(strike) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
             AudioSource voice = OnlyVoice(player);
 
-            Assert.That(player.TryPlayDrivenLoop(strike, new SfxPlayOptions { DelaySeconds = LongWaitSeconds, FadeInSeconds = 1f }, out SfxLoopHandle handle), Is.True);
+            Assert.That(player.TryPlayDrivenLoop(strike, new SfxPlayOptions { DelaySeconds = LongWaitSeconds, FadeInSeconds = 1f }, out SfxVoiceHandle handle), Is.True);
             try
             {
                 player.Tick(0.5f);
@@ -915,7 +926,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             finally
             {
-                _ = player.StopLoop(handle);
+                _ = player.Stop(handle);
             }
         }
 
@@ -942,7 +953,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 player.StopAll();
             }
 
-            Assert.That(player.TryPlayLooping(hum, where, out SfxLoopHandle loop), Is.True);
+            Assert.That(player.TryPlayLooping(hum, where, out SfxVoiceHandle loop), Is.True);
             try
             {
                 Assert.That(player.AnimatedVoiceCount, Is.Zero);
@@ -956,7 +967,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             finally
             {
-                _ = player.StopLoop(loop);
+                _ = player.Stop(loop);
             }
 
             Transform target = Target(made, where);

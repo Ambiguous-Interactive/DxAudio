@@ -6,11 +6,18 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Added
 
-- Stop one sound with `SfxPlayer.Stop` or every play of a cue with `StopCue`, and fade out with them, `StopLoop` and `StopAll` ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
+- Stop one sound with `SfxPlayer.Stop` or every play of a cue with `StopCue`, and fade out with them and `StopAll` ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 - Pause one sound with `SfxPlayer.TrySetPaused` and read where it is with `TryGetPlaybackTime` ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 - Scale the pitch and speed of every sound with `SfxPlayer.Pitch`, such as for slow motion ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 - Mark a voice that fades out with `SfxVoiceState.isFadingOut`, which a new cue takes before every other busy voice ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
+- Set the volume of any single sound with `SfxPlayer.TrySetVolume` ([#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
 - Hear each sound end with `SfxPlayer.VoiceStopped` ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
+
+### Changed
+
+- **Breaking:** Use `SfxVoiceHandle` for loops too; it replaces `SfxLoopHandle`, so drop `ToVoiceHandle()` and keep the handle that the player returns, because `voice` and `lease` no longer make one ([#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
+- **Breaking:** Replace `StopLoop` with `Stop`, `TrySetLoopPosition` with `TrySetPosition` and `TrySetLoopGain` with `TrySetVolume`, which each work for a loop and a one-shot ([#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
+- Move a paused or waiting one-shot with `TrySetPosition`, which returned `false` for it ([#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
 
 ### Fixed
 

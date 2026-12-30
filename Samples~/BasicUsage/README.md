@@ -18,7 +18,7 @@ If you already imported the sample, start at step 2. For a missing sample, check
 | ------------ | ------------------------------------------- |
 | Play cue     | `SfxPlayer.Play(cue)`                       |
 | Start loop   | `SfxPlayer.TryPlayLooping(cue, out handle)` |
-| Stop loop    | `SfxPlayer.StopLoop(handle)`                |
+| Stop loop    | `SfxPlayer.Stop(handle)`                    |
 | Duck music   | `MusicPlayer.Duck(duck, holder)`            |
 | Release duck | `MusicPlayer.Release(lease)`                |
 

@@ -605,7 +605,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.WarmClipCacheBudgetBytes = oneClipBytes;
 
             Playhead mark = Playhead.Mark();
-            bool started = driven ? player.TryPlayDrivenLoop(loopCue, out SfxLoopHandle handle) : player.TryPlayLooping(loopCue, out handle);
+            bool started = driven ? player.TryPlayDrivenLoop(loopCue, out SfxVoiceHandle handle) : player.TryPlayLooping(loopCue, out handle);
             Assert.That(started, Is.True);
             AudioSource loopVoice = player.GetMonitorSource(handle.voice);
             Assert.That(loopVoice != null && loopVoice.clip != null, Is.True);
@@ -632,7 +632,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 loopVoice.Stop();
             }
 
-            Assert.That(player.StopLoop(handle), Is.True);
+            Assert.That(player.Stop(handle), Is.True);
             Assert.That(player.HeldVoiceCount, Is.Zero);
             Assert.That(player.WarmClipCacheRetiredCount, Is.Zero, "stopping the loop must flush and destroy the retired clip");
         }

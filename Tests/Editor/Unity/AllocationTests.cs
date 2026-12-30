@@ -302,9 +302,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Loop = true, SpatialBlend = 1f }));
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(cue) { VoiceCount = 1, LoopingVoiceLimit = 1 }));
-            Assert.That(player.TryPlayLooping(cue, Vector3.zero, out SfxLoopHandle previous), Is.True);
-            Assert.That(player.StopLoop(previous), Is.True);
-            bool started = signal ? player.TryPlayDrivenLoop(cue, Vector3.zero, out SfxLoopHandle loop) : player.TryPlayLooping(cue, Vector3.zero, out loop);
+            Assert.That(player.TryPlayLooping(cue, Vector3.zero, out SfxVoiceHandle previous), Is.True);
+            Assert.That(player.Stop(previous), Is.True);
+            bool started = signal ? player.TryPlayDrivenLoop(cue, Vector3.zero, out SfxVoiceHandle loop) : player.TryPlayLooping(cue, Vector3.zero, out loop);
             Assert.That(started, Is.True);
             try
             {
@@ -320,7 +320,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     long start = Stopwatch.GetTimestamp();
                     for (int call = 0; call < Calls; ++call)
                     {
-                        if (player.StopLoop(loop) && player.TryPlayDrivenLoop(cue, Vector3.zero, out loop))
+                        if (player.Stop(loop) && player.TryPlayDrivenLoop(cue, Vector3.zero, out loop))
                         {
                             ++replaced;
                         }
@@ -343,7 +343,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                         float x = call / (float)Calls;
                         bool ok = signal
                             ? player.RestartLoop(loop)
-                            : player.IsLoopHeld(loop) && player.TrySetLoopGain(loop, x) && player.TrySetLoopPosition(loop, new Vector3(x, 0f, 1f)) && !player.StopLoop(previous);
+                            : player.IsLoopHeld(loop) && player.TrySetVolume(loop, x) && player.TrySetPosition(loop, new Vector3(x, 0f, 1f)) && !player.Stop(previous);
                         if (ok)
                         {
                             ++updated;
@@ -384,7 +384,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             finally
             {
-                _ = player.StopLoop(loop);
+                _ = player.Stop(loop);
             }
         }
 
@@ -663,12 +663,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                 voice.Stop();
                 SfxPlayOptions looped = options.WithContext(null);
-                if (player.TryPlayLooping("hum", looped, out SfxLoopHandle loop) && player.StopLoop(loop))
+                if (player.TryPlayLooping("hum", looped, out SfxVoiceHandle loop) && player.Stop(loop))
                 {
                     ++started;
                 }
 
-                if (player.TryPlayDrivenLoop("strike", looped.WithPosition(null), out SfxLoopHandle driven) && player.RestartLoop(driven) && player.StopLoop(driven))
+                if (player.TryPlayDrivenLoop("strike", looped.WithPosition(null), out SfxVoiceHandle driven) && player.RestartLoop(driven) && player.Stop(driven))
                 {
                     ++started;
                 }
@@ -777,10 +777,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                 voices[0].Stop();
                 voices[1].Stop();
-                if (player.TryPlayLooping("hum", followed, out SfxLoopHandle loop) && player.TrySetLoopGain(loop, 0.5f))
+                if (player.TryPlayLooping("hum", followed, out SfxVoiceHandle loop) && player.TrySetVolume(loop, 0.5f))
                 {
                     player.Tick(0.01f);
-                    if (player.TrySetLoopPosition(loop, placed) && player.TryClearLoopPosition(loop) && player.StopLoop(loop))
+                    if (player.TrySetPosition(loop, placed) && player.TryClearLoopPosition(loop) && player.Stop(loop))
                     {
                         ++started;
                     }
@@ -820,12 +820,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 if (
                     player.TryPlay(tap, out SfxVoiceHandle first)
                     && player.TryPlay(tap, out SfxVoiceHandle second)
-                    && player.TryPlayLooping(hum, out SfxLoopHandle loop)
+                    && player.TryPlayLooping(hum, out SfxVoiceHandle loop)
                     && player.TryGetPlaybackTime(first, out _)
                     && player.TrySetPaused(first, true)
                     && player.TrySetPaused(first, false)
                     && player.Stop(first, 0.01f)
-                    && player.StopLoop(loop, 0.01f)
+                    && player.Stop(loop, 0.01f)
                     && player.IsPlaying(second)
                 )
                 {
@@ -948,10 +948,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     ++started;
                 }
 
-                if (player.TryPlayLooping(hum, appended.WithVariantIndex(null), out SfxLoopHandle loop))
+                if (player.TryPlayLooping(hum, appended.WithVariantIndex(null), out SfxVoiceHandle loop))
                 {
                     hosts[loop.voice].ProcessBuffer(block, channels);
-                    if (player.StopLoop(loop))
+                    if (player.Stop(loop))
                     {
                         ++started;
                     }
@@ -2021,11 +2021,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     ++started;
                 }
 
-                if (playPlayer.TryPlayLooping(loopCue, out SfxLoopHandle loop))
+                if (playPlayer.TryPlayLooping(loopCue, out SfxVoiceHandle loop))
                 {
                     ++started;
                     playHosts[loop.voice].ProcessBuffer(block, channelCount);
-                    _ = playPlayer.StopLoop(loop);
+                    _ = playPlayer.Stop(loop);
                 }
 
                 foreach (AudioSource voice in playVoices)

@@ -235,8 +235,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             const int Attempts = 100_000;
             const long Issued = (7L << 32) + 0x80000000L;
-            SfxVoiceHandle current = new(1, int.MinValue, 7);
-            SfxVoiceHandle stale = new(1, int.MinValue, 6);
+            SfxVoiceHandle current = new(1, Issued);
+            SfxVoiceHandle stale = new(1, Issued - (1L << 32));
             int resolved = 0;
             int refused = 0;
             void Seek()

@@ -98,9 +98,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue hum = Cue(made, loop: true, priority: SfxPriority.High);
             SfxPlayer player = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 2 }));
 
-            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle handle), Is.True);
+            Assert.That(player.TryPlayLooping(hum, out SfxVoiceHandle handle), Is.True);
             Assert.That(player.TryGetVoiceState(handle.voice, out SfxVoiceState state, out int lease), Is.True);
-            Assert.That(player.StopLoop(handle), Is.True);
+            Assert.That(player.Stop(handle), Is.True);
             Assert.That(state.isHeld, Is.True);
             Assert.That(state.priority, Is.EqualTo(SfxPriority.High));
             Assert.That(lease, Is.EqualTo(handle.lease), "the lease is the handle's loop lease");
@@ -118,11 +118,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DxAudioMixMonitorWindow monitor = made.Track(ScriptableObject.CreateInstance<DxAudioMixMonitorWindow>());
             monitor.SelectPlayers(player, null);
 
-            Assert.That(player.TryPlayLooping(hum, out SfxLoopHandle handle), Is.True);
+            Assert.That(player.TryPlayLooping(hum, out SfxVoiceHandle handle), Is.True);
             Assert.That(player.Play("missing"), Is.False);
             monitor.SamplePlayer();
             monitor.ToggleCapture();
-            Assert.That(player.StopLoop(handle), Is.True);
+            Assert.That(player.Stop(handle), Is.True);
             monitor.SamplePlayer();
 
             MixMonitorTimeline<AudioClip, MusicTrack> timeline = monitor.Timeline;
@@ -445,7 +445,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue hum = Cue(made, loop: true, priority: SfxPriority.High);
             SfxPlayer sfx = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 2 }));
-            Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle handle), Is.True);
+            Assert.That(sfx.TryPlayLooping(hum, out SfxVoiceHandle handle), Is.True);
             Assert.That(sfx.Play("missing"), Is.False);
 
             MusicPlayer music = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
@@ -458,7 +458,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             overlay.Sample();
 
             string text = overlay.Text;
-            Assert.That(sfx.StopLoop(handle), Is.True);
+            Assert.That(sfx.Stop(handle), Is.True);
             Assert.That(text, Does.Contain($"loop lease {handle.lease}"));
             Assert.That(text, Does.Contain("High"));
             Assert.That(text, Does.Contain("Dropped: 1 (NotPlayable 1)"));
@@ -472,7 +472,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using MadeObjects made = new();
             SfxCue hum = Cue(made, loop: true, priority: SfxPriority.High);
             SfxPlayer sfx = SfxPlayer(made, SfxLibrary.Create(new(hum) { VoiceCount = 2 }));
-            Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle handle), Is.True);
+            Assert.That(sfx.TryPlayLooping(hum, out SfxVoiceHandle handle), Is.True);
             MusicPlayer music = made.Track(new GameObject("music")).AddComponent<MusicPlayer>();
             AudioDiagnosticsOverlay overlay = Overlay(made, sfx, music);
 
@@ -492,7 +492,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             long enabledGrowth = HeapGrowth(overlay, samples: SampleCount);
             Assert.That(enabledGrowth, Is.GreaterThan(1_048_576L), $"the probe must see the enabled path allocate; {SampleCount} samples grew the heap by {enabledGrowth} bytes");
 
-            Assert.That(sfx.StopLoop(handle), Is.True);
+            Assert.That(sfx.Stop(handle), Is.True);
             overlay.Enabled = false;
             Assert.That(overlay.Text, Is.Empty);
         }

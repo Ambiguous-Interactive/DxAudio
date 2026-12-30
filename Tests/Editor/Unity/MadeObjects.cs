@@ -10,7 +10,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
     /// </summary>
     /// <remarks>
     /// One instance per test body keeps ownership visible and stops a failing test from leaking its objects into the
-    /// next one. Loop handles are not tracked: a test stops a loop through <c>SfxPlayer.StopLoop</c>.
+    /// next one. Loop handles are not tracked: a test stops a loop through <c>SfxPlayer.Stop</c>.
     /// </remarks>
     public sealed class MadeObjects : IDisposable
     {

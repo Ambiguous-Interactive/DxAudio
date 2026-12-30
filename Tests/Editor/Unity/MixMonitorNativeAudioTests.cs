@@ -109,7 +109,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Type windowType = typeof(DxAudioMixMonitorWindow);
             MethodInfo poll = windowType.GetMethod("SamplePlayerMeters", flags);
             MixMonitorPlayerMeter meter = (MixMonitorPlayerMeter)windowType.GetField("_sfxMeter", flags).GetValue(window);
-            Assert.That(sfx.TryPlayLooping(cue, out SfxLoopHandle loop), Is.True);
+            Assert.That(sfx.TryPlayLooping(cue, out SfxVoiceHandle loop), Is.True);
             AudioSource source = sfx.GetMonitorSource(0);
             float[] peaks = new float[3];
 
@@ -120,7 +120,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(meter.Left.Level, Is.GreaterThan(0.1f), "Hard-left mono signal.");
                 Assert.That(meter.Right.Level, Is.Zero, "Hard-left mono must not register on the right.");
                 float full = peaks[OutputPeak];
-                Assert.That(sfx.TrySetLoopGain(loop, 0.5f), Is.True);
+                Assert.That(sfx.TrySetVolume(loop, 0.5f), Is.True);
                 yield return RenderAndSample(window, poll, meter, peaks, layout.Channels);
                 float ratio = peaks[OutputPeak] / full;
                 Assert.That(ratio, Is.EqualTo(0.5f).Within(0.05f));
@@ -132,7 +132,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             finally
             {
-                sfx.StopLoop(loop);
+                sfx.Stop(loop);
             }
 
             yield return CheckDrivenLoop(made, sfx, layout.Channels);
@@ -170,7 +170,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioClip clip = made.Track(AudioClip.Create("Cycle", length, 1, rate, stream: false));
             Assert.That(clip.SetData(pcm, 0), Is.True);
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(new(clip) { StartTimeSeconds = 1f }) }) { Loop = true }));
-            Assert.That(sfx.TryPlayDrivenLoop(cue, out SfxLoopHandle loop), Is.True);
+            Assert.That(sfx.TryPlayDrivenLoop(cue, out SfxVoiceHandle loop), Is.True);
             try
             {
                 // At 30 frames per second each pass sounds for 30 frames. Restart before the first pass ends.
@@ -196,7 +196,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             finally
             {
-                _ = sfx.StopLoop(loop);
+                _ = sfx.Stop(loop);
             }
         }
 
@@ -375,28 +375,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(sfx.Stop(sought), Is.False, "it stays ended in the frames after");
             TestContext.Out.WriteLine($"Held loop output comes after a clip of {length} samples that read {atEnd} at its end and {source.timeSamples} in the next frame.");
 
-            Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle loop), Is.True);
-            SfxVoiceHandle play = loop.ToVoiceHandle();
-            yield return Render(15, play);
-            Assert.That(sfx.IsPlaying(play), Is.True, "a loop goes on past the end of its clip");
+            Assert.That(sfx.TryPlayLooping(hum, out SfxVoiceHandle loop), Is.True);
+            yield return Render(15, loop);
+            Assert.That(sfx.IsPlaying(loop), Is.True, "a loop goes on past the end of its clip");
             Assert.That(ends, Is.EqualTo(2));
             Assert.That(ended, Is.EqualTo(sought));
             float level = loudest;
-            Assert.That(sfx.TrySetPaused(play, true), Is.True, "a loop that sounds can pause");
+            Assert.That(sfx.TrySetPaused(loop, true), Is.True, "a loop that sounds can pause");
             yield return RenderFrames(1);
-            Assert.That(sfx.TryGetPlaybackTime(play, out float held), Is.True, "a paused loop has a time");
+            Assert.That(sfx.TryGetPlaybackTime(loop, out float held), Is.True, "a paused loop has a time");
             yield return RenderFrames(15);
             Assert.That(loudest, Is.LessThan(0.001f), "a paused loop is silent");
-            Assert.That(sfx.TryGetPlaybackTime(play, out float after), Is.True, "a paused loop keeps its time");
+            Assert.That(sfx.TryGetPlaybackTime(loop, out float after), Is.True, "a paused loop keeps its time");
             Assert.That(after, Is.EqualTo(held), "a pause holds the playhead");
-            Assert.That(sfx.TrySetPaused(play, false), Is.True, "a paused loop can go on");
-            yield return Render(3, play);
+            Assert.That(sfx.TrySetPaused(loop, false), Is.True, "a paused loop can go on");
+            yield return Render(3, loop);
             Assert.That(loudest, Is.GreaterThan(0.5f * level), "the loop goes on after the pause");
-            Assert.That(sfx.StopLoop(loop, 0.5f, MusicEase.Linear), Is.True);
-            yield return Render(45, play);
-            Assert.That(sfx.IsPlaying(play), Is.False, "the fade ends the loop");
+            Assert.That(sfx.Stop(loop, 0.5f, MusicEase.Linear), Is.True);
+            yield return Render(45, loop);
+            Assert.That(sfx.IsPlaying(loop), Is.False, "the fade ends the loop");
             Assert.That(ends, Is.EqualTo(3));
-            Assert.That(ended, Is.EqualTo(play));
+            Assert.That(ended, Is.EqualTo(loop));
             TestContext.Out.WriteLine($"Held loop output peak {level:F6} faded from {loudest:F6} to {last:F6} in its last audible frame.");
             Assert.That(loudest, Is.GreaterThan(0.5f * level), "the fade starts at the level of the loop");
             Assert.That(last, Is.LessThan(0.25f * level), "the source stops after the sound has faded, not at its full level");
@@ -413,7 +412,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(ends, Is.EqualTo(4), "and then it ends");
             Assert.That(ended, Is.EqualTo(waiting), "with its own report");
 
-            Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle silenced), Is.True);
+            Assert.That(sfx.TryPlayLooping(hum, out SfxVoiceHandle silenced), Is.True);
             yield return RenderFrames(3);
             Assert.That(loudest, Is.GreaterThan(0.5f * level));
             rig.SetActive(false);
@@ -422,9 +421,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(loudest, Is.LessThan(0.001f), "Unity does not start a loop again after its parent was inactive");
             Assert.That(sfx.HeldVoiceCount, Is.Zero, "the player does not hold that loop");
             Assert.That(ends, Is.EqualTo(5), "it reports the loop");
-            Assert.That(ended, Is.EqualTo(silenced.ToVoiceHandle()), "with its own handle");
+            Assert.That(ended, Is.EqualTo(silenced), "with its own handle");
 
-            Assert.That(sfx.TryPlayDrivenLoop(hum, out SfxLoopHandle driven), Is.True);
+            Assert.That(sfx.TryPlayDrivenLoop(hum, out SfxVoiceHandle driven), Is.True);
             yield return RenderFrames(3);
             Assert.That(loudest, Is.GreaterThan(0.5f * level));
             rig.SetActive(false);
@@ -435,10 +434,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             yield return RenderFrames(3);
             Assert.That(loudest, Is.GreaterThan(0.5f * level), "with its sound");
             Assert.That(ends, Is.EqualTo(5), "a driven loop goes on");
-            Assert.That(sfx.StopLoop(driven), Is.True);
+            Assert.That(sfx.Stop(driven), Is.True);
 
             source.GetComponent<AudioFilterHost>().enabled = false;
-            Assert.That(sfx.TryPlayLooping(hum, out SfxLoopHandle untold), Is.True);
+            Assert.That(sfx.TryPlayLooping(hum, out SfxVoiceHandle untold), Is.True);
             yield return RenderFrames(3);
             Assert.That(loudest, Is.GreaterThan(0.5f * level));
             rig.SetActive(false);
@@ -446,7 +445,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             yield return RenderFrames(2);
             Assert.That(sfx.HeldVoiceCount, Is.Zero, "a loop also ends when its host was disabled before");
             Assert.That(ends, Is.EqualTo(7));
-            Assert.That(ended, Is.EqualTo(untold.ToVoiceHandle()));
+            Assert.That(ended, Is.EqualTo(untold));
         }
 
         private static AudioClip CreateStereoTone(MadeObjects made)
@@ -549,7 +548,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(window.Follow, Is.True);
             Assert.That(window.Cursor, Is.Zero);
             Assert.That(window.Timeline.OccupiedVoiceCount(window.Cursor), Is.Zero);
-            Assert.That(sfx.TryPlayLooping(cue, out SfxLoopHandle loop), Is.True);
+            Assert.That(sfx.TryPlayLooping(cue, out SfxVoiceHandle loop), Is.True);
 
             try
             {
@@ -613,7 +612,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             finally
             {
-                sfx.StopLoop(loop);
+                sfx.Stop(loop);
             }
         }
 

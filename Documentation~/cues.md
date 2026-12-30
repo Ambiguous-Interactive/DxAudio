@@ -90,24 +90,24 @@ _sfx.Play("door/creak", new SfxPlayOptions { PitchScale = 0.8f, PanStereo = -0.5
 _sfx.Play(cue, SfxPlayOptions.Default.WithContext("wood/walk"));           // a take tagged wood/walk
 ```
 
-| Option               | Effect                                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------------------- |
-| `VolumeScale`        | Multiplies the take's level, limited to 0 through 1. A loop gain of one returns to it.                  |
-| `PitchScale`         | Multiplies the take's pitch. The scale is limited to 0.125 through 3, and Unity limits the result to 3. |
-| `Position`           | Places a positional cue, as `Play(cue, position)` does. A 2D cue ignores it.                            |
-| `PanStereo`          | Pans from -1 (left) to 1 (right). The next play on the voice starts at the centre.                      |
-| `LowPassHertz`       | Replaces the cue's drawn brightness with a cutoff from 500 to 20,000 Hz. Zero keeps it.                 |
-| `MixerGroupOverride` | Sends the play to this group in place of the cue's override and the library's group.                    |
-| `PriorityOverride`   | Claims and keeps the voice with this priority in place of the cue's.                                    |
-| `Context`            | Chooses a take tagged with this gameplay context. Empty chooses an untagged take, null any take.        |
-| `FollowTarget`       | Moves a positional cue with this transform on each update, in place of `Position`.                      |
-| `DelaySeconds`       | Starts the sound this many seconds later, as `AudioSource.PlayDelayed` does.                            |
-| `StartDspTime`       | Starts the sound at this `AudioSettings.dspTime`, as `AudioSource.PlayScheduled` does.                  |
-| `FadeInSeconds`      | Raises the level from silence over this many seconds, from when the sound starts.                       |
-| `FadeInEase`         | Shapes the fade-in. The default is `Linear`.                                                            |
-| `VariantIndex`       | Plays the take at this position in `SfxCue.Variants` in place of a drawn one.                           |
-| `Chain`, `ChainMode` | Replaces the cue's chain, adds a chain after it, or skips it. The default mode runs the cue's chain.    |
-| `Graph`, `GraphMode` | Replaces the cue's graph or skips it. The default mode runs the cue's graph.                            |
+| Option               | Effect                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `VolumeScale`        | Multiplies the take's level, limited to 0 through 1. `TrySetVolume` scales the result, so one returns to it. |
+| `PitchScale`         | Multiplies the take's pitch. The scale is limited to 0.125 through 3, and Unity limits the result to 3.      |
+| `Position`           | Places a positional cue, as `Play(cue, position)` does. A 2D cue ignores it.                                 |
+| `PanStereo`          | Pans from -1 (left) to 1 (right). The next play on the voice starts at the centre.                           |
+| `LowPassHertz`       | Replaces the cue's drawn brightness with a cutoff from 500 to 20,000 Hz. Zero keeps it.                      |
+| `MixerGroupOverride` | Sends the play to this group in place of the cue's override and the library's group.                         |
+| `PriorityOverride`   | Claims and keeps the voice with this priority in place of the cue's.                                         |
+| `Context`            | Chooses a take tagged with this gameplay context. Empty chooses an untagged take, null any take.             |
+| `FollowTarget`       | Moves a positional cue with this transform on each update, in place of `Position`.                           |
+| `DelaySeconds`       | Starts the sound this many seconds later, as `AudioSource.PlayDelayed` does.                                 |
+| `StartDspTime`       | Starts the sound at this `AudioSettings.dspTime`, as `AudioSource.PlayScheduled` does.                       |
+| `FadeInSeconds`      | Raises the level from silence over this many seconds, from when the sound starts.                            |
+| `FadeInEase`         | Shapes the fade-in. The default is `Linear`.                                                                 |
+| `VariantIndex`       | Plays the take at this position in `SfxCue.Variants` in place of a drawn one.                                |
+| `Chain`, `ChainMode` | Replaces the cue's chain, adds a chain after it, or skips it. The default mode runs the cue's chain.         |
+| `Graph`, `GraphMode` | Replaces the cue's graph or skips it. The default mode runs the cue's graph.                                 |
 
 `WithPitchSemitones` and `WithPitchCents` set `PitchScale` through `AudioPitchMath`. Each `With*` method
 returns a changed copy, so one template can serve many plays. NaN keeps the authored value. A positional
@@ -129,14 +129,14 @@ _sfx.Play(cue, new SfxPlayOptions { StartDspTime = AudioSettings.dspTime + 1.0 }
 A voice stops following when its target is destroyed, you set its position, or you clear a loop position.
 A delayed or scheduled play takes its voice at once, and the voice counts as busy while it waits.
 A fade-in starts with the sound and holds while the sound, the player or the listener is paused. `Volume` and
-`TrySetLoopGain` scale the rising level. `RestartLoop` starts a driven pass at once and keeps the fade where it
+`TrySetVolume` scale the rising level. `RestartLoop` starts a driven pass at once and keeps the fade where it
 is. Follows and fades move in `Update`, so they hold while the player is disabled, and `Update` does no work for
 a voice that does not follow or fade.
 
-### Move or seek a playing voice
+### Move, level or seek one play
 
-Use `TryPlay` with a cue or key, with or without `SfxPlayOptions`. Keep the returned `SfxVoiceHandle`.
-A failed play returns `false` and `SfxVoiceHandle.Invalid`. A one-shot can still lose its voice to a higher priority.
+Use `TryPlay` with a cue or key, with or without `SfxPlayOptions`. Keep the returned `SfxVoiceHandle`. A [loop](#loops) returns the same
+kind of handle. A failed play returns `false` and `SfxVoiceHandle.Invalid`. A one-shot can still lose its voice to a higher priority.
 
 <!-- snippet: unity statements SfxPlayer _sfx, SfxCue cue, Vector3 point, float elapsedSeconds -->
 
@@ -144,23 +144,28 @@ A failed play returns `false` and `SfxVoiceHandle.Invalid`. A one-shot can still
 if (_sfx.TryPlay(cue, out SfxVoiceHandle play))
 {
     _sfx.TrySetPosition(play, point);
+    _sfx.TrySetVolume(play, 0.5f);                             // half of the level it started with
     _sfx.TrySeekFromStart(play, elapsedSeconds);
 }
 ```
 
-`IsPlaying`, `TrySetPosition` and `TrySeekFromStart` return `false` before playback starts or between driven passes.
-A pause of the sound or the player also blocks these calls. Pausing the listener blocks them unless the cue sets `IgnoresListenerPause`.
-They also return `false` for an expired, stolen, stopped or foreign play. Muting keeps playback active.
-`TrySetPosition` takes a finite world position. A spatial cue keeps its distance range even if you start it flat.
-A 2D cue refuses the move.
+`TrySetPosition` and `TrySetVolume` work until the play ends: also during a pause, before a delayed start and between driven passes.
+They return `false` for an expired, stolen, stopped or foreign play, and for NaN or infinity.
+
+- **`TrySetPosition` takes world coordinates** and replaces a follow target. It uses the blend, distances and centering chosen at the
+  start, also for a spatial cue that started without a position. A 2D cue refuses the move.
+- **`TrySetVolume` scales the level at the start**, with the chosen take's trim and variation, from 0 to 1. One restores that level. Zero
+  is silent, and the playhead goes on. The player still applies its volume and mute, and a fade goes on.
+
+`IsPlaying` and `TrySeekFromStart` also return `false` before playback starts, between driven passes and while the sound or the player is
+paused. Pausing the listener blocks them unless the cue sets `IgnoresListenerPause`. Muting keeps playback active.
 
 Pass finite, nonnegative seconds since the play started. A seek adds that time at the current pitch to the take's start offset.
 It rounds to the nearest sample in the clip. It keeps the same take, gain, fade and rate limit.
 A seek to or past the end returns `true` and stops a one-shot. On a continuous loop, rounding past the last sample selects sample zero.
 
-For a loop, call `ToVoiceHandle()` on the original `SfxLoopHandle`. A handle rebuilt from its public fields returns `SfxVoiceHandle.Invalid`.
 A seek to or past the end of a driven pass keeps the loop held. Use `IsLoopHeld` to check the hold.
-After `RestartLoop` succeeds, keep the same voice handle and count time from the restart.
+After `RestartLoop` succeeds, keep the same handle and count time from the restart.
 
 ### Stop, pause and time one play
 
@@ -181,7 +186,7 @@ _sfx.StopAll(0.5f);                                            // everything, lo
 _sfx.Pitch = 0.5f;                                             // slow motion for new and active sounds
 ```
 
-Each stop takes an optional fade in seconds and an ease. `Stop` and `StopLoop` return `false` for a play that has ended.
+Each stop takes an optional fade in seconds and an ease. `Stop` returns `false` for a play that has ended.
 `StopCue` returns how many plays it stopped, and zero for an unknown key.
 
 - **A fade starts at the current level**, also in the middle of a fade-in. A second stop can end the fade sooner but not later,
@@ -247,8 +252,8 @@ public sealed class SpeechQueue : MonoBehaviour
 
 The player reports an end in its next `Update`, after it moves its fades, so a handler can play and stop sounds. An end that a
 handler causes is reported in the update after that. The report does not say why a sound ended, so a stop also starts the next
-line here. A line that can never play, such as an empty cue or a looping one, holds up this queue. Compare a loop with
-`SfxLoopHandle.ToVoiceHandle()`. A driven loop does not end between its passes.
+line here. A line that can never play, such as an empty cue or a looping one, holds up this queue. A driven loop does not end
+between its passes.
 
 An error in a handler is logged. It hides that end from the handlers after it, but not the other ends. A sound that ends just as
 the listener pauses is reported after the pause.
@@ -291,9 +296,9 @@ it twice, so warm that chain with `Warm(chain, 2 * _sfx.VoiceCount)`.
 ## Loops
 
 Set **Loop** on the cue. Use `TryPlayLooping` for continuous playback from sample zero. Use
-`TryPlayDrivenLoop` when each pass starts on a signal. Keep the handle until you call `StopLoop`, which
-can fade the loop out, as in `StopLoop(loop, 0.5f)`. The hold ends at once, so a loop that fades out does
-not count toward the limit.
+`TryPlayDrivenLoop` when each pass starts on a signal. Both return a `SfxVoiceHandle`, and every call for
+[one play](#move-level-or-seek-one-play) takes it. Keep the handle until you call `Stop`, which can fade the loop out, as in
+`Stop(loop, 0.5f)`. The hold ends at once, so a loop that fades out does not count toward the limit.
 Both take a cue or a library key, and an optional position or `SfxPlayOptions`. A driven loop keeps
 its options on each restart.
 Both count toward the library's **Looping Voice Limit** even when silent. A request beyond the limit
@@ -318,22 +323,22 @@ public sealed class MotorHum : MonoBehaviour
     [Range(0f, 1f)] public float throttle = 1f;
 
     private SfxPlayer _owner;
-    private SfxLoopHandle _loop;
+    private SfxVoiceHandle _loop;
 
     private void OnEnable()
     {
         _owner = player;
         if (_owner != null && _owner.TryPlayLooping(hum, transform.position, out _loop))
         {
-            _owner.TrySetLoopGain(_loop, throttle);
+            _owner.TrySetVolume(_loop, throttle);
         }
     }
 
     private void LateUpdate()
     {
-        if (_owner != null && _owner.TrySetLoopGain(_loop, throttle))
+        if (_owner != null && _owner.TrySetVolume(_loop, throttle))
         {
-            _owner.TrySetLoopPosition(_loop, transform.position);
+            _owner.TrySetPosition(_loop, transform.position);
         }
     }
 
@@ -341,31 +346,23 @@ public sealed class MotorHum : MonoBehaviour
     {
         if (_owner != null)
         {
-            _owner.StopLoop(_loop);
+            _owner.Stop(_loop);
         }
     }
 }
 ```
 
-`TrySetLoopGain` scales the original level, including the chosen take's trim and variation. Zero keeps the
-playhead moving. One restores that level. The player still applies volume and mute. Finite values clamp
-to the 0 to 1 range. Updates during a pause take effect when playback resumes.
-
-`TrySetLoopPosition` takes world coordinates. It uses the blend, distances and centering chosen when the
-loop started. You can place a spatial cue that started without a position. A 2D cue stays flat and the
-call returns `false`. Both methods reject NaN or infinity and leave the sound unchanged.
+`RestartLoop`, `IsLoopHeld` and `TryClearLoopPosition` are for loops only, and return `false` for a one-shot.
 
 Use `TryClearLoopPosition` to make a held spatial loop play flat. This removes its follow target and keeps
-the gain, fade and playhead. You can use the same handle to place the loop again, even between driven
-passes. The call returns `false` for a 2D cue or a handle that no longer holds the loop.
+the level, fade and playhead. `TrySetPosition` can place the loop again, even between driven passes.
 
 `IsLoopHeld` checks ownership through silence and pauses. When the source or clip disappears, the player
 releases the hold. A stopped loop's handle cannot update or stop its replacement. `StopAll` ends every
 voice and clears rate limits. It takes a fade too.
 
-Keep the complete handle the player returns. The public `voice` and `lease` fields still determine
-equality. Rebuilding a handle from those two numbers loses protection against a reused lease after the
-32-bit counter wraps. The handle grew from 8 to 12 bytes. Rebuild any native layouts that embed one.
+Keep the complete handle the player returns. Its public `voice` and `lease` fields help you find a play in a log, and
+do not make a handle.
 
 ### Follow an animation
 
@@ -384,7 +381,7 @@ public sealed class StampSound : MonoBehaviour
     public SfxCue strike;
 
     private SfxPlayer _owner;
-    private SfxLoopHandle _loop;
+    private SfxVoiceHandle _loop;
 
     public void Strike()
     {
@@ -404,7 +401,7 @@ public sealed class StampSound : MonoBehaviour
     {
         if (_owner != null)
         {
-            _owner.StopLoop(_loop);
+            _owner.Stop(_loop);
             _owner = null;
         }
     }
@@ -416,7 +413,7 @@ public sealed class StampSound : MonoBehaviour
 The first signal plays the chosen take once. Keep the same player until you release it. The next signal
 clears the previous pass's effect history and restarts at the same offset with the same pitch, level
 and placement. It can cut the first pass short. If the clip ends first, its voice
-stays reserved and silent. You can move the loop, change its gain or release it during that gap.
+stays reserved and silent. You can move the loop, change its volume or stop it during that gap.
 Use PCM when precise timing matters. Compressed clips can seek to nearby packet boundaries.
 
 `RestartLoop` returns `false` for a stale handle, a continuous loop, or a paused loop or player. It also skips
