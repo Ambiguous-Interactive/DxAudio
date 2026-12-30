@@ -106,7 +106,7 @@ float VoiceGainDb(AudioSource voice) {
 }
 ```
 
-- Read `AudioSource.volume` on the live voice. For SFX it includes the resolved cue and take level, loop gain,
+- Read `AudioSource.volume` on the live voice. For SFX it includes the resolved cue and take level, voice volume scale,
   player volume and Editor audition. Music combines track trim, fade, duck, player volume and Editor audition.
   Check `mute` separately. A muted voice reports silence as `-inf`.
 - The group term adds the selected (`TargetSnapshot`) snapshot's fader dB for the source's group and every ancestor. That

@@ -74,6 +74,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private static void AssertRejected(SfxPlayer player, SfxVoiceHandle handle)
         {
             Assert.That(player.IsLoopHeld(handle), Is.False);
+            Assert.That(player.RestartLoop(handle), Is.False);
+            Assert.That(player.TryClearLoopPosition(handle), Is.False);
             Assert.That(player.TrySetVolume(handle, 0f), Is.False);
             Assert.That(player.TrySetPosition(handle, Vector3.zero), Is.False);
             Assert.That(player.Stop(handle), Is.False);

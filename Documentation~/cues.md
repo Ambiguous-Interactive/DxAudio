@@ -90,24 +90,24 @@ _sfx.Play("door/creak", new SfxPlayOptions { PitchScale = 0.8f, PanStereo = -0.5
 _sfx.Play(cue, SfxPlayOptions.Default.WithContext("wood/walk"));           // a take tagged wood/walk
 ```
 
-| Option               | Effect                                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------------------- |
-| `VolumeScale`        | Multiplies the take's level, limited to 0 through 1. A loop gain of one returns to it.                  |
-| `PitchScale`         | Multiplies the take's pitch. The scale is limited to 0.125 through 3, and Unity limits the result to 3. |
-| `Position`           | Places a positional cue, as `Play(cue, position)` does. A 2D cue ignores it.                            |
-| `PanStereo`          | Pans from -1 (left) to 1 (right). The next play on the voice starts at the centre.                      |
-| `LowPassHertz`       | Replaces the cue's drawn brightness with a cutoff from 500 to 20,000 Hz. Zero keeps it.                 |
-| `MixerGroupOverride` | Sends the play to this group in place of the cue's override and the library's group.                    |
-| `PriorityOverride`   | Claims and keeps the voice with this priority in place of the cue's.                                    |
-| `Context`            | Chooses a take tagged with this gameplay context. Empty chooses an untagged take, null any take.        |
-| `FollowTarget`       | Moves a positional cue with this transform on each update, in place of `Position`.                      |
-| `DelaySeconds`       | Starts the sound this many seconds later, as `AudioSource.PlayDelayed` does.                            |
-| `StartDspTime`       | Starts the sound at this `AudioSettings.dspTime`, as `AudioSource.PlayScheduled` does.                  |
-| `FadeInSeconds`      | Raises the level from silence over this many seconds, from when the sound starts.                       |
-| `FadeInEase`         | Shapes the fade-in. The default is `Linear`.                                                            |
-| `VariantIndex`       | Plays the take at this position in `SfxCue.Variants` in place of a drawn one.                           |
-| `Chain`, `ChainMode` | Replaces the cue's chain, adds a chain after it, or skips it. The default mode runs the cue's chain.    |
-| `Graph`, `GraphMode` | Replaces the cue's graph or skips it. The default mode runs the cue's graph.                            |
+| Option               | Effect                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `VolumeScale`        | Multiplies the take's level, limited to 0 through 1. `TrySetVolume` scales the result, so one returns to it. |
+| `PitchScale`         | Multiplies the take's pitch. The scale is limited to 0.125 through 3, and Unity limits the result to 3.      |
+| `Position`           | Places a positional cue, as `Play(cue, position)` does. A 2D cue ignores it.                                 |
+| `PanStereo`          | Pans from -1 (left) to 1 (right). The next play on the voice starts at the centre.                           |
+| `LowPassHertz`       | Replaces the cue's drawn brightness with a cutoff from 500 to 20,000 Hz. Zero keeps it.                      |
+| `MixerGroupOverride` | Sends the play to this group in place of the cue's override and the library's group.                         |
+| `PriorityOverride`   | Claims and keeps the voice with this priority in place of the cue's.                                         |
+| `Context`            | Chooses a take tagged with this gameplay context. Empty chooses an untagged take, null any take.             |
+| `FollowTarget`       | Moves a positional cue with this transform on each update, in place of `Position`.                           |
+| `DelaySeconds`       | Starts the sound this many seconds later, as `AudioSource.PlayDelayed` does.                                 |
+| `StartDspTime`       | Starts the sound at this `AudioSettings.dspTime`, as `AudioSource.PlayScheduled` does.                       |
+| `FadeInSeconds`      | Raises the level from silence over this many seconds, from when the sound starts.                            |
+| `FadeInEase`         | Shapes the fade-in. The default is `Linear`.                                                                 |
+| `VariantIndex`       | Plays the take at this position in `SfxCue.Variants` in place of a drawn one.                                |
+| `Chain`, `ChainMode` | Replaces the cue's chain, adds a chain after it, or skips it. The default mode runs the cue's chain.         |
+| `Graph`, `GraphMode` | Replaces the cue's graph or skips it. The default mode runs the cue's graph.                                 |
 
 `WithPitchSemitones` and `WithPitchCents` set `PitchScale` through `AudioPitchMath`. Each `With*` method
 returns a changed copy, so one template can serve many plays. NaN keeps the authored value. A positional

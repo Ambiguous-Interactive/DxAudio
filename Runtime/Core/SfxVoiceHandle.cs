@@ -4,9 +4,9 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>Identifies one play of a loop or a one-shot on a pooled voice.</summary>
     /// <remarks>
-    /// A loop holds its voice until its handle stops it. A one-shot can still lose its voice to a cue of equal or higher priority.
-    /// Keep the handle the player returns: it works until the play ends, across driven restarts and through a fade-out. Equality also
-    /// checks the generation, so a reused lease identifies a different play.
+    /// A loop holds its voice until its handle stops it. A one-shot can still lose its voice to a higher priority, or to an equal one
+    /// while paused. Keep the handle the player returns: it works until the play ends, across driven restarts and through a fade-out.
+    /// Equality also checks the generation, so a reused lease identifies a different play.
     /// </remarks>
     public readonly struct SfxVoiceHandle : IEquatable<SfxVoiceHandle>
     {

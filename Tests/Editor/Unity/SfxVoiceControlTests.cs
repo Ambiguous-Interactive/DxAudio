@@ -179,6 +179,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(State(player, loop).isFadingOut, Is.False);
             Assert.That(player.Stop(loop), Is.False);
             Assert.That(player.Stop(next, 100f), Is.True);
+            Assert.That(player.TrySetVolume(next, 0.5f), Is.True, "a fading loop still takes volume changes");
+            AssertLevel(Voice(player, next), 0.5f, "the new volume applies to the fade");
+            Assert.That(player.TrySetPosition(next, Vector3.up), Is.True, "a fading loop still moves");
+            Assert.That((Voice(player, next).transform.position - Vector3.up).sqrMagnitude, Is.LessThan(Tolerance));
             Assert.That(player.Stop(next), Is.True, "a second stop ends the fade");
             Assert.That(Voice(player, next).isPlaying, Is.False);
             Assert.That(player.TryPlayLooping(hum, out next), Is.True);
@@ -202,7 +206,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.spatialBlend, Is.Zero);
 
             Assert.That(player.TrySetVolume(play, 0.5f), Is.True);
-            Assert.That(player.TrySetVolume(play, float.NaN), Is.False);
+            Assert.That(player.TrySetVolume(play, float.NaN) || player.TrySetVolume(play, float.PositiveInfinity) || player.TrySetVolume(play, float.NegativeInfinity), Is.False);
             player.Tick(Tick);
             AssertLevel(voice, 0.125f, "a volume scales the level of the play and its fade");
             player.Tick(Tick);
@@ -215,6 +219,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That((voice.transform.position - Vector3.right).sqrMagnitude, Is.LessThan(Tolerance));
             Assert.That(player.TrySetVolume(play, -1f), Is.True);
             Assert.That(player.TrySetPaused(play, false), Is.True);
+            Assert.That(player.TrySeekFromStart(play, 0.5f), Is.True);
+            int sample = voice.timeSamples;
+            Assert.That(player.IsLoopHeld(play) || player.RestartLoop(play) || player.TryClearLoopPosition(play), Is.False);
+            Assert.That(voice.spatialBlend, Is.EqualTo(1f), "loop-only calls do not clear a one-shot's placement");
+            Assert.That((voice.transform.position - Vector3.right).sqrMagnitude, Is.LessThan(Tolerance));
+            Assert.That(voice.timeSamples, Is.EqualTo(sample), "RestartLoop does not rewind a one-shot");
             AssertLevel(voice, 0f, "no level is silent");
             Assert.That(player.IsPlaying(play), Is.True, "and the play goes on");
             Assert.That(player.Stop(play, 2f * Tick, MusicEase.Linear), Is.True);

@@ -64,12 +64,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.TrySeekFromStart(handle, 1f), Is.False);
         }
 
-        private static void AssertSilentPlayCanMove(SfxPlayer player, SfxVoiceHandle handle, AudioSource voice)
+        private static void AssertSilentPlayCanMove(SfxPlayer player, SfxVoiceHandle handle, AudioSource voice, float baseVolume)
         {
             Assert.That(player.IsPlaying(handle), Is.False);
             Assert.That(player.TrySeekFromStart(handle, 1f), Is.False);
             Assert.That(player.TrySetPosition(handle, Vector3.up), Is.True);
             AssertAt(voice, Vector3.up, "a play that goes on moves in its silence");
+            Assert.That(player.TrySetVolume(handle, 0.25f), Is.True);
+            AssertLevel(voice, baseVolume * 0.25f, "a play that goes on changes level in its silence");
+            Assert.That(player.TrySetVolume(handle, 0.5f), Is.True);
+            AssertLevel(voice, baseVolume * 0.5f, "a later level change in silence takes effect");
         }
 
         [Test]
@@ -192,25 +196,27 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 foreach (SfxPlayOptions options in new[] { delayed, scheduled })
                 {
                     Assert.That(player.TryPlay(cue, options, out SfxVoiceHandle waiting), Is.True);
-                    AssertSilentPlayCanMove(player, waiting, OnlyVoice(player));
+                    AssertSilentPlayCanMove(player, waiting, OnlyVoice(player), CueVolume);
                     player.StopAll();
                 }
 
                 player.Paused = true;
                 Assert.That(player.TryPlay(cue, out SfxVoiceHandle held), Is.True);
-                AssertSilentPlayCanMove(player, held, OnlyVoice(player));
+                AssertSilentPlayCanMove(player, held, OnlyVoice(player), CueVolume);
                 player.Paused = false;
                 Assert.That(player.IsPlaying(held), Is.True);
                 AudioListener.pause = true;
                 Assert.That(player.IsPlaying(held), Is.EqualTo(ignoresListener));
                 Assert.That(player.TrySetPosition(held, Vector3.forward), Is.True);
+                Assert.That(player.TrySetVolume(held, 0.75f), Is.True);
+                AssertLevel(OnlyVoice(player), CueVolume * 0.75f, "a listener pause keeps volume changes");
                 Assert.That(player.TrySeekFromStart(held, 2f), Is.EqualTo(ignoresListener));
                 AudioListener.pause = false;
                 Assert.That(player.TrySeekFromStart(held, 4f), Is.True);
                 player.Paused = true;
                 AudioSource voice = OnlyVoice(player);
                 int sample = voice.timeSamples;
-                AssertSilentPlayCanMove(player, held, voice);
+                AssertSilentPlayCanMove(player, held, voice, CueVolume);
                 Assert.That(voice.timeSamples, Is.EqualTo(sample));
             }
             finally
@@ -317,7 +323,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(player.TrySetPosition(driven, Vector3.right), Is.True);
                 Assert.That(player.TrySetVolume(driven, 0.5f), Is.True);
                 Assert.That(player.TrySeekFromStart(driven, 19.5f), Is.True);
-                AssertSilentPlayCanMove(player, driven, voice);
+                AssertSilentPlayCanMove(player, driven, voice, 1f);
                 Assert.That(player.IsLoopHeld(driven), Is.True);
                 Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
                 Assert.That(player.TryPlayLooping(cue, out _), Is.False);

@@ -368,7 +368,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        // Reserve a zero generation for the public constructor and a zero lease for a free voice.
+        // Reserve a zero generation and a zero lease for SfxVoiceHandle.Invalid and a free voice.
         private static long NextLease()
         {
             long next = unchecked(_nextLease + 1);
@@ -588,9 +588,10 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Stops one play, or fades it out over <paramref name="fadeOutSeconds"/> first.</summary>
         /// <remarks>
-        /// The handle stays valid until the sound is silent. A second stop can end a fade sooner but not later. A sound that is paused or
-        /// waits for its start stops at once. A new cue takes the voice of a sound that fades out before any other busy voice. The fade
-        /// moves in the player's update, so it holds during a pause and while the player is disabled.
+        /// The handle stays valid until the sound is silent. For a loop, the hold ends at once, so a fading loop does not count toward
+        /// the loop limit. A second stop can end a fade sooner but not later. A sound that is paused or waits for its start stops at once.
+        /// A new cue takes the voice of a sound that fades out before any other busy voice. The fade moves in the player's update, so it
+        /// holds during a pause and while the player is disabled.
         /// </remarks>
         /// <returns>False for a play that has ended.</returns>
         public bool Stop(in SfxVoiceHandle handle, float fadeOutSeconds = 0f, MusicEase ease = MusicEase.OutSine)
@@ -1454,7 +1455,7 @@ namespace WallstopStudios.DxAudio
             active.offset = mode == PlaybackMode.Driven ? AudioClipStart.Clamped(play.Clip, play.Variant.StartTimeSeconds) : play.StartSeconds;
             voice.time = active.offset;
             active.origin = voice.timeSamples;
-            // Scale the limited take level, as a loop gain does, so a cue authored above one still gets quieter.
+            // Scale the limited take level, as TrySetVolume does, so a cue authored above one still gets quieter.
             float volumeScale = options.VolumeScale;
             float gain = AudioMath.Clamp01(play.Volume) * (float.IsNaN(volumeScale) ? 1f : AudioMath.Clamp01(volumeScale));
             active.gain = gain;

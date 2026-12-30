@@ -30,14 +30,14 @@ Play(cue)
 
 Rules:
 
-1. Keep the complete loop handle. Issued handles include the high bits of a sequence shared by the players.
-   Zero is reserved for a free voice. A reconstructed voice and lease pair loses the high bits.
+1. Keep the complete `SfxVoiceHandle` the player returns. Issued handles include the high bits of a sequence shared
+   by the players. Zero is reserved for `SfxVoiceHandle.Invalid` and a free voice.
 2. Never steal a held loop. A one-shot can replace a paused one-shot of equal priority. Among eligible
    voices, steal the least important first, then the oldest.
 3. Round-robin start spreads consecutive cues across the pool.
 4. A take is never repeated twice in a row while any other take exists.
-5. Keep warmed play and loop updates allocation-free. Scale the original take level before player and audition
-   volume. Keep the source and playhead when adjusting gain or placement.
+5. Keep warmed play and voice updates allocation-free. Scale the original take level before player and audition
+   volume. Keep the source and playhead when adjusting volume or placement.
 
 ## Music state machine
 
