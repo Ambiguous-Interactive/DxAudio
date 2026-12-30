@@ -1,6 +1,7 @@
 namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
+    using System.Collections.Generic;
     using System.Threading;
     using System.Threading.Tasks;
     using NUnit.Framework;
@@ -401,25 +402,491 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void ASlotWhoseShapeLostAnEffectPutsNothingBackRatherThanReachTheWrongEffect()
+        public void ASlotRestoresEveryShapeAfterAStageIsAppendedToOneShape()
         {
             DspChain[] shapes = { FilterChain(1), FilterChain(2) };
             PreparedChainSlot slot = new(shapes);
-            slot.NotePrepared();
+            slot.NotePrepared(6);
+            Assert.That(slot.TrySetParameter(0, "frequencyHz", 900f), Is.True);
+            Assert.That(slot.ChangedParameterCount, Is.EqualTo(1));
+
+            // Appending a stage to stereo only changes structure without invalidating the changed instances.
+            DspFilter appended = new() { FrequencyHz = 6_000f, Quality = 1.1f };
+            shapes[1].Add(appended);
+
+            slot.RestoreAuthoredParameters();
+
+            Assert.That(slot.ChangedParameterCount, Is.Zero);
+            foreach (DspChain chain in shapes)
+            {
+                Assert.That(chain.TryGetParameter(0, "frequencyHz", out float frequency), Is.True);
+                Assert.That(frequency, Is.EqualTo(2_000f), "every shape returns to the authored value");
+                Assert.That(chain.TryGetParameter(1, "frequencyHz", out float second), Is.True);
+                Assert.That(second, Is.EqualTo(4_000f));
+            }
+
+            Assert.That(appended.FrequencyHz, Is.EqualTo(6_000f), "the appended stage is untouched");
+
+            Action changeAndRestoreAfterAppend = () =>
+            {
+                _ = slot.TrySetParameter(0, "frequencyHz", 800f);
+                slot.RestoreAuthoredParameters();
+            };
+            for (int warm = 0; warm < 64; ++warm)
+            {
+                changeAndRestoreAfterAppend();
+            }
+
+            AllocationCounter.AssertNoAllocations(changeAndRestoreAfterAppend, 1_000, "a warmed slot changing and restoring after an append");
+
+            static DspChain FilterChain(int channels)
+            {
+                DspChain chain = new();
+                chain.Add(new DspFilter { FrequencyHz = 2_000f });
+                chain.Add(new DspFilter { FrequencyHz = 4_000f, Quality = 0.7f });
+                Assert.That(chain.TryPrepare(48_000, 256, channels), Is.True);
+                return chain;
+            }
+        }
+
+        [Test]
+        public void ASlotWhoseShapeLostAnEffectRestoresOtherShapesAndLeavesTheMovedEffectAlone()
+        {
+            DspChain[] shapes = { FilterChain(1), FilterChain(2) };
+            PreparedChainSlot slot = new(shapes);
+            slot.NotePrepared(6);
             Assert.That(slot.TrySetParameter(0, "frequencyHz", 900f), Is.True);
             Assert.That(slot.ChangedParameterCount, Is.EqualTo(1));
 
             Assert.That(shapes[1].Remove(shapes[1][0]), Is.True);
-            Assert.That(slot.TrySetParameter(1, "quality", 2f), Is.True, "a change still reaches every shape that has the effect");
-            Assert.That(slot.ChangedParameterCount, Is.EqualTo(1), "a change after the edit is not remembered");
+            Assert.That(slot.TrySetParameter(1, "quality", 2f), Is.True, "a change still reaches every shape that has index 1");
+            Assert.That(slot.ChangedParameterCount, Is.EqualTo(2), "the change on the remaining shape is remembered");
 
             slot.RestoreAuthoredParameters();
 
             Assert.That(slot.ChangedParameterCount, Is.Zero);
             Assert.That(shapes[1].TryGetParameter(0, "frequencyHz", out float moved), Is.True);
             Assert.That(moved, Is.EqualTo(4_000f), "the effect that moved to index 0 keeps its own value");
-            Assert.That(shapes[0].TryGetParameter(0, "frequencyHz", out float kept), Is.True);
-            Assert.That(kept, Is.EqualTo(900f), "nothing is written once an index can name another effect");
+            Assert.That(shapes[1].TryGetParameter(0, "quality", out float movedQuality), Is.True);
+            Assert.That(movedQuality, Is.EqualTo(0.7f).Within(1e-6f), "the moved effect is untouched");
+            Assert.That(shapes[0].TryGetParameter(0, "frequencyHz", out float restoredFrequency), Is.True);
+            Assert.That(restoredFrequency, Is.EqualTo(2_000f), "the unedited shape restores its changed effect instance");
+            Assert.That(shapes[0].TryGetParameter(1, "quality", out float restoredQuality), Is.True);
+            Assert.That(restoredQuality, Is.EqualTo(0.7f).Within(1e-6f), "the post-edit change on the unedited shape restores too");
+
+            static DspChain FilterChain(int channels)
+            {
+                DspChain chain = new();
+                chain.Add(new DspFilter { FrequencyHz = 2_000f });
+                chain.Add(new DspFilter { FrequencyHz = 4_000f, Quality = 0.7f });
+                Assert.That(chain.TryPrepare(48_000, 256, channels), Is.True);
+                return chain;
+            }
+        }
+
+        [Test]
+        public void ASlotRestoresAMovedEffectInstanceAndDivergedShapesIndependently()
+        {
+            DspChain[] shapes = { FilterChain(1), FilterChain(2) };
+            PreparedChainSlot slot = new(shapes);
+            slot.NotePrepared(6);
+
+            // Change stage 1 before removing stage 0 in stereo so stage 1 shifts to index 0.
+            Assert.That(slot.TrySetParameter(1, "frequencyHz", 1_100f), Is.True);
+            Assert.That(shapes[1].Remove(shapes[1][0]), Is.True);
+            // A follow-up change at index 0 now hits stage 0 in mono (2,000 Hz) and shifted stage 1 in stereo (already recorded at 4,000 Hz).
+            Assert.That(slot.TrySetParameter(0, "frequencyHz", 750f), Is.True);
+
+            slot.RestoreAuthoredParameters();
+
+            Assert.That(shapes[0].TryGetParameter(0, "frequencyHz", out float monoFirst), Is.True);
+            Assert.That(shapes[0].TryGetParameter(1, "frequencyHz", out float monoSecond), Is.True);
+            Assert.That(shapes[1].TryGetParameter(0, "frequencyHz", out float stereoShifted), Is.True);
+            Assert.That(monoFirst, Is.EqualTo(2_000f), "mono stage 0 returns to its own authored value");
+            Assert.That(monoSecond, Is.EqualTo(4_000f), "mono stage 1 returns to its own authored value");
+            Assert.That(stereoShifted, Is.EqualTo(4_000f), "stereo stage 1 restores to 4,000 Hz at its new index 0");
+
+            static DspChain FilterChain(int channels)
+            {
+                DspChain chain = new();
+                chain.Add(new DspFilter { FrequencyHz = 2_000f });
+                chain.Add(new DspFilter { FrequencyHz = 4_000f, Quality = 0.7f });
+                Assert.That(chain.TryPrepare(48_000, 256, channels), Is.True);
+                return chain;
+            }
+        }
+
+        [Test]
+        public void AGraphSlotRestoresChainNodeEffectsByInstanceAcrossAppendAndRemove()
+        {
+            (DspGraph mono, int monoBranch) = BranchGraph(1);
+            (DspGraph stereo, int stereoBranch) = BranchGraph(2);
+            PreparedGraphSlot slot = new(new[] { mono, stereo });
+            slot.NotePrepared(6);
+
+            Assert.That(slot.TrySetParameter(monoBranch, 0, "frequencyHz", 900f), Is.True);
+            Assert.That(stereo.TryGetChain(stereoBranch, out DspChain stereoChain), Is.True);
+            DspFilter extra = new() { FrequencyHz = 6_500f };
+            stereoChain.Add(extra);
+
+            slot.RestoreAuthoredParameters();
+
+            Assert.That(mono.TryGetChain(monoBranch, out DspChain monoChain), Is.True);
+            Assert.That(monoChain.TryGetParameter(0, "frequencyHz", out float monoAfterAppend), Is.True);
+            Assert.That(stereoChain.TryGetParameter(0, "frequencyHz", out float stereoAfterAppend), Is.True);
+            Assert.That(monoAfterAppend, Is.EqualTo(2_000f));
+            Assert.That(stereoAfterAppend, Is.EqualTo(2_000f));
+            Assert.That(extra.FrequencyHz, Is.EqualTo(6_500f));
+
+            // Now change effect 0 again, remove it from stereo only, and verify mono restores while stereo's moved effect stays.
+            Assert.That(slot.TrySetParameter(monoBranch, 0, "frequencyHz", 850f), Is.True);
+            Assert.That(stereoChain.Remove(stereoChain[0]), Is.True);
+
+            slot.RestoreAuthoredParameters();
+
+            Assert.That(monoChain.TryGetParameter(0, "frequencyHz", out float monoAfterRemove), Is.True);
+            Assert.That(stereoChain.TryGetParameter(0, "frequencyHz", out float stereoMoved), Is.True);
+            Assert.That(monoAfterRemove, Is.EqualTo(2_000f), "mono graph chain restores its effect instance");
+            Assert.That(stereoMoved, Is.EqualTo(4_000f), "stereo graph chain leaves the moved effect untouched");
+
+            static (DspGraph Graph, int BranchNode) BranchGraph(int channels)
+            {
+                DspGraph graph = new();
+                DspChain input = new();
+                DspChain branch = new();
+                branch.Add(new DspFilter { FrequencyHz = 2_000f });
+                branch.Add(new DspFilter { FrequencyHz = 4_000f });
+                DspChain output = new();
+                Assert.That(graph.TryAddNode(input, "in", out int inNode), Is.True);
+                Assert.That(graph.TryAddNode(branch, "branch", out int branchNode), Is.True);
+                Assert.That(graph.TryAddNode(output, "out", out int outNode), Is.True);
+                Assert.That(graph.TryAddEdge(inNode, branchNode), Is.True);
+                Assert.That(graph.TryAddEdge(branchNode, outNode), Is.True);
+                Assert.That(graph.TryPrepare(48_000, 256, channels, inNode, outNode), Is.True);
+                return (graph, branchNode);
+            }
+        }
+
+        [Test]
+        public void CopyLiveChangesToReplaysLiveValuesAndKeepsFreshAuthoredValuesForRestore()
+        {
+            // Chain slot carry-over across a channel layout change (stereo -> 5.1).
+            DspChain[] oldChains = { FilterChain(1), FilterChain(2) };
+            PreparedChainSlot oldSlot = new(oldChains);
+            oldSlot.NotePrepared(6);
+            Assert.That(oldSlot.TrySetParameter(0, "frequencyHz", 650f), Is.True);
+            Assert.That(oldSlot.TrySetParameter(1, "quality", 2.2f), Is.True);
+
+            DspChain[] newChains = { FilterChain(1), FilterChain(2), FilterChain(3), FilterChain(4), FilterChain(5), FilterChain(6) };
+            PreparedChainSlot newSlot = new(newChains);
+            newSlot.NotePrepared(6);
+            oldSlot.CopyLiveChangesTo(newSlot);
+
+            Assert.That(newSlot.ChangedParameterCount, Is.EqualTo(2));
+            foreach (DspChain chain in newChains)
+            {
+                Assert.That(chain.TryGetParameter(0, "frequencyHz", out float freq), Is.True);
+                Assert.That(chain.TryGetParameter(1, "quality", out float q), Is.True);
+                Assert.That(freq, Is.EqualTo(650f), "live cutoff survives rebuild in every new shape");
+                Assert.That(q, Is.EqualTo(2.2f).Within(1e-6f), "live quality survives rebuild in every new shape");
+            }
+
+            newSlot.RestoreAuthoredParameters();
+            foreach (DspChain chain in newChains)
+            {
+                Assert.That(chain.TryGetParameter(0, "frequencyHz", out float freq), Is.True);
+                Assert.That(chain.TryGetParameter(1, "quality", out float q), Is.True);
+                Assert.That(freq, Is.EqualTo(2_000f), "later restore still returns to authored cutoff");
+                Assert.That(q, Is.EqualTo(0.7f).Within(1e-6f), "later restore still returns to authored quality");
+            }
+
+            // Wired graph slot carry-over reads the live knob under the modulation wire.
+            (DspGraph oldMono, int branchNode) = WiredGraph(1);
+            (DspGraph oldStereo, _) = WiredGraph(2);
+            PreparedGraphSlot oldGraphSlot = new(new[] { oldMono, oldStereo });
+            oldGraphSlot.NotePrepared(6);
+
+            // Process a block so the clock wire overwrites frequencyHz (>= 3,000 Hz) while saving the authored knob (1,000 Hz).
+            oldMono.Process(new float[64], 0, 64, 1);
+            Assert.That(oldGraphSlot.TrySetParameter(branchNode, 0, "frequencyHz", 800f), Is.True);
+            // Process another block so the wire saves the live knob (800 Hz) and overwrites the effect to >= 3,000 Hz.
+            oldMono.Process(new float[64], 0, 64, 1);
+            Assert.That(oldMono.TryGetChain(branchNode, out DspChain oldBranch), Is.True);
+            Assert.That(oldBranch.TryGetParameter(0, "frequencyHz", out float modulated), Is.True);
+            Assert.That(modulated, Is.GreaterThanOrEqualTo(3_000f), "wire is actively driving the parameter");
+
+            (DspGraph newMono, _) = WiredGraph(1);
+            (DspGraph newStereo, _) = WiredGraph(2);
+            PreparedGraphSlot newGraphSlot = new(new[] { newMono, newStereo });
+            newGraphSlot.NotePrepared(6);
+            oldGraphSlot.CopyLiveChangesTo(newGraphSlot);
+
+            foreach (DspGraph graph in new[] { newMono, newStereo })
+            {
+                Assert.That(graph.TryGetChain(branchNode, out DspChain branch), Is.True);
+                Assert.That(branch.TryGetParameter(0, "frequencyHz", out float carried), Is.True);
+                Assert.That(carried, Is.EqualTo(800f).Within(1e-3f), "rebuild copies the live knob under the wire, not the wired sample");
+            }
+
+            newGraphSlot.RestoreAuthoredParameters();
+            foreach (DspGraph graph in new[] { newMono, newStereo })
+            {
+                Assert.That(graph.TryGetChain(branchNode, out DspChain branch), Is.True);
+                Assert.That(branch.TryGetParameter(0, "frequencyHz", out float restored), Is.True);
+                Assert.That(restored, Is.EqualTo(1_000f).Within(1e-3f), "later restore returns to the authored knob");
+            }
+
+            static DspChain FilterChain(int channels)
+            {
+                DspChain chain = new();
+                chain.Add(new DspFilter { FrequencyHz = 2_000f });
+                chain.Add(new DspFilter { FrequencyHz = 4_000f, Quality = 0.7f });
+                Assert.That(chain.TryPrepare(48_000, 256, channels), Is.True);
+                return chain;
+            }
+
+            static (DspGraph Graph, int BranchNode) WiredGraph(int channels)
+            {
+                DspGraph graph = new();
+                DspChain input = new();
+                DspClock clock = new();
+                DspChain branch = new();
+                branch.Add(new DspFilter { FrequencyHz = 1_000f });
+                DspChain output = new();
+                Assert.That(graph.TryAddNode(input, "in", out int inNode), Is.True);
+                Assert.That(graph.TryAddSource(clock, "clock", out int clockNode), Is.True);
+                Assert.That(graph.TryAddNode(branch, "branch", out int branchIndex), Is.True);
+                Assert.That(graph.TryAddNode(output, "out", out int outNode), Is.True);
+                Assert.That(graph.TryAddEdge(inNode, branchIndex), Is.True);
+                Assert.That(graph.TryAddModulationEdge(clockNode, branchIndex, "frequencyHz", 1f, 3_000f), Is.True);
+                Assert.That(graph.TryAddEdge(branchIndex, outNode), Is.True);
+                Assert.That(graph.TryPrepare(48_000, 256, channels, inNode, outNode), Is.True);
+                return (graph, branchIndex);
+            }
+        }
+
+        [TestCase(101)]
+        [TestCase(202)]
+        [TestCase(303)]
+        public void RandomizedEditsChangesRestoresAndRebuildsMatchReferenceModel(int seed)
+        {
+            Random random = new(seed);
+            const int Shapes = 3;
+            const int Steps = 180;
+
+            DspChain[] chains = BuildShapes(Shapes);
+            PreparedChainSlot slot = new(chains);
+            slot.NotePrepared(9);
+            Dictionary<(DspEffect Effect, string Key), float> authored = RecordAuthored(chains);
+            string[] keys = { "frequencyHz", "quality" };
+
+            for (int step = 0; step < Steps; ++step)
+            {
+                int action = random.Next(10);
+                if (action < 5)
+                {
+                    int maxCount = 0;
+                    foreach (DspChain chain in chains)
+                    {
+                        if (maxCount < chain.Count)
+                        {
+                            maxCount = chain.Count;
+                        }
+                    }
+
+                    if (0 < maxCount)
+                    {
+                        int effectIndex = random.Next(maxCount);
+                        string key = keys[random.Next(keys.Length)];
+                        float value = string.Equals(key, "frequencyHz", StringComparison.Ordinal) ? 200f + (random.Next(40) * 100f) : 0.5f + (random.Next(20) * 0.1f);
+                        _ = slot.TrySetParameter(effectIndex, key, value);
+                    }
+                }
+                else if (action == 5)
+                {
+                    int shape = random.Next(Shapes);
+                    if (chains[shape].Count < 5)
+                    {
+                        DspFilter added = new() { FrequencyHz = 1_500f + (step * 5f), Quality = 0.85f };
+                        chains[shape].Add(added);
+                        authored[(added, "frequencyHz")] = added.FrequencyHz;
+                        authored[(added, "quality")] = added.Quality;
+                    }
+                }
+                else if (action == 6)
+                {
+                    int shape = random.Next(Shapes);
+                    if (1 < chains[shape].Count)
+                    {
+                        int victim = random.Next(chains[shape].Count);
+                        _ = chains[shape].Remove(chains[shape][victim]);
+                    }
+                }
+                else if (action == 7)
+                {
+                    // Rebuild onto a fresh slot of another width, verify restore returns fresh authored values.
+                    int rebuiltWidth = 1 + random.Next(6);
+                    DspChain[] fresh = BuildShapes(rebuiltWidth);
+                    PreparedChainSlot rebuilt = new(fresh);
+                    rebuilt.NotePrepared(9);
+                    slot.CopyLiveChangesTo(rebuilt);
+                    rebuilt.RestoreAuthoredParameters();
+                    for (int s = 0; s < rebuiltWidth; ++s)
+                    {
+                        Assert.That(fresh[s].TryGetParameter(0, "frequencyHz", out float f0), Is.True);
+                        Assert.That(fresh[s].TryGetParameter(1, "frequencyHz", out float f1), Is.True);
+                        Assert.That(fresh[s].TryGetParameter(2, "quality", out float q2), Is.True);
+                        Assert.That(f0, Is.EqualTo(2_000f).Within(1e-4f));
+                        Assert.That(f1, Is.EqualTo(4_000f).Within(1e-4f));
+                        Assert.That(q2, Is.EqualTo(1.1f).Within(1e-4f));
+                    }
+                }
+                else
+                {
+                    slot.RestoreAuthoredParameters();
+                    Assert.That(slot.ChangedParameterCount, Is.Zero);
+                    for (int s = 0; s < Shapes; ++s)
+                    {
+                        DspChain chain = chains[s];
+                        for (int e = 0; e < chain.Count; ++e)
+                        {
+                            DspEffect effect = chain[e];
+                            foreach (string key in keys)
+                            {
+                                Assert.That(chain.TryGetParameter(e, key, out float actual), Is.True);
+                                Assert.That(authored.TryGetValue((effect, key), out float expected), Is.True);
+                                Assert.That(actual, Is.EqualTo(expected).Within(1e-4f), $"seed {seed} step {step} shape {s} effect {e} {key}");
+                            }
+                        }
+                    }
+
+                    // Reset shapes periodically so both edited and unedited cycles run.
+                    if (action == 9)
+                    {
+                        chains = BuildShapes(Shapes);
+                        slot = new PreparedChainSlot(chains);
+                        slot.NotePrepared(9);
+                        authored = RecordAuthored(chains);
+                    }
+                }
+            }
+
+            static DspChain[] BuildShapes(int count)
+            {
+                DspChain[] result = new DspChain[count];
+                for (int s = 0; s < count; ++s)
+                {
+                    DspChain chain = new();
+                    chain.Add(new DspFilter { FrequencyHz = 2_000f, Quality = 0.7f });
+                    chain.Add(new DspFilter { FrequencyHz = 4_000f, Quality = 0.9f });
+                    chain.Add(new DspFilter { FrequencyHz = 6_000f, Quality = 1.1f });
+                    Assert.That(chain.TryPrepare(48_000, 256, s + 1), Is.True);
+                    result[s] = chain;
+                }
+
+                return result;
+            }
+
+            static Dictionary<(DspEffect Effect, string Key), float> RecordAuthored(DspChain[] shapes)
+            {
+                Dictionary<(DspEffect Effect, string Key), float> map = new();
+                foreach (DspChain chain in shapes)
+                {
+                    foreach (DspEffect effect in chain)
+                    {
+                        Assert.That(effect.TryGetParameter("frequencyHz", out float freq), Is.True);
+                        Assert.That(effect.TryGetParameter("quality", out float qual), Is.True);
+                        map[(effect, "frequencyHz")] = freq;
+                        map[(effect, "quality")] = qual;
+                    }
+                }
+
+                return map;
+            }
+        }
+
+        [TestCase(2, 3, TestName = "Record memory per slot is measured for stereo 1-filter (3 params)")]
+        [TestCase(2, 6, TestName = "Record memory per slot is measured for stereo 2-filter (6 params)")]
+        [TestCase(6, 6, TestName = "Record memory per slot is measured for 5.1 2-filter (6 params)")]
+        public void RecordMemoryPerSlotIsMeasured(int shapes, int parameters)
+        {
+            DspChain[] chains = new DspChain[shapes];
+            for (int s = 0; s < shapes; ++s)
+            {
+                chains[s] = new DspChain();
+            }
+
+            // Warm JIT before measuring.
+            PreparedChainSlot warm = new(chains);
+            warm.NotePrepared(parameters);
+
+            long bytes = AllocationCounter.Count(
+                () =>
+                {
+                    PreparedChainSlot measured = new(chains);
+                    measured.NotePrepared(parameters);
+                    GC.KeepAlive(measured);
+                },
+                1
+            );
+            Assert.That(bytes, Is.GreaterThan(0L));
+            TestContext.Out.WriteLine($"DspPoolSlot record memory ({shapes} shapes x {parameters} params): {bytes} {AllocationCounter.Unit} total slot+record allocation.");
+
+            // First change after ReserveChanges must allocate 0 B (pre-sized _changed and _targets).
+            DspChain[] prepared = new DspChain[shapes];
+            for (int s = 0; s < shapes; ++s)
+            {
+                DspChain chain = new();
+                chain.Add(new DspFilter { FrequencyHz = 2_000f });
+                Assert.That(chain.TryPrepare(48_000, 256, s + 1), Is.True);
+                prepared[s] = chain;
+            }
+
+            PreparedChainSlot warmFirst = new(prepared);
+            warmFirst.NotePrepared(parameters);
+            _ = warmFirst.TrySetParameter(0, "frequencyHz", 900f);
+            warmFirst.RestoreAuthoredParameters();
+
+            PreparedChainSlot freshSlot = new(prepared);
+            freshSlot.NotePrepared(parameters);
+            long firstChangeBytes = AllocationCounter.Count(() => _ = freshSlot.TrySetParameter(0, "frequencyHz", 850f), 1);
+            Assert.That(firstChangeBytes, Is.Zero, "first live change after ReserveChanges allocates 0 B");
+        }
+
+        [Test]
+        public void ReadOnlyParameterRefusalRollsBackRecordedChangeAndDuplicateEditedAddressesDoNotOverwriteFirstInCopy()
+        {
+            // 1. Read-only parameter: TryGetParameter succeeds (finite), TrySetParameter returns false -> must roll back.
+            ThrowingLevel readOnly = new(0.5f) { RefuseSet = true };
+            DspChain readOnlyChain = new();
+            readOnlyChain.Add(readOnly);
+            Assert.That(readOnlyChain.TryPrepare(48_000, 256, 1), Is.True);
+            PreparedChainSlot readOnlySlot = new(new[] { readOnlyChain });
+            readOnlySlot.NotePrepared(2);
+            Assert.That(readOnlySlot.TrySetParameter(0, "level", 0.9f), Is.False);
+            Assert.That(readOnlySlot.ChangedParameterCount, Is.Zero, "refused write rolls back the recorded entry");
+
+            // 2. Edited slot with two entries sharing address (-1, 0, frequencyHz): first entry wins in CopyLiveChangesTo.
+            DspChain[] shapes = { FilterChain(1), FilterChain(2) };
+            PreparedChainSlot edited = new(shapes);
+            edited.NotePrepared(6);
+            // Remove effect 0 from stereo so stereo[0] is 4,000 Hz while mono[0] is 2,000 Hz.
+            Assert.That(shapes[1].Remove(shapes[1][0]), Is.True);
+            Assert.That(edited.TrySetParameter(0, "frequencyHz", 700f), Is.True);
+            // Diverge stereo[0]'s live value so we can tell which entry CopyLiveChangesTo kept.
+            Assert.That(shapes[1].TrySetParameter(0, "frequencyHz", 1_900f), Is.True);
+            Assert.That(edited.ChangedParameterCount, Is.EqualTo(2));
+
+            DspChain[] rebuiltShapes = { FilterChain(1), FilterChain(2) };
+            PreparedChainSlot rebuilt = new(rebuiltShapes);
+            rebuilt.NotePrepared(6);
+            edited.CopyLiveChangesTo(rebuilt);
+
+            foreach (DspChain chain in rebuiltShapes)
+            {
+                Assert.That(chain.TryGetParameter(0, "frequencyHz", out float carried), Is.True);
+                Assert.That(carried, Is.EqualTo(700f), "first recorded entry for an address wins in CopyLiveChangesTo");
+            }
 
             static DspChain FilterChain(int channels)
             {
@@ -492,6 +959,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private sealed class FakeSlot : DspPoolSlot
         {
             public int ResetCount { get; private set; }
+            protected override int ShapeCount => 0;
+
             public int ConcurrentUsers;
             public int OverlapDetected;
 
@@ -500,9 +969,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 ++ResetCount;
             }
 
-            protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
+            protected override object ResolveTarget(int shape, int node, int effect)
+            {
+                return null;
+            }
+
+            protected override bool TryReadShape(int shape, int node, int effect, string parameterKey, out float value)
             {
                 value = 0f;
+                return false;
+            }
+
+            protected override bool TryReadTarget(int shape, int node, int effect, object target, string parameterKey, out float value)
+            {
+                value = 0f;
+                return false;
+            }
+
+            protected override bool TryWriteTarget(int shape, int node, int effect, object target, string parameterKey, float value)
+            {
                 return false;
             }
 
@@ -519,6 +1004,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         private sealed class PreparedChainSlot : DspPoolSlot
         {
+            protected override int ShapeCount => _shapes.Length;
+
             private readonly DspChain[] _shapes;
 
             public PreparedChainSlot(DspChain[] shapes)
@@ -531,8 +1018,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 return SetEveryShape(-1, effectIndex, parameterKey, value);
             }
 
-            public void NotePrepared()
+            public void NotePrepared(int reserveParameters = 0)
             {
+                if (0 < reserveParameters)
+                {
+                    ReserveChanges(reserveParameters);
+                }
+
                 NoteStructure();
             }
 
@@ -544,15 +1036,58 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             }
 
-            protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
+            protected override object ResolveTarget(int shape, int node, int effect)
             {
-                if (_shapes[0].TryGetParameter(effect, parameterKey, out float authored) && AudioMath.IsFinite(authored))
+                if (shape < 0 || _shapes.Length <= shape || effect < 0)
+                {
+                    return null;
+                }
+
+                DspChain chain = _shapes[shape];
+                return effect < chain.Count ? chain[effect] : null;
+            }
+
+            protected override bool TryReadShape(int shape, int node, int effect, string parameterKey, out float value)
+            {
+                if (0 <= shape && shape < _shapes.Length && _shapes[shape].TryGetParameter(effect, parameterKey, out float authored) && AudioMath.IsFinite(authored))
                 {
                     value = authored;
                     return true;
                 }
 
                 value = 0f;
+                return false;
+            }
+
+            protected override bool TryReadTarget(int shape, int node, int effect, object target, string parameterKey, out float value)
+            {
+                if (0 <= shape && shape < _shapes.Length && target is DspEffect stage)
+                {
+                    DspChain chain = _shapes[shape];
+                    int slot = chain.FindSlot(stage, effect);
+                    if (0 <= slot && chain.TryGetParameter(slot, parameterKey, out float live) && AudioMath.IsFinite(live))
+                    {
+                        value = live;
+                        return true;
+                    }
+                }
+
+                value = 0f;
+                return false;
+            }
+
+            protected override bool TryWriteTarget(int shape, int node, int effect, object target, string parameterKey, float value)
+            {
+                if (0 <= shape && shape < _shapes.Length && target is DspEffect stage)
+                {
+                    DspChain chain = _shapes[shape];
+                    int slot = chain.FindSlot(stage, effect);
+                    if (0 <= slot)
+                    {
+                        return chain.TrySetParameter(slot, parameterKey, value);
+                    }
+                }
+
                 return false;
             }
 
@@ -582,10 +1117,183 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        private sealed class PreparedGraphSlot : DspPoolSlot
+        {
+            protected override int ShapeCount => _shapes.Length;
+
+            private readonly DspGraph[] _shapes;
+
+            public PreparedGraphSlot(DspGraph[] shapes)
+            {
+                _shapes = shapes;
+            }
+
+            private static bool TryReadKnob(DspGraph graph, int node, int effect, string parameterKey, out float value)
+            {
+                if (effect < 0 && graph.TryGetSource(node, out DspSource source) && source.TryGetParameter(parameterKey, out float sourceLive))
+                {
+                    float knob = graph.UnmodulatedValue(node, null, parameterKey, sourceLive) ?? sourceLive;
+                    if (AudioMath.IsFinite(knob))
+                    {
+                        value = knob;
+                        return true;
+                    }
+                }
+                else if (0 <= effect && graph.TryGetChain(node, out DspChain chain) && effect < chain.Count && chain.TryGetParameter(effect, parameterKey, out float chainLive))
+                {
+                    float knob = graph.UnmodulatedValue(node, chain[effect], parameterKey, chainLive) ?? chainLive;
+                    if (AudioMath.IsFinite(knob))
+                    {
+                        value = knob;
+                        return true;
+                    }
+                }
+
+                value = 0f;
+                return false;
+            }
+
+            public bool TrySetParameter(int node, int effectIndex, string parameterKey, float value)
+            {
+                return SetEveryShape(node, effectIndex, parameterKey, value);
+            }
+
+            public void NotePrepared(int reserveParameters = 0)
+            {
+                if (0 < reserveParameters)
+                {
+                    ReserveChanges(reserveParameters);
+                }
+
+                NoteStructure();
+            }
+
+            public override void Reset()
+            {
+                foreach (DspGraph graph in _shapes)
+                {
+                    graph.Reset();
+                }
+            }
+
+            protected override object ResolveTarget(int shape, int node, int effect)
+            {
+                if (shape < 0 || _shapes.Length <= shape)
+                {
+                    return null;
+                }
+
+                DspGraph graph = _shapes[shape];
+                if (effect < 0)
+                {
+                    return graph.TryGetSource(node, out DspSource source) ? source : null;
+                }
+
+                return graph.TryGetChain(node, out DspChain chain) && effect < chain.Count ? chain[effect] : null;
+            }
+
+            protected override bool TryReadShape(int shape, int node, int effect, string parameterKey, out float value)
+            {
+                if (0 <= shape && shape < _shapes.Length)
+                {
+                    return TryReadKnob(_shapes[shape], node, effect, parameterKey, out value);
+                }
+
+                value = 0f;
+                return false;
+            }
+
+            protected override bool TryReadTarget(int shape, int node, int effect, object target, string parameterKey, out float value)
+            {
+                if (0 <= shape && shape < _shapes.Length)
+                {
+                    DspGraph graph = _shapes[shape];
+                    if (target is DspSource source && graph.TryGetSource(node, out DspSource current) && ReferenceEquals(current, source))
+                    {
+                        return TryReadKnob(graph, node, -1, parameterKey, out value);
+                    }
+
+                    if (target is DspEffect stage && graph.TryGetChain(node, out DspChain chain))
+                    {
+                        int slot = chain.FindSlot(stage, effect);
+                        if (0 <= slot)
+                        {
+                            return TryReadKnob(graph, node, slot, parameterKey, out value);
+                        }
+                    }
+                }
+
+                value = 0f;
+                return false;
+            }
+
+            protected override bool TryWriteTarget(int shape, int node, int effect, object target, string parameterKey, float value)
+            {
+                if (0 <= shape && shape < _shapes.Length)
+                {
+                    DspGraph graph = _shapes[shape];
+                    if (target is DspSource source && graph.TryGetSource(node, out DspSource current) && ReferenceEquals(current, source))
+                    {
+                        return source.TrySetParameter(parameterKey, value);
+                    }
+
+                    if (target is DspEffect stage && graph.TryGetChain(node, out DspChain chain))
+                    {
+                        int slot = chain.FindSlot(stage, effect);
+                        if (0 <= slot)
+                        {
+                            return chain.TrySetParameter(slot, parameterKey, value);
+                        }
+                    }
+                }
+
+                return false;
+            }
+
+            protected override bool WriteEveryShape(int node, int effect, string parameterKey, float value)
+            {
+                bool updated = false;
+                foreach (DspGraph graph in _shapes)
+                {
+                    if (graph.TryGetSource(node, out DspSource source) && source.TrySetParameter(parameterKey, value))
+                    {
+                        updated = true;
+                    }
+                    else if (graph.TryGetChain(node, out DspChain chain) && chain.TrySetParameter(effect, parameterKey, value))
+                    {
+                        updated = true;
+                    }
+                }
+
+                return updated;
+            }
+
+            protected override long ReadStructure()
+            {
+                long graphs = 0L;
+                long chains = 0L;
+                foreach (DspGraph graph in _shapes)
+                {
+                    graphs += graph.StructureVersion;
+                    int nodes = graph.NodeCount;
+                    for (int node = 0; node < nodes; ++node)
+                    {
+                        if (graph.TryGetChain(node, out DspChain chain))
+                        {
+                            chains += chain.StructureVersion;
+                        }
+                    }
+                }
+
+                return (graphs << 32) ^ chains;
+            }
+        }
+
         private sealed class ThrowingLevel : DspEffect
         {
             public override string DisplayName => "Throwing level";
             public bool Throws { get; set; }
+            public bool RefuseSet { get; set; }
             public float Level { get; private set; }
 
             public ThrowingLevel(float level = 0.75f)
@@ -601,7 +1309,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             public override bool TrySetParameter(string parameterKey, float value)
             {
-                if (!string.Equals(parameterKey, "level", StringComparison.Ordinal))
+                if (RefuseSet || !string.Equals(parameterKey, "level", StringComparison.Ordinal))
                 {
                     return false;
                 }

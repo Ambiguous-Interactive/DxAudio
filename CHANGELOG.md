@@ -24,6 +24,9 @@ All notable changes to this package are documented here. The format follows [Kee
 - Release a loop from `TryPlayLooping` after the GameObject of its `SfxPlayer` was inactive, where it stayed silent and still counted toward the loop limit ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 - Hold the fade-in of a driven loop while the player is paused between two passes ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 - Reuse the effects of a sound that has ended when its clip starts at an offset or was moved with `TrySeekFromStart`, instead of preparing more of them ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
+- Restore live DSP parameter changes by effect instance across structural chain and graph edits instead of dropping restoration for every channel shape ([#488](https://github.com/Ambiguous-Interactive/DxAudio/issues/488)).
+- Preserve live DSP parameter changes across audio device configuration changes in every prepared shape while still restoring authored values on the next assignment ([#474](https://github.com/Ambiguous-Interactive/DxAudio/issues/474)).
+- Keep held continuous loops, paused voices and active `MusicPlayer` decks at their playheads after an audio configuration reset instead of leaving them silent ([#597](https://github.com/Ambiguous-Interactive/DxAudio/issues/597)).
 
 ## [0.9.0] - 2026-12-27
 

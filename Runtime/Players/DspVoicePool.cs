@@ -87,6 +87,22 @@ namespace WallstopStudios.DxAudio
             return held;
         }
 
+        private static TSlot[] HeldSlots<TSlot>(AudioFilterHost[] hosts, TSlot[] leases)
+            where TSlot : DspPoolSlot
+        {
+            int hostCount = hosts != null ? hosts.Length : 0;
+            TSlot[] held = hostCount == 0 ? Array.Empty<TSlot>() : new TSlot[hostCount];
+            for (int index = 0; index < hostCount; ++index)
+            {
+                if (hosts[index] != null && leases != null && index < leases.Length)
+                {
+                    held[index] = leases[index];
+                }
+            }
+
+            return held;
+        }
+
         /// <summary>Whether at least one prepared chain slot exists for <paramref name="asset" />.</summary>
         public bool IsPrepared(DspChainAsset asset)
         {
@@ -265,6 +281,9 @@ namespace WallstopStudios.DxAudio
             _graphs.CopySnapshot(graphBuckets);
 
             int hostCount = hosts != null ? hosts.Length : 0;
+            DspChainSlot[] previousChains = HeldSlots(hosts, voiceChainSlots);
+            DspChainSlot[] previousPlayChains = HeldSlots(hosts, voicePlayChainSlots);
+            DspGraphSlot[] previousGraphs = HeldSlots(hosts, voiceGraphSlots);
             DspChainAsset[] activeChains = HeldChains(hosts, voiceChainSlots);
             DspChainAsset[] activePlayChains = HeldChains(hosts, voicePlayChainSlots);
             DspGraphAsset[] activeGraphs = hostCount == 0 ? Array.Empty<DspGraphAsset>() : new DspGraphAsset[hostCount];
@@ -288,7 +307,20 @@ namespace WallstopStudios.DxAudio
             try
             {
                 _layout.Rebuild(() =>
-                    RebuildPass(chainBuckets, graphBuckets, hosts, activeChains, activePlayChains, activeGraphs, voiceChainSlots, voicePlayChainSlots, voiceGraphSlots)
+                    RebuildPass(
+                        chainBuckets,
+                        graphBuckets,
+                        hosts,
+                        previousChains,
+                        previousPlayChains,
+                        previousGraphs,
+                        activeChains,
+                        activePlayChains,
+                        activeGraphs,
+                        voiceChainSlots,
+                        voicePlayChainSlots,
+                        voiceGraphSlots
+                    )
                 );
             }
             catch
@@ -303,6 +335,9 @@ namespace WallstopStudios.DxAudio
             List<(DspChainAsset Key, int Count)> chainBuckets,
             List<(DspGraphAsset Key, int Count)> graphBuckets,
             AudioFilterHost[] hosts,
+            DspChainSlot[] previousChains,
+            DspChainSlot[] previousPlayChains,
+            DspGraphSlot[] previousGraphs,
             DspChainAsset[] activeChains,
             DspChainAsset[] activePlayChains,
             DspGraphAsset[] activeGraphs,
@@ -425,10 +460,16 @@ namespace WallstopStudios.DxAudio
                 AudioFilterHost host = hosts[index];
                 // A factory may have stopped a voice during rebuild; return any slot that voice no longer holds.
                 bool live = host != null;
+                DspChainSlot previousChain = index < previousChains.Length ? previousChains[index] : null;
+                DspChainSlot previousPlayChain = index < previousPlayChains.Length ? previousPlayChains[index] : null;
+                DspGraphSlot previousGraph = index < previousGraphs.Length ? previousGraphs[index] : null;
+                DspChainSlot currentChain = voiceChainSlots != null && index < voiceChainSlots.Length ? voiceChainSlots[index] : null;
+                DspChainSlot currentPlayChain = voicePlayChainSlots != null && index < voicePlayChainSlots.Length ? voicePlayChainSlots[index] : null;
+                DspGraphSlot currentGraph = voiceGraphSlots != null && index < voiceGraphSlots.Length ? voiceGraphSlots[index] : null;
                 DspChainSlot nextChain = KeepChain(voiceChainSlots, index, nextChains[index], live);
                 DspChainSlot nextPlayChain = KeepChain(voicePlayChainSlots, index, nextPlayChains[index], live);
                 DspGraphSlot nextGraph = nextGraphs[index];
-                bool keepGraph = live && voiceGraphSlots != null && index < voiceGraphSlots.Length && voiceGraphSlots[index] != null;
+                bool keepGraph = live && currentGraph != null;
                 if (!keepGraph && nextGraph != null)
                 {
                     _graphs.Return(nextGraph);
@@ -442,6 +483,39 @@ namespace WallstopStudios.DxAudio
 
                 if (live)
                 {
+                    if (
+                        nextChain != null
+                        && ReferenceEquals(currentChain, previousChain)
+                        && previousChain != null
+                        && previousChain.Asset != null
+                        && previousChain.Asset == nextChain.Asset
+                    )
+                    {
+                        previousChain.CopyLiveChangesTo(nextChain);
+                    }
+
+                    if (
+                        nextPlayChain != null
+                        && ReferenceEquals(currentPlayChain, previousPlayChain)
+                        && previousPlayChain != null
+                        && previousPlayChain.Asset != null
+                        && previousPlayChain.Asset == nextPlayChain.Asset
+                    )
+                    {
+                        previousPlayChain.CopyLiveChangesTo(nextPlayChain);
+                    }
+
+                    if (
+                        nextGraph != null
+                        && ReferenceEquals(currentGraph, previousGraph)
+                        && previousGraph != null
+                        && previousGraph.Asset != null
+                        && previousGraph.Asset == nextGraph.Asset
+                    )
+                    {
+                        previousGraph.CopyLiveChangesTo(nextGraph);
+                    }
+
                     host.ReplaceExternalSlots(nextChain, nextPlayChain, nextGraph);
                 }
             }

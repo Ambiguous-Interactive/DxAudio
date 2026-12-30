@@ -234,6 +234,14 @@ namespace WallstopStudios.DxAudio
         private readonly List<DspChainSlot> _busSlots = new();
         private readonly List<DspGraphSlot> _graphSlots = new();
         private DspChainSlot _warmedBus;
+        private DspChainSlot _rebuildingChain;
+        private DspChainSlot _rebuildingPlayChain;
+        private DspChainSlot _rebuildingBus;
+        private DspGraphSlot _rebuildingGraph;
+        private DspChainSlot _carryChain;
+        private DspChainSlot _carryPlayChain;
+        private DspChainSlot _carryBus;
+        private DspGraphSlot _carryGraph;
         private DspVoicePool _pool;
         private bool _externalChain;
         private bool _externalPlayChain;
@@ -375,8 +383,8 @@ namespace WallstopStudios.DxAudio
         /// <remarks>
         /// Every prepared block shape takes the value, so a narrower block sounds the same. The change lasts until the stage
         /// is next assigned, which a player does on every play, and then the authored value comes back. A change of audio
-        /// configuration, such as a new device, rebuilds the stage from its asset, which also ends the change. Main thread
-        /// only.
+        /// configuration, such as a new device, rebuilds the stage from its asset and carries the live change into every
+        /// new shape while keeping the authored value for the next assignment. Main thread only.
         /// </remarks>
         /// <returns><see langword="false" /> when no chain runs, no effect accepts the key, or the value is not finite.</returns>
         public bool TrySetChainParameter(string parameterKey, float value)
@@ -652,7 +660,10 @@ namespace WallstopStudios.DxAudio
             // A chain the game set on the host since the play started stays, and the player keeps its lease until the voice stops.
             if (_externalPlayChain)
             {
-                AttachExternalPlayChain(playChain);
+                _externalPlayChain = playChain != null;
+                _playChain = playChain?.Asset;
+                playChain?.RequestClear();
+                _ = Interlocked.Exchange(ref _runningPlayChain, playChain);
             }
 
             _externalGraph = graph != null;
@@ -799,6 +810,15 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
+            bool outer = !_layout.Rebuilding;
+            if (outer)
+            {
+                _rebuildingChain = _pool == null && !_externalChain ? Volatile.Read(ref _running) : null;
+                _rebuildingPlayChain = !_externalPlayChain ? Volatile.Read(ref _runningPlayChain) : null;
+                _rebuildingBus = Volatile.Read(ref _bus);
+                _rebuildingGraph = _pool == null && !_externalGraph ? Volatile.Read(ref _runningGraph) : null;
+            }
+
             try
             {
                 _layout.Rebuild(Rebuild);
@@ -830,6 +850,14 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
+                if (outer)
+                {
+                    _rebuildingChain = null;
+                    _rebuildingPlayChain = null;
+                    _rebuildingBus = null;
+                    _rebuildingGraph = null;
+                }
+
                 if (!_layout.Rebuilding && Volatile.Read(ref _cueLowPass) != null)
                 {
                     PrepareCueLowPass();
@@ -850,7 +878,15 @@ namespace WallstopStudios.DxAudio
                 _ = Interlocked.Exchange(ref _running, null);
                 if (!_chooseChain.Selecting)
                 {
-                    Chain = _chain;
+                    _carryChain = _rebuildingChain;
+                    try
+                    {
+                        Chain = _chain;
+                    }
+                    finally
+                    {
+                        _carryChain = null;
+                    }
                 }
             }
 
@@ -860,14 +896,30 @@ namespace WallstopStudios.DxAudio
                 _ = Interlocked.Exchange(ref _runningPlayChain, null);
                 if (!_choosePlayChain.Selecting)
                 {
-                    PlayChain = _playChain;
+                    _carryPlayChain = _rebuildingPlayChain;
+                    try
+                    {
+                        PlayChain = _playChain;
+                    }
+                    finally
+                    {
+                        _carryPlayChain = null;
+                    }
                 }
             }
 
             _ = Interlocked.Exchange(ref _bus, null);
             if (!_chooseBus.Selecting)
             {
-                BusChain = _busChain;
+                _carryBus = _rebuildingBus;
+                try
+                {
+                    BusChain = _busChain;
+                }
+                finally
+                {
+                    _carryBus = null;
+                }
             }
 
             if (_pool == null && !_externalGraph)
@@ -875,7 +927,15 @@ namespace WallstopStudios.DxAudio
                 _ = Interlocked.Exchange(ref _runningGraph, null);
                 if (!_chooseGraph.Selecting)
                 {
-                    Graph = _graph;
+                    _carryGraph = _rebuildingGraph;
+                    try
+                    {
+                        Graph = _graph;
+                    }
+                    finally
+                    {
+                        _carryGraph = null;
+                    }
                 }
             }
         }
@@ -914,7 +974,15 @@ namespace WallstopStudios.DxAudio
 
         private void SetChain(DspChainSlot prepared)
         {
-            prepared?.RestoreAuthoredParameters();
+            if (prepared != null)
+            {
+                prepared.RestoreAuthoredParameters();
+                if (_carryChain != null && _carryChain.Asset != null && _carryChain.Asset == prepared.Asset)
+                {
+                    _carryChain.CopyLiveChangesTo(prepared);
+                }
+            }
+
             _externalChain = false;
             _chain = prepared?.Asset;
             prepared?.RequestClear();
@@ -963,7 +1031,15 @@ namespace WallstopStudios.DxAudio
         private void SetPlayChain(DspChainSlot prepared)
         {
             // Unlike Chain, a play chain can change during a play, so the bus keeps its history.
-            prepared?.RestoreAuthoredParameters();
+            if (prepared != null)
+            {
+                prepared.RestoreAuthoredParameters();
+                if (_carryPlayChain != null && _carryPlayChain.Asset != null && _carryPlayChain.Asset == prepared.Asset)
+                {
+                    _carryPlayChain.CopyLiveChangesTo(prepared);
+                }
+            }
+
             _externalPlayChain = false;
             _playChain = prepared?.Asset;
             prepared?.RequestClear();
@@ -1033,7 +1109,15 @@ namespace WallstopStudios.DxAudio
 
         private void SetGraph(DspGraphSlot prepared)
         {
-            prepared?.RestoreAuthoredParameters();
+            if (prepared != null)
+            {
+                prepared.RestoreAuthoredParameters();
+                if (_carryGraph != null && _carryGraph.Asset != null && _carryGraph.Asset == prepared.Asset)
+                {
+                    _carryGraph.CopyLiveChangesTo(prepared);
+                }
+            }
+
             _externalGraph = false;
             _graph = prepared?.Asset;
             prepared?.RequestClear();
@@ -1042,7 +1126,15 @@ namespace WallstopStudios.DxAudio
 
         private void SetBus(DspChainSlot prepared)
         {
-            prepared?.RestoreAuthoredParameters();
+            if (prepared != null)
+            {
+                prepared.RestoreAuthoredParameters();
+                if (_carryBus != null && _carryBus.Asset != null && _carryBus.Asset == prepared.Asset)
+                {
+                    _carryBus.CopyLiveChangesTo(prepared);
+                }
+            }
+
             _busChain = prepared?.Asset;
             prepared?.RequestClear();
             _ = Interlocked.Exchange(ref _bus, prepared);

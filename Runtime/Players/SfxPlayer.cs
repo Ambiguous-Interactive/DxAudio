@@ -326,6 +326,22 @@ namespace WallstopStudios.DxAudio
         private Action<SfxLibrary> _libraryUnloadedHandler;
         private AudioSettings.AudioConfigurationChangeHandler _deviceChangedHandler;
 
+        private static int ClampSamples(AudioClip clip, int samples)
+        {
+            if (clip == null)
+            {
+                return 0;
+            }
+
+            int length = clip.samples;
+            if (length <= 0 || samples <= 0)
+            {
+                return 0;
+            }
+
+            return length <= samples ? length - 1 : samples;
+        }
+
         private static bool IsUsable(AudioSource source)
         {
             return source != null && source.isActiveAndEnabled;
@@ -849,6 +865,7 @@ namespace WallstopStudios.DxAudio
             {
                 voice.timeSamples = sample;
                 active.origin = continuous ? 0 : sample;
+                active.lastSamples = sample;
             }
             else if (active.mode == PlaybackMode.Driven)
             {
@@ -963,6 +980,7 @@ namespace WallstopStudios.DxAudio
             _hosts[index].WentInactive = false;
             voice.time = active.offset;
             active.origin = voice.timeSamples;
+            active.lastSamples = active.origin;
             active.startedAt = (float)Time.unscaledTimeAsDouble;
 #if UNITY_EDITOR
             _observedPlays[index].current = unchecked((int)NextLease());
@@ -1130,9 +1148,21 @@ namespace WallstopStudios.DxAudio
             for (int slot = _heldCount - 1; 0 <= slot; --slot)
             {
                 int index = _heldVoices[slot];
-                if (HasLostHold(index))
+                AudioSource source = _voices[index];
+                if (!IsUsable(source))
                 {
                     StopVoice(index);
+                    continue;
+                }
+
+                bool playing = source.isPlaying;
+                if (HasLostPlay(index, playing))
+                {
+                    StopVoice(index);
+                }
+                else if (playing && _plays[index].mode == PlaybackMode.Continuous)
+                {
+                    _plays[index].lastSamples = source.timeSamples;
                 }
             }
         }
@@ -1182,7 +1212,7 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Re-prepares every pooled and active DSP slot when the audio output device changes.</summary>
+        /// <summary>Re-prepares every pooled and active DSP slot and recovers voices stopped by an audio configuration reset.</summary>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
             bool nested = _preparing;
@@ -1201,6 +1231,11 @@ namespace WallstopStudios.DxAudio
                 {
                     _ = FinishSetup(selected);
                 }
+            }
+
+            if (!nested && ReferenceEquals(selected, _library))
+            {
+                RecoverVoicesAfterConfigurationChange();
             }
         }
 
@@ -1616,6 +1651,7 @@ namespace WallstopStudios.DxAudio
             active.offset = mode == PlaybackMode.Driven ? AudioClipStart.Clamped(play.Clip, play.Variant.StartTimeSeconds) : play.StartSeconds;
             voice.time = active.offset;
             active.origin = voice.timeSamples;
+            active.lastSamples = active.origin;
             // Scale the limited take level, as TrySetVolume does, so a cue authored above one still gets quieter.
             float volumeScale = options.VolumeScale;
             float gain = AudioMath.Clamp01(play.Volume) * (float.IsNaN(volumeScale) ? 1f : AudioMath.Clamp01(volumeScale));
@@ -2232,8 +2268,91 @@ namespace WallstopStudios.DxAudio
             else if (playing || (usable && active.issued != 0 && (!IsAtRest(voice, active) || IsHalted(voice, active))))
             {
                 // Unity can report a source as stopped while the listener or the application pauses it, so hold that one as well.
+                if (!active.paused)
+                {
+                    active.lastSamples = voice.timeSamples;
+                }
+
                 voice.Pause();
                 active.paused = true;
+            }
+        }
+
+        /// <summary>Restarts continuous loops and paused voices that Unity stopped during an audio configuration reset.</summary>
+        /// <remarks>
+        /// <see cref="AudioSettings.Reset"/> stops every active and paused source and zeros <c>timeSamples</c> before
+        /// invoking <c>OnAudioConfigurationChanged</c>. Sources that are still playing are left untouched.
+        /// </remarks>
+        private void RecoverVoicesAfterConfigurationChange()
+        {
+            double now = AudioSettings.dspTime;
+            int count = _voices.Length;
+            for (int index = 0; index < count; ++index)
+            {
+                ref VoicePlayback active = ref _plays[index];
+                if (active.issued == 0 || active.ending)
+                {
+                    continue;
+                }
+
+                AudioSource source = _voices[index];
+                if (!IsUsable(source))
+                {
+                    if (active.Held)
+                    {
+                        StopVoice(index);
+                    }
+
+                    continue;
+                }
+
+                if (source.isPlaying)
+                {
+                    continue;
+                }
+
+                AudioFilterHost host = index < _hosts.Length ? _hosts[index] : null;
+                if (host != null && host.WentInactive)
+                {
+                    continue;
+                }
+
+                if (active.clip == null || source.clip != active.clip || VoiceClip.HasLostSoundForSource(source, isPlaying: false))
+                {
+                    if (active.Held)
+                    {
+                        StopVoice(index);
+                    }
+
+                    continue;
+                }
+
+                bool continuous = active.mode == PlaybackMode.Continuous;
+                bool keepPaused = _paused || active.paused || active.pausedByCaller;
+                bool waitingFuture = 0d < active.startsAt && now < active.startsAt;
+                if (!continuous && !active.paused && !waitingFuture)
+                {
+                    continue;
+                }
+
+                int resumeSamples = ClampSamples(active.clip, active.lastSamples);
+                source.loop = continuous;
+                source.timeSamples = resumeSamples;
+                if (waitingFuture)
+                {
+                    source.PlayScheduled(active.startsAt);
+                }
+                else
+                {
+                    active.startsAt = 0d;
+                    source.Play();
+                }
+
+                if (keepPaused)
+                {
+                    source.Pause();
+                    active.paused = true;
+                }
             }
         }
 
@@ -2780,6 +2899,9 @@ namespace WallstopStudios.DxAudio
 
             // The last sample the player moved this source to: its start or a seek. Zero for a continuous loop, which wraps past it.
             public int origin;
+
+            // Last observed playhead sample for recovering continuous loops and paused voices after an audio configuration reset.
+            public int lastSamples;
 
             // The frame an immediate fade or ramp started in, which its first update skips.
             public int startFrame;

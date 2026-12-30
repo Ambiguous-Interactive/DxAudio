@@ -798,5 +798,51 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(restored1, Is.EqualTo(4_500f).Within(1e-3f), $"MixBus[1] default not restored at {channels}ch");
             }
         }
+
+        [Test]
+        public void AMixBusLiveParameterSurvivesDeviceChangeInEveryShapeAndRestoresAfterSwitchingChains()
+        {
+            using MadeObjects made = new();
+            DspChainAsset primary = Chain(
+                made,
+                made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 2_500f, Quality = 0.7f })),
+                made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 4_500f, Quality = 1.1f }))
+            );
+            DspChainAsset alternate = Chain(made, made.Track(DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 1_800f, Quality = 0.8f })));
+            AudioMixBus bus = Bus(made, primary);
+
+            Assert.That(bus.TrySetParameter(0, "frequencyHz", 750f), Is.True);
+            Assert.That(bus.TrySetParameter(1, "quality", 2.3f), Is.True);
+            DspChain before = bus.LiveChain;
+
+            bus.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(bus.LiveChain, Is.Not.SameAs(before), "a device change rebuilds the mix bus chain");
+
+            // A second device change keeps carrying the same live values.
+            DspChain afterFirst = bus.LiveChain;
+            bus.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(bus.LiveChain, Is.Not.SameAs(afterFirst));
+
+            int[] shapes = 2 <= bus.ChannelCount ? new[] { 1, 2 } : new[] { 1 };
+            foreach (int channels in shapes)
+            {
+                bus.ProcessBuffer(new float[64 * channels], channels);
+                Assert.That(bus.LiveChain.TryGetParameter(0, "frequencyHz", out float freq0), Is.True);
+                Assert.That(bus.LiveChain.TryGetParameter(1, "quality", out float quality1), Is.True);
+                Assert.That(freq0, Is.EqualTo(750f).Within(1e-3f), $"MixBus[0] frequency lost across rebuild at {channels}ch");
+                Assert.That(quality1, Is.EqualTo(2.3f).Within(1e-3f), $"MixBus[1] quality lost across rebuild at {channels}ch");
+            }
+
+            bus.Chain = alternate;
+            bus.Chain = primary;
+            foreach (int channels in shapes)
+            {
+                bus.ProcessBuffer(new float[64 * channels], channels);
+                Assert.That(bus.LiveChain.TryGetParameter(0, "frequencyHz", out float restored0), Is.True);
+                Assert.That(bus.LiveChain.TryGetParameter(1, "quality", out float restored1), Is.True);
+                Assert.That(restored0, Is.EqualTo(2_500f).Within(1e-3f), $"MixBus[0] authored frequency not restored after rebuild at {channels}ch");
+                Assert.That(restored1, Is.EqualTo(1.1f).Within(1e-3f), $"MixBus[1] authored quality not restored after rebuild at {channels}ch");
+            }
+        }
     }
 }
