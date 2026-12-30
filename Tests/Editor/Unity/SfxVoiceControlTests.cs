@@ -1919,6 +1919,60 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.StopAll();
         }
 
+        [Test]
+        public void ConfigurationResetRecoveredPausedOneShotEndsCleanlyAtRestAndScheduledStartUsesDspClock()
+        {
+            using MadeObjects made = new();
+            SfxCue shotCue = Cue(made, "tap", loop: false);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(shotCue) { VoiceCount = 2 }));
+
+            List<SfxVoiceHandle> ended = new();
+            player.VoiceStopped += (handle, _) => ended.Add(handle);
+
+            // 1. Paused one-shot recovered after reset updates origin to resumeSamples so finishing at that playhead retires it.
+            Assert.That(player.TryPlay(shotCue, out SfxVoiceHandle pausedShot), Is.True);
+            AudioSource pausedSource = Voice(player, pausedShot);
+            pausedSource.timeSamples = 12_000;
+            Assert.That(player.TrySetPaused(pausedShot, true), Is.True);
+
+            pausedSource.Stop();
+            pausedSource.timeSamples = 0;
+            player.OnAudioConfigurationChanged(deviceChanged: false);
+            Assert.That(pausedSource.isPlaying, Is.False);
+            Assert.That(pausedSource.timeSamples, Is.EqualTo(12_000));
+
+            Assert.That(player.TrySetPaused(pausedShot, false), Is.True);
+            Assert.That(pausedSource.isPlaying, Is.True);
+
+            // Simulate Unity finishing the one-shot and returning timeSamples to the resume position written before Play().
+            pausedSource.Stop();
+            pausedSource.timeSamples = 12_000;
+            player.Tick(Tick);
+            Assert.That(player.IsPlaying(pausedShot), Is.False, "recovered paused one-shot finishes cleanly when resting at its resume sample");
+            Assert.That(ended, Is.EqualTo(new[] { pausedShot }), "VoiceStopped fires once for the finished recovered one-shot");
+
+            // 2. Scheduled voice waiting while AudioListener.pause is true keeps its DSP-clock start time across reset.
+            bool savedPause = AudioListener.pause;
+            try
+            {
+                AudioListener.pause = true;
+                double scheduled = AudioSettings.dspTime + 5d;
+                Assert.That(player.TryPlay(shotCue, SfxPlayOptions.Default.WithStartDspTime(scheduled), out SfxVoiceHandle waiting), Is.True);
+                AudioSource waitingSource = Voice(player, waiting);
+                waitingSource.Stop();
+                waitingSource.timeSamples = 0;
+
+                player.OnAudioConfigurationChanged(deviceChanged: false);
+                Assert.That(waitingSource.isPlaying, Is.True, "scheduled voice stays scheduled across reset while listener is paused");
+                Assert.That(player.IsPlaying(waiting), Is.True);
+            }
+            finally
+            {
+                AudioListener.pause = savedPause;
+                player.StopAll();
+            }
+        }
+
         public enum PlayEnd
         {
             [Obsolete("Name how the play ends.", true)]

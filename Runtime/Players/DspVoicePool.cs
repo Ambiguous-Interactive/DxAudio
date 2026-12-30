@@ -450,6 +450,74 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
+            /*
+                Replay live parameter changes onto freshly built slots before mutating pool or host state. If a custom
+                effect parameter setter triggers another layout change, abort cleanly so AudioLayout.Rebuild retries
+                from the untouched live slots.
+            */
+            for (int index = 0; index < hostCount; ++index)
+            {
+                AudioFilterHost host = hosts[index];
+                if (host == null)
+                {
+                    continue;
+                }
+
+                DspChainSlot previousChain = index < previousChains.Length ? previousChains[index] : null;
+                DspChainSlot currentChain = voiceChainSlots != null && index < voiceChainSlots.Length ? voiceChainSlots[index] : null;
+                DspChainSlot nextChain = nextChains[index];
+                if (
+                    nextChain != null
+                    && ReferenceEquals(currentChain, previousChain)
+                    && previousChain != null
+                    && previousChain.Asset != null
+                    && previousChain.Asset == nextChain.Asset
+                )
+                {
+                    previousChain.CopyLiveChangesTo(nextChain);
+                    if (passVersion != _layout.Version)
+                    {
+                        return;
+                    }
+                }
+
+                DspChainSlot previousPlayChain = index < previousPlayChains.Length ? previousPlayChains[index] : null;
+                DspChainSlot currentPlayChain = voicePlayChainSlots != null && index < voicePlayChainSlots.Length ? voicePlayChainSlots[index] : null;
+                DspChainSlot nextPlayChain = nextPlayChains[index];
+                if (
+                    nextPlayChain != null
+                    && ReferenceEquals(currentPlayChain, previousPlayChain)
+                    && previousPlayChain != null
+                    && previousPlayChain.Asset != null
+                    && previousPlayChain.Asset == nextPlayChain.Asset
+                )
+                {
+                    previousPlayChain.CopyLiveChangesTo(nextPlayChain);
+                    if (passVersion != _layout.Version)
+                    {
+                        return;
+                    }
+                }
+
+                DspGraphSlot previousGraph = index < previousGraphs.Length ? previousGraphs[index] : null;
+                DspGraphSlot currentGraph = voiceGraphSlots != null && index < voiceGraphSlots.Length ? voiceGraphSlots[index] : null;
+                DspGraphSlot nextGraph = nextGraphs[index];
+                if (
+                    nextGraph != null
+                    && ReferenceEquals(currentGraph, previousGraph)
+                    && previousGraph != null
+                    && previousGraph.Asset != null
+                    && previousGraph.Asset == nextGraph.Asset
+                )
+                {
+                    previousGraph.CopyLiveChangesTo(nextGraph);
+                    if (passVersion != _layout.Version)
+                    {
+                        return;
+                    }
+                }
+            }
+
             _chains.Clear();
             _graphs.Clear();
             _chains = rebuiltChains;
@@ -460,18 +528,13 @@ namespace WallstopStudios.DxAudio
                 AudioFilterHost host = hosts[index];
                 // A factory may have stopped a voice during rebuild; return any slot that voice no longer holds.
                 bool live = host != null;
-                DspChainSlot previousChain = index < previousChains.Length ? previousChains[index] : null;
-                DspChainSlot previousPlayChain = index < previousPlayChains.Length ? previousPlayChains[index] : null;
-                DspGraphSlot previousGraph = index < previousGraphs.Length ? previousGraphs[index] : null;
-                DspChainSlot currentChain = voiceChainSlots != null && index < voiceChainSlots.Length ? voiceChainSlots[index] : null;
-                DspChainSlot currentPlayChain = voicePlayChainSlots != null && index < voicePlayChainSlots.Length ? voicePlayChainSlots[index] : null;
-                DspGraphSlot currentGraph = voiceGraphSlots != null && index < voiceGraphSlots.Length ? voiceGraphSlots[index] : null;
                 DspChainSlot nextChain = KeepChain(voiceChainSlots, index, nextChains[index], live);
                 DspChainSlot nextPlayChain = KeepChain(voicePlayChainSlots, index, nextPlayChains[index], live);
                 DspGraphSlot nextGraph = nextGraphs[index];
-                bool keepGraph = live && currentGraph != null;
+                bool keepGraph = live && voiceGraphSlots != null && index < voiceGraphSlots.Length && voiceGraphSlots[index] != null;
                 if (!keepGraph && nextGraph != null)
                 {
+                    nextGraph.RestoreAuthoredParameters();
                     _graphs.Return(nextGraph);
                     nextGraph = null;
                 }
@@ -483,39 +546,6 @@ namespace WallstopStudios.DxAudio
 
                 if (live)
                 {
-                    if (
-                        nextChain != null
-                        && ReferenceEquals(currentChain, previousChain)
-                        && previousChain != null
-                        && previousChain.Asset != null
-                        && previousChain.Asset == nextChain.Asset
-                    )
-                    {
-                        previousChain.CopyLiveChangesTo(nextChain);
-                    }
-
-                    if (
-                        nextPlayChain != null
-                        && ReferenceEquals(currentPlayChain, previousPlayChain)
-                        && previousPlayChain != null
-                        && previousPlayChain.Asset != null
-                        && previousPlayChain.Asset == nextPlayChain.Asset
-                    )
-                    {
-                        previousPlayChain.CopyLiveChangesTo(nextPlayChain);
-                    }
-
-                    if (
-                        nextGraph != null
-                        && ReferenceEquals(currentGraph, previousGraph)
-                        && previousGraph != null
-                        && previousGraph.Asset != null
-                        && previousGraph.Asset == nextGraph.Asset
-                    )
-                    {
-                        previousGraph.CopyLiveChangesTo(nextGraph);
-                    }
-
                     host.ReplaceExternalSlots(nextChain, nextPlayChain, nextGraph);
                 }
             }
@@ -562,6 +592,7 @@ namespace WallstopStudios.DxAudio
             bool held = live && leases != null && index < leases.Length && leases[index] != null;
             if (!held && next != null)
             {
+                next.RestoreAuthoredParameters();
                 _chains.Return(next);
                 next = null;
             }

@@ -1040,6 +1040,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(stoppedCount, Is.EqualTo(1));
         }
 
+        [Test]
+        public void ConfigurationResetIsolatesStoppedHandlerExceptionsSoOtherListenersStillRun()
+        {
+            using MadeObjects made = new();
+            MusicTrack theme = Track(made, "theme");
+            MusicPlayer player = Player(made, theme, fade: 0f);
+            player.Play(theme);
+            AudioSource deck = player.GetMonitorSource(0);
+            deck.Stop();
+            deck.clip = null;
+
+            player.Stopped += () => throw new InvalidOperationException("listener failure");
+            bool nextListenerRan = false;
+            AudioSettings.AudioConfigurationChangeHandler multicast = player.OnAudioConfigurationChanged;
+            multicast += _ => nextListenerRan = true;
+
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Exception, "InvalidOperationException: listener failure");
+            Assert.That(() => multicast(false), Throws.Nothing);
+            Assert.That(nextListenerRan, Is.True, "a throwing Stopped handler must not abort subsequent configuration-change listeners");
+            Assert.That(player.IsPlaying, Is.False);
+        }
+
         private sealed class Stage : DspEffectAsset
         {
             internal Action create;

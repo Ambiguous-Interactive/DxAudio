@@ -412,22 +412,17 @@ namespace WallstopStudios.DxAudio
             {
                 double startAt = startDspTime + delay;
                 voice.PlayScheduled(startAt);
-                double now = AudioSettings.dspTime;
-                double remaining = startAt - now;
                 // A time already past starts the sound now, so its fade counts from now.
-                active.startsAt = Math.Max(startAt, now);
-                active.startsAtUnscaled = 0d < remaining ? Time.unscaledTimeAsDouble + remaining : 0d;
+                active.startsAt = Math.Max(startAt, AudioSettings.dspTime);
             }
             else if (0f < delay)
             {
                 active.startsAt = AudioSettings.dspTime + delay;
-                active.startsAtUnscaled = Time.unscaledTimeAsDouble + delay;
                 voice.PlayDelayed(delay);
             }
             else
             {
                 active.startsAt = 0d;
-                active.startsAtUnscaled = 0d;
                 voice.Play();
             }
         }
@@ -994,7 +989,6 @@ namespace WallstopStudios.DxAudio
             // A restart sounds now, even when the first pass still waits, and a fade carries on from its level.
             voice.Play();
             active.startsAt = 0d;
-            active.startsAtUnscaled = 0d;
             return true;
         }
 
@@ -1175,7 +1169,6 @@ namespace WallstopStudios.DxAudio
                     if (!held.fading && !held.scaling && !held.pitching && 0d < held.startsAt && (currentSamples != held.origin || held.startsAt <= AudioSettings.dspTime))
                     {
                         held.startsAt = 0d;
-                        held.startsAtUnscaled = 0d;
                     }
                 }
             }
@@ -2296,7 +2289,6 @@ namespace WallstopStudios.DxAudio
         private void RecoverVoicesAfterConfigurationChange()
         {
             double now = AudioSettings.dspTime;
-            double unscaledNow = Time.unscaledTimeAsDouble;
             int count = _voices.Length;
             for (int index = 0; index < count; ++index)
             {
@@ -2340,7 +2332,8 @@ namespace WallstopStudios.DxAudio
 
                 bool continuous = active.mode == PlaybackMode.Continuous;
                 bool keepPaused = _paused || active.paused || active.pausedByCaller;
-                double remainingDelay = 0d < active.startsAtUnscaled ? active.startsAtUnscaled - unscaledNow : 0d;
+                // Measure remaining wait on the DSP clock, which pauses with AudioListener.pause and stays monotonic across resets.
+                double remainingDelay = 0d < active.startsAt ? active.startsAt - now : 0d;
                 bool waitingFuture = 0d < remainingDelay;
                 if (!continuous && !active.paused && !waitingFuture)
                 {
@@ -2350,6 +2343,12 @@ namespace WallstopStudios.DxAudio
                 int resumeSamples = ClampSamples(active.clip, active.lastSamples);
                 source.loop = continuous;
                 source.timeSamples = resumeSamples;
+                if (!continuous)
+                {
+                    // Unity returns a finished one-shot to the last sample written to timeSamples, so IsAtRest checks against origin.
+                    active.origin = resumeSamples;
+                }
+
                 if (waitingFuture)
                 {
                     double rescheduled = now + remainingDelay;
@@ -2359,7 +2358,6 @@ namespace WallstopStudios.DxAudio
                 else
                 {
                     active.startsAt = 0d;
-                    active.startsAtUnscaled = 0d;
                     source.Play();
                 }
 
@@ -2403,7 +2401,6 @@ namespace WallstopStudios.DxAudio
             active.fade = new MusicRamp(active.level, 0f, seconds, ease);
             active.startFrame = Time.frameCount;
             active.startsAt = 0d;
-            active.startsAtUnscaled = 0d;
             active.fading = true;
             Animate(ref active);
             return true;
@@ -2489,7 +2486,6 @@ namespace WallstopStudios.DxAudio
                 // Count only the part of this frame after the sound started.
                 advance = Math.Min(step, (float)(now - active.startsAt));
                 active.startsAt = 0d;
-                active.startsAtUnscaled = 0d;
                 startedNow = true;
             }
 
@@ -2920,7 +2916,6 @@ namespace WallstopStudios.DxAudio
             public MusicRamp scaleRamp;
             public MusicRamp pitchRamp;
             public double startsAt;
-            public double startsAtUnscaled;
 
             // The last sample the player moved this source to: its start or a seek. Zero for a continuous loop, which wraps past it.
             public int origin;

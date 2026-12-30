@@ -616,7 +616,14 @@ namespace WallstopStudios.DxAudio
 
             if (lostCurrent != null)
             {
-                Silence(lostCurrent);
+                try
+                {
+                    Silence(lostCurrent);
+                }
+                catch (Exception error)
+                {
+                    Debug.LogException(error, this);
+                }
             }
         }
 

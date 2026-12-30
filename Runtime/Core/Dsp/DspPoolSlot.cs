@@ -44,6 +44,13 @@ namespace WallstopStudios.DxAudio
 
         // Flat [entry * _shapeCount + shape] table of the exact DspEffect or DspSource instance recorded per shape.
         private object[] _targets = Array.Empty<object>();
+
+        // Prepare-time [stage * _shapeCount + shape] table so CopyLiveChangesTo maps shifted stages back to authored slots.
+        private object[] _authoredTargets = Array.Empty<object>();
+
+        // Optional [stage * 2] (node, effect) pairs for graphs; chains leave this empty and use (-1, stage).
+        private int[] _authoredAddresses = Array.Empty<int>();
+        private int _authoredStageCount;
         private int _shapeCount;
         private long _preparedStructure;
         private int _activeBlocks;
@@ -154,17 +161,48 @@ namespace WallstopStudios.DxAudio
 
             int count = _changed.Count;
             int shapes = _shapeCount;
+            if (ReadStructure() == _preparedStructure)
+            {
+                for (int index = 0; index < count; ++index)
+                {
+                    ParameterAddress address = _changed[index].Address;
+                    if (destination.IsChanged(in address))
+                    {
+                        continue;
+                    }
+
+                    if (TryReadLiveValue(index, address.Node, address.Effect, address.Key, shapes, out float live))
+                    {
+                        _ = destination.SetEveryShape(address.Node, address.Effect, address.Key, live);
+                    }
+                }
+
+                return;
+            }
+
+            // A structural edit may have shifted or added stages; map each surviving target back to its prepare-time slot.
             for (int index = 0; index < count; ++index)
             {
                 ParameterAddress address = _changed[index].Address;
-                if (destination.IsChanged(in address))
+                int row = index * shapes;
+                for (int shape = 0; shape < shapes; ++shape)
                 {
-                    continue;
-                }
+                    object target = _targets[row + shape];
+                    if (target == null || !TryFindAuthoredAddress(shape, target, out int authoredNode, out int authoredEffect))
+                    {
+                        continue;
+                    }
 
-                if (TryReadLiveValue(index, address.Node, address.Effect, address.Key, shapes, out float live))
-                {
-                    _ = destination.SetEveryShape(address.Node, address.Effect, address.Key, live);
+                    ParameterAddress authoredAddress = new(authoredNode, authoredEffect, address.Key);
+                    if (destination.IsChanged(in authoredAddress))
+                    {
+                        continue;
+                    }
+
+                    if (TryReadTarget(shape, address.Node, address.Effect, target, address.Key, out float live) && AudioMath.IsFinite(live))
+                    {
+                        _ = destination.SetEveryShape(authoredNode, authoredEffect, address.Key, live);
+                    }
                 }
             }
         }
@@ -227,6 +265,9 @@ namespace WallstopStudios.DxAudio
         protected void ForgetChanges()
         {
             ClearRecordedChanges();
+            _authoredTargets = Array.Empty<object>();
+            _authoredAddresses = Array.Empty<int>();
+            _authoredStageCount = 0;
             _shapeCount = 0;
         }
 
@@ -255,7 +296,71 @@ namespace WallstopStudios.DxAudio
         {
             _shapeCount = Math.Max(0, ShapeCount);
             _preparedStructure = ReadStructure();
+            CaptureAuthoredStages();
         }
+
+        /// <summary>Allocates prepare-time storage for <paramref name="stageCount" /> authored stages across all prepared shapes.</summary>
+        protected void BeginAuthoredStages(int stageCount, bool hasNodes)
+        {
+            int count = Math.Max(0, stageCount);
+            int shapes = _shapeCount;
+            _authoredStageCount = count;
+            if (count == 0 || shapes <= 0)
+            {
+                _authoredTargets = Array.Empty<object>();
+                _authoredAddresses = Array.Empty<int>();
+                return;
+            }
+
+            int totalTargets = count * shapes;
+            if (_authoredTargets.Length != totalTargets)
+            {
+                _authoredTargets = new object[totalTargets];
+            }
+            else
+            {
+                Array.Clear(_authoredTargets, 0, totalTargets);
+            }
+
+            if (hasNodes)
+            {
+                int addressLength = count * 2;
+                if (_authoredAddresses.Length != addressLength)
+                {
+                    _authoredAddresses = new int[addressLength];
+                }
+            }
+            else
+            {
+                _authoredAddresses = Array.Empty<int>();
+            }
+        }
+
+        /// <summary>Records the prepare-time target instances for authored stage <paramref name="stage" /> at (<paramref name="node" />, <paramref name="effect" />).</summary>
+        protected void RecordAuthoredStage(int stage, int node, int effect)
+        {
+            if (stage < 0 || _authoredStageCount <= stage || _shapeCount <= 0)
+            {
+                return;
+            }
+
+            if (0 < _authoredAddresses.Length)
+            {
+                int addressOffset = stage * 2;
+                _authoredAddresses[addressOffset] = node;
+                _authoredAddresses[addressOffset + 1] = effect;
+            }
+
+            int shapes = _shapeCount;
+            int row = stage * shapes;
+            for (int shape = 0; shape < shapes; ++shape)
+            {
+                _authoredTargets[row + shape] = ResolveTarget(shape, node, effect);
+            }
+        }
+
+        /// <summary>Captures the prepare-time stage instances and authored coordinates via <see cref="BeginAuthoredStages" /> and <see cref="RecordAuthoredStage" />.</summary>
+        protected abstract void CaptureAuthoredStages();
 
         /// <summary>Returns the effect or source instance currently at (<paramref name="node" />, <paramref name="effect" />) in <paramref name="shape" />, or null.</summary>
         protected abstract object ResolveTarget(int shape, int node, int effect);
@@ -338,6 +443,40 @@ namespace WallstopStudios.DxAudio
             }
 
             return added;
+        }
+
+        private bool TryFindAuthoredAddress(int shape, object target, out int node, out int effect)
+        {
+            int stages = _authoredStageCount;
+            int shapes = _shapeCount;
+            if (shape < 0 || shapes <= shape || stages <= 0)
+            {
+                node = -1;
+                effect = -1;
+                return false;
+            }
+
+            for (int stage = 0; stage < stages; ++stage)
+            {
+                if (ReferenceEquals(_authoredTargets[(stage * shapes) + shape], target))
+                {
+                    if (0 < _authoredAddresses.Length)
+                    {
+                        int offset = stage * 2;
+                        node = _authoredAddresses[offset];
+                        effect = _authoredAddresses[offset + 1];
+                        return true;
+                    }
+
+                    node = -1;
+                    effect = stage;
+                    return true;
+                }
+            }
+
+            node = -1;
+            effect = -1;
+            return false;
         }
 
         private bool TryReadLiveValue(int entryIndex, int node, int effect, string parameterKey, int shapes, out float value)

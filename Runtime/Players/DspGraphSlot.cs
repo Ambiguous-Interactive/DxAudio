@@ -274,6 +274,48 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        protected override void CaptureAuthoredStages()
+        {
+            if (_graphs.Length == 0 || !_graphs[0].IsPrepared)
+            {
+                BeginAuthoredStages(0, hasNodes: true);
+                return;
+            }
+
+            DspGraph template = _graphs[0];
+            int nodes = template.NodeCount;
+            int total = 0;
+            for (int node = 0; node < nodes; ++node)
+            {
+                if (template.TryGetSource(node, out _))
+                {
+                    ++total;
+                }
+                else if (template.TryGetChain(node, out DspChain chain))
+                {
+                    total += chain.Count;
+                }
+            }
+
+            BeginAuthoredStages(total, hasNodes: true);
+            int stage = 0;
+            for (int node = 0; node < nodes; ++node)
+            {
+                if (template.TryGetSource(node, out _))
+                {
+                    RecordAuthoredStage(stage++, node, -1);
+                }
+                else if (template.TryGetChain(node, out DspChain chain))
+                {
+                    int effects = chain.Count;
+                    for (int effect = 0; effect < effects; ++effect)
+                    {
+                        RecordAuthoredStage(stage++, node, effect);
+                    }
+                }
+            }
+        }
+
         protected override object ResolveTarget(int shape, int node, int effect)
         {
             if (shape < 0 || _graphs.Length <= shape)

@@ -805,56 +805,53 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        [TestCase(2, 3, TestName = "Record memory per slot is measured for stereo 1-filter (3 params)")]
-        [TestCase(2, 6, TestName = "Record memory per slot is measured for stereo 2-filter (6 params)")]
-        [TestCase(6, 6, TestName = "Record memory per slot is measured for 5.1 2-filter (6 params)")]
-        public void RecordMemoryPerSlotIsMeasured(int shapes, int parameters)
+        [TestCase(2, 1, 3, TestName = "Record memory per slot is measured for stereo 1-filter (3 params)")]
+        [TestCase(2, 2, 6, TestName = "Record memory per slot is measured for stereo 2-filter (6 params)")]
+        [TestCase(6, 2, 6, TestName = "Record memory per slot is measured for 5.1 2-filter (6 params)")]
+        public void RecordMemoryPerSlotIsMeasured(int shapes, int stages, int parameters)
         {
-            DspChain[] chains = new DspChain[shapes];
-            for (int s = 0; s < shapes; ++s)
-            {
-                chains[s] = new DspChain();
-            }
-
-            // Warm JIT before measuring.
-            PreparedChainSlot warm = new(chains);
-            warm.NotePrepared(parameters);
-
-            long bytes = AllocationCounter.Count(
-                () =>
-                {
-                    PreparedChainSlot measured = new(chains);
-                    measured.NotePrepared(parameters);
-                    GC.KeepAlive(measured);
-                },
-                1
-            );
-            Assert.That(bytes, Is.GreaterThan(0L));
-            TestContext.Out.WriteLine($"DspPoolSlot record memory ({shapes} shapes x {parameters} params): {bytes} {AllocationCounter.Unit} total slot+record allocation.");
-
-            // First change after ReserveChanges must allocate 0 B (pre-sized _changed and _targets).
             DspChain[] prepared = new DspChain[shapes];
             for (int s = 0; s < shapes; ++s)
             {
                 DspChain chain = new();
-                chain.Add(new DspFilter { FrequencyHz = 2_000f });
+                for (int stage = 0; stage < stages; ++stage)
+                {
+                    chain.Add(new DspFilter { FrequencyHz = 2_000f + (stage * 1_000f) });
+                }
+
                 Assert.That(chain.TryPrepare(48_000, 256, s + 1), Is.True);
                 prepared[s] = chain;
             }
 
-            PreparedChainSlot warmFirst = new(prepared);
-            warmFirst.NotePrepared(parameters);
-            _ = warmFirst.TrySetParameter(0, "frequencyHz", 900f);
-            warmFirst.RestoreAuthoredParameters();
+            // Warm JIT before measuring.
+            Action allocate = () =>
+            {
+                PreparedChainSlot measured = new(prepared);
+                measured.NotePrepared(parameters);
+                GC.KeepAlive(measured);
+            };
+            allocate();
 
-            PreparedChainSlot freshSlot = new(prepared);
-            freshSlot.NotePrepared(parameters);
-            long firstChangeBytes = AllocationCounter.Count(() => _ = freshSlot.TrySetParameter(0, "frequencyHz", 850f), 1);
-            Assert.That(firstChangeBytes, Is.Zero, "first live change after ReserveChanges allocates 0 B");
+            long bytes = AllocationCounter.Count(allocate, 1);
+            Assert.That(bytes, Is.GreaterThan(0L));
+            TestContext.Out.WriteLine(
+                $"DspPoolSlot record memory ({shapes} shapes x {stages} stages x {parameters} params): {bytes} {AllocationCounter.Unit} total slot+record allocation."
+            );
+
+            // First change after ReserveChanges must allocate 0 B (pre-sized _changed and _targets).
+            PreparedChainSlot activeSlot = new(prepared);
+            activeSlot.NotePrepared(parameters);
+            Action setFirst = () => _ = activeSlot.TrySetParameter(0, "frequencyHz", 850f);
+            setFirst();
+            activeSlot.RestoreAuthoredParameters();
+
+            activeSlot = new PreparedChainSlot(prepared);
+            activeSlot.NotePrepared(parameters);
+            AllocationCounter.AssertNoAllocations(setFirst, 1, "first live change after ReserveChanges");
         }
 
         [Test]
-        public void ReadOnlyParameterRefusalRollsBackRecordedChangeAndDuplicateEditedAddressesDoNotOverwriteFirstInCopy()
+        public void ReadOnlyParameterRefusalRollsBackRecordedChangeAndEditedCopyMapsShiftedAndDuplicateEntries()
         {
             // 1. Read-only parameter: TryGetParameter succeeds (finite), TrySetParameter returns false -> must roll back.
             ThrowingLevel readOnly = new(0.5f) { RefuseSet = true };
@@ -866,14 +863,46 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(readOnlySlot.TrySetParameter(0, "level", 0.9f), Is.False);
             Assert.That(readOnlySlot.ChangedParameterCount, Is.Zero, "refused write rolls back the recorded entry");
 
-            // 2. Edited slot with two entries sharing address (-1, 0, frequencyHz): first entry wins in CopyLiveChangesTo.
+            /*
+                2. Structural edit removing stage 0 from both shapes shifts authored stage 1 into index 0.
+                CopyLiveChangesTo maps that shifted instance back to authored stage 1 and leaves rebuilt stage 0
+                untouched, while skipping runtime-added stages that have no authored counterpart.
+            */
+            DspChain[] shiftedShapes = { FilterChain(1), FilterChain(2) };
+            PreparedChainSlot shifted = new(shiftedShapes);
+            shifted.NotePrepared(6);
+            for (int shape = 0; shape < shiftedShapes.Length; ++shape)
+            {
+                DspChain chain = shiftedShapes[shape];
+                Assert.That(chain.Remove(chain[0]), Is.True);
+                chain.Add(new DspFilter { FrequencyHz = 6_000f });
+                Assert.That(chain.TryPrepare(48_000, 256, shape + 1), Is.True);
+            }
+
+            Assert.That(shifted.TrySetParameter(0, "frequencyHz", 700f), Is.True, "changes shifted authored stage 1");
+            Assert.That(shifted.TrySetParameter(1, "frequencyHz", 950f), Is.True, "changes runtime-added stage");
+
+            DspChain[] rebuiltShiftedShapes = { FilterChain(1), FilterChain(2) };
+            PreparedChainSlot rebuiltShifted = new(rebuiltShiftedShapes);
+            rebuiltShifted.NotePrepared(6);
+            shifted.CopyLiveChangesTo(rebuiltShifted);
+
+            foreach (DspChain chain in rebuiltShiftedShapes)
+            {
+                Assert.That(chain.TryGetParameter(0, "frequencyHz", out float stage0), Is.True);
+                Assert.That(stage0, Is.EqualTo(2_000f), "authored stage 0 stays untouched when only shifted stage 1 changed");
+                Assert.That(chain.TryGetParameter(1, "frequencyHz", out float stage1), Is.True);
+                Assert.That(stage1, Is.EqualTo(700f), "shifted authored stage 1 carries to rebuilt stage 1, not stage 0 or runtime-added value");
+            }
+
+            // 3. Edited slot with two entries targeting the same authored stage 0: first entry wins in CopyLiveChangesTo.
             DspChain[] shapes = { FilterChain(1), FilterChain(2) };
             PreparedChainSlot edited = new(shapes);
             edited.NotePrepared(6);
-            // Remove effect 0 from stereo so stereo[0] is 4,000 Hz while mono[0] is 2,000 Hz.
-            Assert.That(shapes[1].Remove(shapes[1][0]), Is.True);
+            // Append an extra stage to stereo so ReadStructure() != _preparedStructure while both shapes still hold authored stage 0.
+            shapes[1].Add(new DspFilter { FrequencyHz = 8_000f });
+            Assert.That(shapes[1].TrySetParameter(0, "frequencyHz", 2_500f), Is.True);
             Assert.That(edited.TrySetParameter(0, "frequencyHz", 700f), Is.True);
-            // Diverge stereo[0]'s live value so we can tell which entry CopyLiveChangesTo kept.
             Assert.That(shapes[1].TrySetParameter(0, "frequencyHz", 1_900f), Is.True);
             Assert.That(edited.ChangedParameterCount, Is.EqualTo(2));
 
@@ -885,10 +914,36 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             foreach (DspChain chain in rebuiltShapes)
             {
                 Assert.That(chain.TryGetParameter(0, "frequencyHz", out float carried), Is.True);
-                Assert.That(carried, Is.EqualTo(700f), "first recorded entry for an address wins in CopyLiveChangesTo");
+                Assert.That(carried, Is.EqualTo(700f), "first recorded entry for an authored stage wins in CopyLiveChangesTo");
             }
 
-            // 3. Duplicate effect instance in an unedited chain records its authored value once and restores cleanly.
+            // 4. Graph chain node: removing stage 0 before changing shifted stage 1 carries to rebuilt stage 1 only.
+            DspGraph[] graphShapes = { BuildTwoStageChainGraph(1, out int node0), BuildTwoStageChainGraph(2, out _) };
+            PreparedGraphSlot editedGraph = new(graphShapes);
+            editedGraph.NotePrepared(6);
+            foreach (DspGraph graph in graphShapes)
+            {
+                Assert.That(graph.TryGetChain(node0, out DspChain chain), Is.True);
+                Assert.That(chain.Remove(chain[0]), Is.True);
+            }
+
+            Assert.That(editedGraph.TrySetParameter(node0, 0, "frequencyHz", 620f), Is.True);
+
+            DspGraph[] rebuiltGraphShapes = { BuildTwoStageChainGraph(1, out int rebuiltNode), BuildTwoStageChainGraph(2, out _) };
+            PreparedGraphSlot rebuiltGraph = new(rebuiltGraphShapes);
+            rebuiltGraph.NotePrepared(6);
+            editedGraph.CopyLiveChangesTo(rebuiltGraph);
+
+            foreach (DspGraph graph in rebuiltGraphShapes)
+            {
+                Assert.That(graph.TryGetChain(rebuiltNode, out DspChain chain), Is.True);
+                Assert.That(chain.TryGetParameter(0, "frequencyHz", out float stage0), Is.True);
+                Assert.That(stage0, Is.EqualTo(2_000f), "rebuilt graph chain stage 0 stays at authored value");
+                Assert.That(chain.TryGetParameter(1, "frequencyHz", out float stage1), Is.True);
+                Assert.That(stage1, Is.EqualTo(620f), "shifted graph chain stage 1 carries to rebuilt stage 1");
+            }
+
+            // 5. Duplicate effect instance in an unedited chain records its authored value once and restores cleanly.
             DspFilter sharedMono = new() { FrequencyHz = 2_200f };
             DspFilter sharedStereo = new() { FrequencyHz = 2_200f };
             DspChain dupMono = new();
@@ -915,6 +970,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 chain.Add(new DspFilter { FrequencyHz = 4_000f, Quality = 0.7f });
                 Assert.That(chain.TryPrepare(48_000, 256, channels), Is.True);
                 return chain;
+            }
+
+            static DspGraph BuildTwoStageChainGraph(int channels, out int chainNode)
+            {
+                DspGraph graph = new();
+                DspChain input = new();
+                DspChain output = new();
+                Assert.That(graph.TryAddNode(input, "in", out int inNode), Is.True);
+                Assert.That(graph.TryAddNode(FilterChain(channels), "branch", out chainNode), Is.True);
+                Assert.That(graph.TryAddNode(output, "out", out int outNode), Is.True);
+                Assert.That(graph.TryAddEdge(inNode, chainNode), Is.True);
+                Assert.That(graph.TryAddEdge(chainNode, outNode), Is.True);
+                Assert.That(graph.TryPrepare(48_000, 256, channels, inNode, outNode), Is.True);
+                return graph;
             }
         }
 
@@ -989,6 +1058,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 ++ResetCount;
             }
 
+            protected override void CaptureAuthoredStages()
+            {
+                BeginAuthoredStages(0, hasNodes: false);
+            }
+
             protected override object ResolveTarget(int shape, int node, int effect)
             {
                 return null;
@@ -1053,6 +1127,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 foreach (DspChain chain in _shapes)
                 {
                     chain.Reset();
+                }
+            }
+
+            protected override void CaptureAuthoredStages()
+            {
+                int stages = 0 < _shapes.Length ? _shapes[0].Count : 0;
+                BeginAuthoredStages(stages, hasNodes: false);
+                for (int effect = 0; effect < stages; ++effect)
+                {
+                    RecordAuthoredStage(effect, -1, effect);
                 }
             }
 
@@ -1193,6 +1277,48 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 foreach (DspGraph graph in _shapes)
                 {
                     graph.Reset();
+                }
+            }
+
+            protected override void CaptureAuthoredStages()
+            {
+                if (_shapes.Length == 0 || !_shapes[0].IsPrepared)
+                {
+                    BeginAuthoredStages(0, hasNodes: true);
+                    return;
+                }
+
+                DspGraph template = _shapes[0];
+                int nodes = template.NodeCount;
+                int total = 0;
+                for (int node = 0; node < nodes; ++node)
+                {
+                    if (template.TryGetSource(node, out _))
+                    {
+                        ++total;
+                    }
+                    else if (template.TryGetChain(node, out DspChain chain))
+                    {
+                        total += chain.Count;
+                    }
+                }
+
+                BeginAuthoredStages(total, hasNodes: true);
+                int stage = 0;
+                for (int node = 0; node < nodes; ++node)
+                {
+                    if (template.TryGetSource(node, out _))
+                    {
+                        RecordAuthoredStage(stage++, node, -1);
+                    }
+                    else if (template.TryGetChain(node, out DspChain chain))
+                    {
+                        int effects = chain.Count;
+                        for (int effect = 0; effect < effects; ++effect)
+                        {
+                            RecordAuthoredStage(stage++, node, effect);
+                        }
+                    }
                 }
             }
 

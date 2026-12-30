@@ -162,6 +162,16 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        protected override void CaptureAuthoredStages()
+        {
+            int stages = 0 < _chains.Length ? _chains[0].Count : 0;
+            BeginAuthoredStages(stages, hasNodes: false);
+            for (int effect = 0; effect < stages; ++effect)
+            {
+                RecordAuthoredStage(effect, -1, effect);
+            }
+        }
+
         protected override object ResolveTarget(int shape, int node, int effect)
         {
             if (shape < 0 || _chains.Length <= shape || effect < 0)

@@ -2684,6 +2684,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             host.enabled = false;
             host.Chain = running;
             Assert.That(host.TrySetChainParameter(0, "frequencyHz", 720f), Is.True);
+            DspChain hostBefore = host.LiveChain;
 
             bool fired = false;
             warmEffect.OnCreate = () =>
@@ -2695,6 +2696,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             };
             host.Warm(warmed);
+            Assert.That(fired, Is.True, "Warm must trigger the nested device refresh");
+            Assert.That(host.LiveChain, Is.Not.SameAs(hostBefore), "Warm-triggered refresh must replace the running host chain");
             foreach (int channels in Shapes(host))
             {
                 host.ProcessBuffer(new float[64 * channels], channels);
@@ -2707,6 +2710,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioMixBus mixBus = made.Track(new GameObject("warm-refresh-bus")).AddComponent<AudioMixBus>();
             mixBus.Chain = running;
             Assert.That(mixBus.TrySetParameter(0, "frequencyHz", 680f), Is.True);
+            DspChain busBefore = mixBus.LiveChain;
             fired = false;
             warmEffect.OnCreate = () =>
             {
@@ -2717,11 +2721,59 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             };
             mixBus.Warm(warmed);
+            Assert.That(fired, Is.True, "Warm must trigger the nested mix bus device refresh");
+            Assert.That(mixBus.LiveChain, Is.Not.SameAs(busBefore), "Warm-triggered refresh must replace the running mix bus chain");
             foreach (int channels in Shapes(host))
             {
                 mixBus.ProcessBuffer(new float[64 * channels], channels);
                 Assert.That(ChainValue(mixBus.LiveChain, 0, "frequencyHz"), Is.EqualTo(680f).Within(1e-3f), $"mix bus keeps live change across Warm refresh at {channels}ch");
             }
+        }
+
+        [Test]
+        public void ReentrantDeviceRefreshDuringPooledCopyLiveChangesPreservesEveryVoice()
+        {
+            using MadeObjects made = new();
+            CallbackGainAsset effectAsset = made.Track(ScriptableObject.CreateInstance<CallbackGainAsset>());
+            DspChainAsset cueChain = Chain(made, effectAsset);
+            SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Loop = true, Chain = cueChain }));
+            SfxPlayer player = made.Track(new GameObject("reentrant-copy-sfx")).AddComponent<SfxPlayer>();
+            player.Library = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 2, LoopingVoiceLimit = 2 }));
+
+            Assert.That(player.TryPlayLooping(cue, out SfxVoiceHandle first), Is.True);
+            Assert.That(player.TryPlayLooping(cue, out SfxVoiceHandle second), Is.True);
+            Assert.That(player.TrySetDspParameter(first, 0, "gain", 0.35f), Is.True);
+            Assert.That(player.TrySetDspParameter(second, 0, "gain", 0.65f), Is.True);
+
+            AudioFilterHost firstHost = player.GetMonitorSource(first.voice).GetComponent<AudioFilterHost>();
+            AudioFilterHost secondHost = player.GetMonitorSource(second.voice).GetComponent<AudioFilterHost>();
+            DspChain firstBefore = firstHost.LiveChain;
+            DspChain secondBefore = secondHost.LiveChain;
+
+            bool reentered = false;
+            effectAsset.OnSetParameter = () =>
+            {
+                if (!reentered)
+                {
+                    reentered = true;
+                    player.OnAudioConfigurationChanged(deviceChanged: true);
+                }
+            };
+
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(reentered, Is.True, "first CopyLiveChangesTo pass triggered a nested device refresh");
+            Assert.That(firstHost.LiveChain, Is.Not.SameAs(firstBefore));
+            Assert.That(secondHost.LiveChain, Is.Not.SameAs(secondBefore));
+
+            foreach (int channels in Shapes(firstHost))
+            {
+                firstHost.ProcessBuffer(new float[64 * channels], channels);
+                secondHost.ProcessBuffer(new float[64 * channels], channels);
+                Assert.That(ChainValue(firstHost.LiveChain, 0, "gain"), Is.EqualTo(0.35f).Within(1e-3f), $"voice 0 keeps live gain across reentrant rebuild at {channels}ch");
+                Assert.That(ChainValue(secondHost.LiveChain, 0, "gain"), Is.EqualTo(0.65f).Within(1e-3f), $"voice 1 keeps live gain across reentrant rebuild at {channels}ch");
+            }
+
+            player.StopAll();
         }
 
         [Test]
@@ -3062,11 +3114,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             public float Gain { get; set; } = 1f;
             public Action OnCreate { get; set; }
+            public Action OnSetParameter { get; set; }
 
             public override DspEffect CreateEffect()
             {
                 OnCreate?.Invoke();
-                return new GainEffect(Gain);
+                return new GainEffect(Gain, this);
             }
 
             public override string Describe()
@@ -3079,11 +3132,41 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             public override string DisplayName => "Gain";
 
-            private readonly float _gain;
+            private readonly CallbackGainAsset _owner;
+            private float _gain;
 
-            public GainEffect(float gain)
+            public GainEffect(float gain, CallbackGainAsset owner = null)
             {
                 _gain = gain;
+                _owner = owner;
+            }
+
+            public override bool TryGetParameter(string parameterKey, out float value)
+            {
+                if (string.Equals(parameterKey, "gain", StringComparison.Ordinal))
+                {
+                    value = _gain;
+                    return true;
+                }
+
+                value = 0f;
+                return false;
+            }
+
+            public override bool TrySetParameter(string parameterKey, float value)
+            {
+                if (!string.Equals(parameterKey, "gain", StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                _gain = value;
+                if (_owner != null)
+                {
+                    _owner.OnSetParameter?.Invoke();
+                }
+
+                return true;
             }
 
             public override void Process(float[] buffer, int offset, int count, int channels)
