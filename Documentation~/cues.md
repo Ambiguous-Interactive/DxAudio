@@ -157,18 +157,18 @@ if (_sfx.TryPlay(cue, out SfxVoiceHandle play))
 
 `TrySetPosition`, `TrySetFollowTarget`, `TrySetVolume`, `TrySetPitch`, `TrySetLowPass`, `TrySetDspParameter` and `TrySetGraphParameter`
 work until the play ends: also during a pause, before a delayed start and between driven passes. They return `false` for an expired,
-stolen, stopped or foreign play, and for a nonfinite target value (NaN or infinity).
+stolen, stopped or foreign play, and for a NaN or infinite target value.
 
 - **`TrySetPosition` takes world coordinates** and replaces a follow target. It uses the blend, distances and centering chosen at the
   start, also for a spatial cue that started without a position. A 2D cue refuses the move.
 - **`TrySetFollowTarget` moves a spatial play with a transform** on each update, or stops it following when passed `null` while leaving
   the voice in place. A 2D cue refuses it.
 - **`TrySetVolume` scales the level at the start**, with the chosen take's trim and variation, from 0 to 1, immediately or over
-  `rampSeconds` (nonpositive or nonfinite durations apply immediately). One restores that level. Zero is silent, and the playhead goes on.
-  The player still applies its volume and mute, and a fade goes on.
+  `rampSeconds` (zero, negative, NaN or infinite durations apply immediately). One restores that level. Zero is silent, and the playhead
+  goes on. The player still applies its volume and mute, and a fade goes on.
 - **`TrySetPitch` scales the pitch at the start**, limited as in `AudioPitchMath.ClampPitchScale`, immediately or over `rampSeconds`
-  (nonpositive or nonfinite durations apply immediately). `SfxPlayer.Pitch` still applies. Both volume and pitch ramps hold while the play,
-  player or listener is paused, while the player is disabled, and while a delayed start waits.
+  (zero, negative, NaN or infinite durations apply immediately). `SfxPlayer.Pitch` still applies. Both volume and pitch ramps hold while the
+  play, player or listener is paused, while the player is disabled, and while a delayed start waits.
 - **`TrySetLowPass` sets a live low-pass cutoff** from 500 to 20,000 Hz (clamping positive cutoffs) without resetting filter state, or 0 to
   bypass. Negative cutoffs return `false`.
 - **`TrySetDspParameter` and `TrySetGraphParameter`** update running chain, appended play chain, and graph parameters across every
