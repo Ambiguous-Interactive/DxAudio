@@ -53,6 +53,16 @@ namespace WallstopStudios.DxAudio
             Volatile.Write(ref _sequence, sequence + 2);
         }
 
+        /// <summary>Updates the cutoff for an active play without resetting the filter's delay state.</summary>
+        internal void SetCutoff(float cutoffHertz)
+        {
+            int sequence = Volatile.Read(ref _sequence);
+            Volatile.Write(ref _sequence, sequence + 1);
+            Thread.MemoryBarrier();
+            Volatile.Write(ref _cutoffBits, BitConverter.SingleToInt32Bits(cutoffHertz));
+            Volatile.Write(ref _sequence, sequence + 2);
+        }
+
         // Audio thread only. A positive cutoff always has a nonzero request word.
         internal void ForgetHistory()
         {
@@ -95,18 +105,28 @@ namespace WallstopStudios.DxAudio
             }
 
             float cutoff = BitConverter.Int32BitsToSingle(cutoffBits);
-            if (cutoff <= 0f || channels <= 0 || _filters.Length < channels)
+            if (channels <= 0 || _filters.Length < channels)
             {
                 return;
             }
 
-            long request = ((long)generation << 32) | (uint)cutoffBits;
             int index = channels - 1;
+            if (cutoff <= 0f)
+            {
+                _applied[index] = 0L;
+                return;
+            }
+
+            long request = ((long)generation << 32) | (uint)cutoffBits;
+            long previous = _applied[index];
             DspFilter filter = _filters[index];
-            if (!consistent || _applied[index] != request)
+            if (!consistent || previous != request)
             {
                 filter.FrequencyHz = cutoff;
-                filter.Reset();
+                if (!consistent || previous == 0L || unchecked((int)(previous >> 32)) != generation)
+                {
+                    filter.Reset();
+                }
                 _applied[index] = request;
             }
 

@@ -165,7 +165,7 @@ namespace WallstopStudios.DxAudio
                     AudioSource voice = _voices[index];
                     if (voice != null)
                     {
-                        voice.pitch = _plays[index].pitch * _pitch;
+                        voice.pitch = _plays[index].Pitch * _pitch;
                     }
                 }
             }
@@ -410,40 +410,6 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        /// <summary>Moves one voice's fade on, once its sound has started.</summary>
-        /// <param name="frame">The frame this update runs in.</param>
-        /// <param name="now">The DSP time of this update.</param>
-        private static void Fade(AudioSource voice, ref VoicePlayback active, float step, float volume, int frame, double now)
-        {
-            float advance = step;
-            if (0d < active.startsAt)
-            {
-                if (now < active.startsAt)
-                {
-                    return;
-                }
-
-                // Count only the part of this frame after the sound started.
-                advance = Math.Min(step, (float)(now - active.startsAt));
-                active.startsAt = 0d;
-            }
-            else if (active.startFrame == frame)
-            {
-                // This frame's time passed before the play, so the rise starts with the next frame.
-                return;
-            }
-
-            active.level = active.fade.Advance(advance);
-            // A fade-out stays at zero for one update, so that its source stops in silence.
-            if (active.fade.IsFinished && !active.ending)
-            {
-                active.fading = false;
-                active.level = 1f;
-            }
-
-            voice.volume = active.Gain * volume;
-        }
-
         /// <summary>What voice <paramref name="voice"/> is doing, for a diagnostic.</summary>
         /// <param name="lease">The loop lease when a looping cue holds the voice, otherwise zero.</param>
         /// <returns><see langword="false"/> when the pool has no such voice.</returns>
@@ -633,13 +599,64 @@ namespace WallstopStudios.DxAudio
             return IsLive(handle) && TryPlaceVoice(handle.voice, position);
         }
 
-        /// <summary>Scales the level that one play chose at its start, without restarting it.</summary>
+        /// <summary>Moves one spatial play with <paramref name="target"/> on each update, or stops it following when null.</summary>
+        /// <remarks>
+        /// A non-null target moves the play at once using the blend, distance range and centering chosen at the start, also for a
+        /// spatial cue that started without a position. Passing null or a destroyed transform stops following and leaves the voice
+        /// where it is. Works during a pause, before a delayed start and between the passes of a driven loop.
+        /// </remarks>
+        /// <returns>False for a 2D cue, a target with a nonfinite position or a play that has ended.</returns>
+        public bool TrySetFollowTarget(in SfxVoiceHandle handle, Transform target)
+        {
+            if (!IsLive(handle))
+            {
+                return false;
+            }
+
+            int index = handle.voice;
+            ref VoicePlayback active = ref _plays[index];
+            if (!(0f < active.blend))
+            {
+                return false;
+            }
+
+            if (target == null)
+            {
+                active.follow = null;
+                if (active.animated && !active.HasAnimation)
+                {
+                    EndAnimation(ref active);
+                }
+
+                return true;
+            }
+
+            if (!TryPosition(target.position, active.centred, out Vector3 location))
+            {
+                return false;
+            }
+
+            AudioSource voice = _voices[index];
+            voice.transform.position = location;
+            if (!active.placed)
+            {
+                active.placed = true;
+                voice.spatialBlend = active.blend;
+            }
+
+            active.follow = target;
+            Animate(ref active);
+            return true;
+        }
+
+        /// <summary>Scales the level that one play chose at its start, immediately or over <paramref name="rampSeconds"/>.</summary>
         /// <remarks>
         /// Finite values clamp to zero through one. One restores the level at the start, with the take's trim and
         /// <see cref="SfxPlayOptions.VolumeScale"/>. Zero is silent, and the play goes on. A fade, <see cref="Volume"/> and <see cref="Muted"/> still apply.
+        /// A ramp moves in the player's update, holds during a pause and while the player is disabled, and starts from the current scale.
         /// </remarks>
         /// <returns>False for a nonfinite scale or a play that has ended.</returns>
-        public bool TrySetVolume(in SfxVoiceHandle handle, float volumeScale)
+        public bool TrySetVolume(in SfxVoiceHandle handle, float volumeScale, float rampSeconds = 0f, MusicEase ease = MusicEase.Linear)
         {
             if (!AudioMath.IsFinite(volumeScale) || !IsLive(handle))
             {
@@ -648,17 +665,141 @@ namespace WallstopStudios.DxAudio
 
             ref VoicePlayback active = ref _plays[handle.voice];
             float bounded = AudioMath.Clamp01(volumeScale);
-            if (active.scale != bounded)
+            float duration = MusicRamp.ClampDuration(rampSeconds);
+            if (duration <= 0f || active.scale == bounded)
             {
-                // Preserve changes at zero player or audition volume for the next level change.
-                active.scale = bounded;
-                float volume = EffectiveVolume;
-                if (0f < volume && 0f < active.gain)
+                active.scaling = false;
+                if (active.scale != bounded)
                 {
-                    _voices[handle.voice].volume = active.Gain * volume;
+                    // Preserve changes at zero player or audition volume for the next level change.
+                    active.scale = bounded;
+                    float volume = EffectiveVolume;
+                    if (0f < volume && 0f < active.gain)
+                    {
+                        _voices[handle.voice].volume = active.Gain * volume;
+                    }
                 }
+
+                if (active.animated && !active.HasAnimation)
+                {
+                    EndAnimation(ref active);
+                }
+
+                return true;
             }
+
+            active.scaleRamp = new MusicRamp(active.scale, bounded, duration, ease);
+            active.scaleStartFrame = Time.frameCount;
+            active.scaling = true;
+            Animate(ref active);
             return true;
+        }
+
+        /// <summary>Scales the pitch that one play chose at its start, immediately or over <paramref name="rampSeconds"/>.</summary>
+        /// <remarks>
+        /// Finite values clamp as in <see cref="AudioPitchMath.ClampPitchScale"/>, and Unity limits the final pitch of each voice to 3.
+        /// One restores the pitch at the start, with the take's pitch and <see cref="SfxPlayOptions.PitchScale"/>. <see cref="Pitch"/> still applies.
+        /// A ramp moves in the player's update, holds during a pause and while the player is disabled, and starts from the current pitch scale.
+        /// </remarks>
+        /// <returns>False for a nonfinite scale or a play that has ended.</returns>
+        public bool TrySetPitch(in SfxVoiceHandle handle, float pitchScale, float rampSeconds = 0f, MusicEase ease = MusicEase.Linear)
+        {
+            if (!AudioMath.IsFinite(pitchScale) || !IsLive(handle))
+            {
+                return false;
+            }
+
+            ref VoicePlayback active = ref _plays[handle.voice];
+            float bounded = AudioPitchMath.ClampPitchScale(pitchScale);
+            float duration = MusicRamp.ClampDuration(rampSeconds);
+            if (duration <= 0f || active.pitchScale == bounded)
+            {
+                active.pitching = false;
+                if (active.pitchScale != bounded)
+                {
+                    active.pitchScale = bounded;
+                    _voices[handle.voice].pitch = active.Pitch * _pitch;
+                }
+
+                if (active.animated && !active.HasAnimation)
+                {
+                    EndAnimation(ref active);
+                }
+
+                return true;
+            }
+
+            active.pitchRamp = new MusicRamp(active.pitchScale, bounded, duration, ease);
+            active.pitchStartFrame = Time.frameCount;
+            active.pitching = true;
+            Animate(ref active);
+            return true;
+        }
+
+        /// <summary>Updates the per-voice low-pass cutoff in hertz for one live play, such as for occlusion.</summary>
+        /// <remarks>
+        /// Positive cutoffs clamp to [<see cref="SfxVariation.LowestLowPassHertz"/>, <see cref="SfxVariation.HighestLowPassHertz"/>] and glide
+        /// smoothly without resetting filter history. Zero bypasses the low-pass filter. The next play on the voice restores its own cutoff.
+        /// </remarks>
+        /// <returns>False for a negative or nonfinite cutoff, a missing filter host or a play that has ended.</returns>
+        public bool TrySetLowPass(in SfxVoiceHandle handle, float cutoffHertz)
+        {
+            if (!AudioMath.IsFinite(cutoffHertz) || cutoffHertz < 0f || !IsLive(handle))
+            {
+                return false;
+            }
+
+            AudioFilterHost host = _hosts[handle.voice];
+            if (host == null)
+            {
+                return false;
+            }
+
+            float bounded = 0f < cutoffHertz ? AudioMath.Clamp(cutoffHertz, SfxVariation.LowestLowPassHertz, SfxVariation.HighestLowPassHertz) : 0f;
+            host.SetCueLowPassLive(bounded);
+            return true;
+        }
+
+        /// <summary>Sets <paramref name="parameterKey"/> on every effect in this play's chain (and any appended play chain) that accepts it.</summary>
+        /// <remarks>Every prepared channel shape takes the value. The authored value returns when the voice is next assigned.</remarks>
+        /// <returns>False for an invalid key, a nonfinite value, no matching effect or a play that has ended.</returns>
+        public bool TrySetDspParameter(in SfxVoiceHandle handle, string parameterKey, float value)
+        {
+            if (!IsLive(handle))
+            {
+                return false;
+            }
+
+            AudioFilterHost host = _hosts[handle.voice];
+            return host != null && host.TrySetVoiceChainParameter(parameterKey, value);
+        }
+
+        /// <summary>Sets <paramref name="parameterKey"/> on one effect of this play's chain, continuing into an appended play chain.</summary>
+        /// <remarks>Every prepared channel shape takes the value. The authored value returns when the voice is next assigned.</remarks>
+        /// <returns>False for an out-of-range effect, an invalid key, a nonfinite value or a play that has ended.</returns>
+        public bool TrySetDspParameter(in SfxVoiceHandle handle, int effectIndex, string parameterKey, float value)
+        {
+            if (!IsLive(handle))
+            {
+                return false;
+            }
+
+            AudioFilterHost host = _hosts[handle.voice];
+            return host != null && host.TrySetVoiceChainParameter(effectIndex, parameterKey, value);
+        }
+
+        /// <summary>Sets the parameter at <paramref name="address"/> on this play's DSP graph.</summary>
+        /// <remarks>Every prepared channel shape takes the value. The authored value returns when the voice is next assigned.</remarks>
+        /// <returns>False for an unknown address, a nonfinite value, no running graph or a play that has ended.</returns>
+        public bool TrySetGraphParameter(in SfxVoiceHandle handle, in DspParameterAddress address, float value)
+        {
+            if (!IsLive(handle))
+            {
+                return false;
+            }
+
+            AudioFilterHost host = _hosts[handle.voice];
+            return host != null && host.TrySetGraphParameter(address, value);
         }
 
         /// <summary>Seeks from this take's starting offset, scaling elapsed seconds by the current pitch.</summary>
@@ -1460,6 +1601,8 @@ namespace WallstopStudios.DxAudio
             float gain = AudioMath.Clamp01(play.Volume) * (float.IsNaN(volumeScale) ? 1f : AudioMath.Clamp01(volumeScale));
             active.gain = gain;
             active.scale = 1f;
+            active.scaling = false;
+            active.scaleStartFrame = 0;
 
             // A fade starts from silence and rises in Tick.
             float fadeSeconds = MusicRamp.ClampDuration(options.FadeInSeconds);
@@ -1482,7 +1625,10 @@ namespace WallstopStudios.DxAudio
 
             voice.volume = active.Gain * EffectiveVolume;
             active.pitch = play.Pitch * AudioPitchMath.ClampPitchScale(options.PitchScale);
-            voice.pitch = active.pitch * _pitch;
+            active.pitchScale = 1f;
+            active.pitching = false;
+            active.pitchStartFrame = 0;
+            voice.pitch = active.Pitch * _pitch;
             float pan = options.PanStereo;
             voice.panStereo = float.IsNaN(pan) ? 0f : AudioMath.Clamp(pan, -1f, 1f);
             voice.loop = mode == PlaybackMode.Continuous;
@@ -1852,7 +1998,7 @@ namespace WallstopStudios.DxAudio
 
             // An explicit place replaces a follow target, so the next update does not move the voice back.
             active.follow = null;
-            if (active.animated && !active.fading)
+            if (active.animated && !active.HasAnimation)
             {
                 EndAnimation(ref active);
             }
@@ -2162,15 +2308,76 @@ namespace WallstopStudios.DxAudio
                     voice.transform.position = location;
                 }
 
-                if (active.fading && !_paused && !active.pausedByCaller && !IsHalted(voice, active))
+                if ((active.fading || active.scaling || active.pitching) && !_paused && !active.pausedByCaller && !IsHalted(voice, active))
                 {
-                    Fade(voice, ref active, step, volume, frame, now);
+                    AdvanceRamps(voice, ref active, step, volume, frame, now);
                 }
 
-                if (!active.fading && active.follow == null)
+                if (!active.HasAnimation)
                 {
                     EndAnimation(ref active);
                 }
+            }
+        }
+
+        private void AdvanceRamps(AudioSource voice, ref VoicePlayback active, float step, float volume, int frame, double now)
+        {
+            float advance = step;
+            bool startedNow = false;
+            if (0d < active.startsAt)
+            {
+                if (now < active.startsAt)
+                {
+                    return;
+                }
+
+                // Count only the part of this frame after the sound started.
+                advance = Math.Min(step, (float)(now - active.startsAt));
+                active.startsAt = 0d;
+                startedNow = true;
+            }
+
+            bool volumeDirty = false;
+            if (active.fading && (startedNow || active.startFrame != frame))
+            {
+                active.level = active.fade.Advance(advance);
+                // A fade-out stays at zero for one update, so that its source stops in silence.
+                if (active.fade.IsFinished && !active.ending)
+                {
+                    active.fading = false;
+                    active.level = 1f;
+                }
+
+                volumeDirty = true;
+            }
+
+            if (active.scaling && (startedNow || active.scaleStartFrame != frame))
+            {
+                active.scale = active.scaleRamp.Advance(advance);
+                if (active.scaleRamp.IsFinished)
+                {
+                    active.scaling = false;
+                    active.scale = active.scaleRamp.to;
+                }
+
+                volumeDirty = true;
+            }
+
+            if (volumeDirty)
+            {
+                voice.volume = active.Gain * volume;
+            }
+
+            if (active.pitching && (startedNow || active.pitchStartFrame != frame))
+            {
+                active.pitchScale = active.pitchRamp.Advance(advance);
+                if (active.pitchRamp.IsFinished)
+                {
+                    active.pitching = false;
+                    active.pitchScale = active.pitchRamp.to;
+                }
+
+                voice.pitch = active.Pitch * _pitch;
             }
         }
 
@@ -2184,6 +2391,8 @@ namespace WallstopStudios.DxAudio
 
             active.follow = null;
             active.fading = false;
+            active.scaling = false;
+            active.pitching = false;
         }
 
         private void StopVoice(int index)
@@ -2533,6 +2742,8 @@ namespace WallstopStudios.DxAudio
             public readonly bool Held => IsLoop && !ending;
             public readonly long LoopLease => Held ? issued : 0L;
             public readonly float Gain => gain * scale * level;
+            public readonly float Pitch => pitch * pitchScale;
+            public readonly bool HasAnimation => fading || scaling || pitching || follow != null;
 
             // Lease identity.
             public long issued;
@@ -2540,22 +2751,27 @@ namespace WallstopStudios.DxAudio
             public SfxCue cue;
             public AudioClip clip;
 
-            // Motion and level over time. startsAt is the DSP time a delayed or scheduled sound starts, or zero.
+            // Motion, level and pitch over time. startsAt is the DSP time a delayed or scheduled sound starts, or zero.
             public Transform follow;
             public MusicRamp fade;
+            public MusicRamp scaleRamp;
+            public MusicRamp pitchRamp;
             public double startsAt;
 
             // The last sample the player moved this source to: its start or a seek. Zero for a continuous loop, which wraps past it.
             public int origin;
 
-            // The frame an immediate fade started in, which its first update skips.
+            // The frame an immediate fade or ramp started in, which its first update skips.
             public int startFrame;
+            public int scaleStartFrame;
+            public int pitchStartFrame;
 
             // Playback parameters and spatial state. level is the fade's share of the gain, and pitch excludes the player's.
             public float gain;
             public float scale;
             public float level;
             public float pitch;
+            public float pitchScale;
             public float blend;
             public float offset;
             public float startedAt;
@@ -2569,6 +2785,8 @@ namespace WallstopStudios.DxAudio
             public bool centred;
             public bool placed;
             public bool fading;
+            public bool scaling;
+            public bool pitching;
             public bool animated;
 
             public void ResetTransient()

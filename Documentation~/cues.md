@@ -133,29 +133,43 @@ A fade-in starts with the sound and holds while the sound, the player or the lis
 is. Follows and fades move in `Update`, so they hold while the player is disabled, and `Update` does no work for
 a voice that does not follow or fade.
 
-### Move, level or seek one play
+### Move, level, pitch or shape one play
 
 Use `TryPlay` with a cue or key, with or without `SfxPlayOptions`. Keep the returned `SfxVoiceHandle`. A [loop](#loops) returns the same
 kind of handle. A failed play returns `false` and `SfxVoiceHandle.Invalid`. A one-shot can still lose its voice to a higher priority.
 
-<!-- snippet: unity statements SfxPlayer _sfx, SfxCue cue, Vector3 point, float elapsedSeconds -->
+<!-- snippet: unity statements SfxPlayer _sfx, SfxCue cue, Vector3 point, Transform target, float elapsedSeconds -->
 
 ```csharp
 if (_sfx.TryPlay(cue, out SfxVoiceHandle play))
 {
     _sfx.TrySetPosition(play, point);
-    _sfx.TrySetVolume(play, 0.5f);                             // half of the level it started with
+    _sfx.TrySetFollowTarget(play, target);
+    _sfx.TrySetVolume(play, 0.5f, rampSeconds: 0.25f);         // ramp to half the starting level
+    _sfx.TrySetPitch(play, 1.25f, rampSeconds: 0.25f);         // ramp pitch smoothly
+    _sfx.TrySetLowPass(play, 1_200f);                          // per-voice occlusion
+    _sfx.TrySetDspParameter(play, "frequencyHz", 900f);        // live chain parameter
+    _sfx.TrySetGraphParameter(play, new DspParameterAddress("branch", "frequencyHz", 0), 900f);
     _sfx.TrySeekFromStart(play, elapsedSeconds);
 }
 ```
 
-`TrySetPosition` and `TrySetVolume` work until the play ends: also during a pause, before a delayed start and between driven passes.
-They return `false` for an expired, stolen, stopped or foreign play, and for NaN or infinity.
+`TrySetPosition`, `TrySetFollowTarget`, `TrySetVolume`, `TrySetPitch`, `TrySetLowPass`, `TrySetDspParameter` and `TrySetGraphParameter`
+work until the play ends: also during a pause, before a delayed start and between driven passes. They return `false` for an expired,
+stolen, stopped or foreign play, and for NaN or infinity.
 
 - **`TrySetPosition` takes world coordinates** and replaces a follow target. It uses the blend, distances and centering chosen at the
   start, also for a spatial cue that started without a position. A 2D cue refuses the move.
-- **`TrySetVolume` scales the level at the start**, with the chosen take's trim and variation, from 0 to 1. One restores that level. Zero
-  is silent, and the playhead goes on. The player still applies its volume and mute, and a fade goes on.
+- **`TrySetFollowTarget` moves a spatial play with a transform** on each update, or stops it following when passed `null` while leaving
+  the voice in place. A 2D cue refuses it.
+- **`TrySetVolume` scales the level at the start**, with the chosen take's trim and variation, from 0 to 1, immediately or over
+  `rampSeconds`. One restores that level. Zero is silent, and the playhead goes on. The player still applies its volume and mute, and a
+  fade goes on.
+- **`TrySetPitch` scales the pitch at the start**, limited as in `AudioPitchMath.ClampPitchScale`, immediately or over `rampSeconds`.
+  `SfxPlayer.Pitch` still applies. Both volume and pitch ramps hold while the play or player is paused.
+- **`TrySetLowPass` sets a live low-pass cutoff** from 500 to 20,000 Hz without resetting filter state, or 0 to bypass.
+- **`TrySetDspParameter` and `TrySetGraphParameter`** update running chain, appended play chain, and graph parameters across every
+  prepared channel shape. The authored values return when the voice is reused.
 
 `IsPlaying` and `TrySeekFromStart` also return `false` before playback starts, between driven passes and while the sound or the player is
 paused. Pausing the listener blocks them unless the cue sets `IgnoresListenerPause`. Muting keeps playback active.
@@ -297,7 +311,7 @@ it twice, so warm that chain with `Warm(chain, 2 * _sfx.VoiceCount)`.
 
 Set **Loop** on the cue. Use `TryPlayLooping` for continuous playback from sample zero. Use
 `TryPlayDrivenLoop` when each pass starts on a signal. Both return a `SfxVoiceHandle`, and every call for
-[one play](#move-level-or-seek-one-play) takes it. Keep the handle until you call `Stop`, which can fade the loop out, as in
+[one play](#move-level-pitch-or-shape-one-play) takes it. Keep the handle until you call `Stop`, which can fade the loop out, as in
 `Stop(loop, 0.5f)`. The hold ends at once, so a loop that fades out does not count toward the limit.
 Both take a cue or a library key, and an optional position or `SfxPlayOptions`. A driven loop keeps
 its options on each restart.
