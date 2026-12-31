@@ -3,6 +3,7 @@ namespace WallstopStudios.DxAudio.Components
     using UnityEngine;
     using Object = UnityEngine.Object;
 #if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
+    using System;
     using System.Collections.Generic;
 #endif
 
@@ -84,10 +85,14 @@ namespace WallstopStudios.DxAudio.Components
 #if DXAUDIO_PHYSICS_2D
         private readonly List<Collider2D> _zoneColliders2D = new(2);
 #endif
+#if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
+        private Func<Object, bool> _overlapCheck;
+#endif
         private MusicPlayer _duckOwner;
         private MusicDuckLease _duckLease = MusicDuckLease.None;
         private string _invalidTagCache;
         private int _lifecycleGeneration;
+        private int _activeZoneTriggerCount;
         private bool _hadZoneTriggerCollider;
 
         /// <summary>Releases any active duck lease held by this zone.</summary>
@@ -122,12 +127,27 @@ namespace WallstopStudios.DxAudio.Components
                 return;
             }
 
-            if (!_occupants.TryEnter(occupant, out bool becameOccupied, out _) || !becameOccupied)
+            if (!_occupants.TryEnter(occupant, out bool becameOccupied, out _))
             {
                 return;
             }
 
-            _hadZoneTriggerCollider = HasActiveZoneTriggerCollider();
+            if (!becameOccupied)
+            {
+                if (_hadZoneTriggerCollider)
+                {
+                    int currentTriggers = CountActiveZoneTriggerColliders();
+                    if (_activeZoneTriggerCount < currentTriggers)
+                    {
+                        _activeZoneTriggerCount = currentTriggers;
+                    }
+                }
+
+                return;
+            }
+
+            _activeZoneTriggerCount = CountActiveZoneTriggerColliders();
+            _hadZoneTriggerCollider = 0 < _activeZoneTriggerCount;
             ReleaseDuck();
             int generation = _lifecycleGeneration;
             MusicDuckLease lease = player.Duck(duck, this);
@@ -155,6 +175,7 @@ namespace WallstopStudios.DxAudio.Components
             if (_occupants.TryExit(occupant, out bool becameEmpty) && becameEmpty)
             {
                 _hadZoneTriggerCollider = false;
+                _activeZoneTriggerCount = 0;
                 ReleaseDuck();
             }
         }
@@ -166,17 +187,43 @@ namespace WallstopStudios.DxAudio.Components
                 return;
             }
 
-            if (_hadZoneTriggerCollider && !HasActiveZoneTriggerCollider())
+            if (_hadZoneTriggerCollider)
             {
-                _hadZoneTriggerCollider = false;
-                _ = _occupants.Clear();
-                ReleaseDuck();
-                return;
+                int activeTriggers = CountActiveZoneTriggerColliders();
+                if (activeTriggers == 0)
+                {
+                    _hadZoneTriggerCollider = false;
+                    _activeZoneTriggerCount = 0;
+                    _ = _occupants.Clear();
+                    ReleaseDuck();
+                    return;
+                }
+
+                if (activeTriggers < _activeZoneTriggerCount)
+                {
+                    _activeZoneTriggerCount = activeTriggers;
+                    _occupants.ClampOverlapCounts(activeTriggers);
+#if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
+                    _overlapCheck ??= IsStillOverlappingActiveZoneTrigger;
+                    if (_occupants.PruneInactive(_overlapCheck, out bool becameEmptyAfterShrink) && becameEmptyAfterShrink)
+                    {
+                        _hadZoneTriggerCollider = false;
+                        _activeZoneTriggerCount = 0;
+                        ReleaseDuck();
+                        return;
+                    }
+#endif
+                }
+                else
+                {
+                    _activeZoneTriggerCount = activeTriggers;
+                }
             }
 
             if (_occupants.PruneInactive(SceneTriggerFilter.IsOccupantActive, out bool becameEmpty) && becameEmpty)
             {
                 _hadZoneTriggerCollider = false;
+                _activeZoneTriggerCount = 0;
                 ReleaseDuck();
             }
         }
@@ -185,6 +232,7 @@ namespace WallstopStudios.DxAudio.Components
         {
             ++_lifecycleGeneration;
             _hadZoneTriggerCollider = false;
+            _activeZoneTriggerCount = 0;
             _ = _occupants.Clear();
             ReleaseDuck();
         }
@@ -193,26 +241,46 @@ namespace WallstopStudios.DxAudio.Components
         {
             ++_lifecycleGeneration;
             _hadZoneTriggerCollider = false;
+            _activeZoneTriggerCount = 0;
             _ = _occupants.Clear();
             ReleaseDuck();
         }
 
-        private bool HasActiveZoneTriggerCollider()
+        private int CountActiveZoneTriggerColliders()
         {
+            int total = 0;
 #if DXAUDIO_PHYSICS_3D
-            if (SceneTriggerFilter.HasActiveTriggerCollider3D(gameObject, _zoneColliders3D))
+            total += SceneTriggerFilter.CollectActiveTriggerColliders3D(gameObject, _zoneColliders3D);
+#endif
+#if DXAUDIO_PHYSICS_2D
+            total += SceneTriggerFilter.CollectActiveTriggerColliders2D(gameObject, _zoneColliders2D);
+#endif
+            return total;
+        }
+
+#if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
+        private bool IsStillOverlappingActiveZoneTrigger(Object occupant)
+        {
+            if (!SceneTriggerFilter.IsOccupantActive(occupant))
             {
-                return true;
+                return false;
+            }
+
+#if DXAUDIO_PHYSICS_3D
+            if (!SceneTriggerFilter.OverlapsAnyTrigger3D(occupant, _zoneColliders3D))
+            {
+                return false;
             }
 #endif
 #if DXAUDIO_PHYSICS_2D
-            if (SceneTriggerFilter.HasActiveTriggerCollider2D(gameObject, _zoneColliders2D))
+            if (!SceneTriggerFilter.OverlapsAnyTrigger2D(occupant, _zoneColliders2D))
             {
-                return true;
+                return false;
             }
 #endif
-            return false;
+            return true;
         }
+#endif
 
         private void OnValidate()
         {

@@ -246,6 +246,21 @@ namespace WallstopStudios.DxAudio.Tests.Components
             zone.Tick();
             Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.IsDucked(duck), Is.False);
+
+            // Compound trigger zone: disabling one of two overlapping triggers caps overlap count so leaving the second releases cleanly.
+            BoxCollider triggerA = zone.gameObject.AddComponent<BoxCollider>();
+            triggerA.isTrigger = true;
+            BoxCollider triggerB = zone.gameObject.AddComponent<BoxCollider>();
+            triggerB.isTrigger = true;
+            zone.HandleTriggerEnter(actorCollider, actor);
+            zone.HandleTriggerEnter(actorCollider, actor);
+            Assert.That(player.IsDucked(duck), Is.True);
+            triggerA.enabled = false;
+            zone.Tick();
+            Assert.That(player.IsDucked(duck), Is.True);
+            zone.HandleTriggerExit(actorCollider);
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
         }
 #endif
     }

@@ -46,56 +46,90 @@ namespace WallstopStudios.DxAudio.Components
         }
 
 #if DXAUDIO_PHYSICS_3D
-        public static bool HasActiveTriggerCollider3D(GameObject host, List<Collider> scratch)
+        public static int CollectActiveTriggerColliders3D(GameObject host, List<Collider> activeTriggers)
         {
+            activeTriggers.Clear();
             if (host == null)
             {
-                return false;
+                return 0;
             }
 
-            scratch.Clear();
-            host.GetComponentsInChildren(includeInactive: false, scratch);
-            int count = scratch.Count;
-            bool active = false;
-            for (int index = 0; index < count; ++index)
+            host.GetComponentsInChildren(includeInactive: false, activeTriggers);
+            for (int index = activeTriggers.Count - 1; 0 <= index; --index)
             {
-                Collider collider = scratch[index];
-                if (collider != null && collider.enabled && collider.isTrigger && collider.gameObject.activeInHierarchy)
+                Collider collider = activeTriggers[index];
+                if (collider == null || !collider.enabled || !collider.isTrigger || !collider.gameObject.activeInHierarchy)
                 {
-                    active = true;
-                    break;
+                    int last = activeTriggers.Count - 1;
+                    activeTriggers[index] = activeTriggers[last];
+                    activeTriggers.RemoveAt(last);
                 }
             }
 
-            scratch.Clear();
-            return active;
+            return activeTriggers.Count;
+        }
+
+        public static bool OverlapsAnyTrigger3D(Object occupant, List<Collider> activeTriggers)
+        {
+            if (occupant is not Collider actor || actor == null)
+            {
+                return true;
+            }
+
+            Bounds actorBounds = actor.bounds;
+            foreach (Collider trigger in activeTriggers)
+            {
+                if (trigger != null && trigger.bounds.Intersects(actorBounds))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 #endif
 
 #if DXAUDIO_PHYSICS_2D
-        public static bool HasActiveTriggerCollider2D(GameObject host, List<Collider2D> scratch)
+        public static int CollectActiveTriggerColliders2D(GameObject host, List<Collider2D> activeTriggers)
         {
+            activeTriggers.Clear();
             if (host == null)
             {
-                return false;
+                return 0;
             }
 
-            scratch.Clear();
-            host.GetComponentsInChildren(includeInactive: false, scratch);
-            int count = scratch.Count;
-            bool active = false;
-            for (int index = 0; index < count; ++index)
+            host.GetComponentsInChildren(includeInactive: false, activeTriggers);
+            for (int index = activeTriggers.Count - 1; 0 <= index; --index)
             {
-                Collider2D collider = scratch[index];
-                if (collider != null && collider.enabled && collider.isTrigger && collider.gameObject.activeInHierarchy)
+                Collider2D collider = activeTriggers[index];
+                if (collider == null || !collider.enabled || !collider.isTrigger || !collider.gameObject.activeInHierarchy)
                 {
-                    active = true;
-                    break;
+                    int last = activeTriggers.Count - 1;
+                    activeTriggers[index] = activeTriggers[last];
+                    activeTriggers.RemoveAt(last);
                 }
             }
 
-            scratch.Clear();
-            return active;
+            return activeTriggers.Count;
+        }
+
+        public static bool OverlapsAnyTrigger2D(Object occupant, List<Collider2D> activeTriggers)
+        {
+            if (occupant is not Collider2D actor || actor == null)
+            {
+                return true;
+            }
+
+            Bounds actorBounds = actor.bounds;
+            foreach (Collider2D trigger in activeTriggers)
+            {
+                if (trigger != null && trigger.bounds.Intersects(actorBounds))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 #endif
 

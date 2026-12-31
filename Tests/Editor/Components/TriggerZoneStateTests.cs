@@ -174,6 +174,24 @@ namespace WallstopStudios.DxAudio.Tests.Components
         }
 
         [Test]
+        public void ClampOverlapCountsCapsCompoundOverlapsAndClearsAtZero()
+        {
+            TriggerZoneState<FakeOccupant> state = new();
+            FakeOccupant occupant = new();
+
+            state.TryEnter(occupant, out _, out _);
+            state.TryEnter(occupant, out _, out _);
+            state.ClampOverlapCounts(1);
+            Assert.That(state.TryExit(occupant, out bool becameEmpty), Is.True);
+            Assert.That(becameEmpty, Is.True);
+            Assert.That(state.Count, Is.Zero);
+
+            state.TryEnter(occupant, out _, out _);
+            state.ClampOverlapCounts(0);
+            Assert.That(state.Count, Is.Zero);
+        }
+
+        [Test]
         public void WarmedEnterPruneAndExitCyclesAllocateNothing()
         {
             TriggerZoneState<FakeOccupant> state = new();

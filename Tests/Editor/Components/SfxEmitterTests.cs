@@ -329,15 +329,6 @@ namespace WallstopStudios.DxAudio.Tests.Components
             emitter.StopOnDisable = false;
             emitter.StopOnDestroy = false;
 
-            Assert.That(emitter.TryTrigger(), Is.True);
-            SfxVoiceHandle handle = emitter.ActiveHandle;
-            emitter.HandleDisable();
-            Assert.That(player.IsPlaying(handle), Is.True);
-
-            emitter.HandleDestroy();
-            Assert.That(player.IsPlaying(handle), Is.True);
-            player.Stop(handle);
-
             // Stopping with a non-finite fade duration or while waiting on a delay stops immediately and clears ActiveHandle.
             Assert.That(emitter.TryTrigger(), Is.True);
             Assert.That(emitter.TryStop(float.NaN), Is.True);
@@ -348,6 +339,16 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(emitter.TryStop(0.5f), Is.True);
             Assert.That(emitter.ActiveHandle.Equals(SfxVoiceHandle.Invalid), Is.True);
             emitter.DelaySeconds = 0f;
+
+            Assert.That(emitter.TryTrigger(), Is.True);
+            SfxVoiceHandle handle = emitter.ActiveHandle;
+            emitter.HandleDisable();
+            Assert.That(player.IsPlaying(handle), Is.True);
+
+            emitter.HandleDestroy();
+            Assert.That(player.IsPlaying(handle), Is.True);
+            Assert.That(emitter.TryTrigger(), Is.False);
+            player.Stop(handle);
 
             // Destroying the player before the emitter must not throw during cleanup.
             SfxEmitter orphan = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
@@ -419,17 +420,20 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(playerA.HeldVoiceCount, Is.Zero);
             Assert.That(disablingEmitter.IsLoopHeld, Is.False);
 
-            // Callback reassigns emitter.Player to playerB during TryTrigger -> Stop still releases loop on playerA.
+            // Callback reassigns emitter.Player to playerB and attempts nested TryTrigger -> nested call is rejected, Stop releases loop on playerA, zero held on playerB.
             SfxEmitter swappingEmitter = CreateEmitter(made, playerA, SfxEmitterTrigger.Manual);
             swappingEmitter.Cue = loopCue;
             bool swapCallbackRan = false;
+            bool nestedResult = true;
             playerA.RandomFactory = _ => new CallbackRandom(() =>
             {
                 swapCallbackRan = true;
                 swappingEmitter.Player = playerB;
+                nestedResult = swappingEmitter.TryTrigger();
             });
             Assert.That(swappingEmitter.TryTrigger(), Is.True);
             Assert.That(swapCallbackRan, Is.True);
+            Assert.That(nestedResult, Is.False);
             Assert.That(playerA.HeldVoiceCount, Is.EqualTo(1));
             Assert.That(playerB.HeldVoiceCount, Is.Zero);
             Assert.That(swappingEmitter.TryStop(0f), Is.True);

@@ -357,6 +357,7 @@ namespace WallstopStudios.DxAudio.Components
         private string _invalidTagCache;
         private int _lifecycleGeneration;
         private bool _destroyed;
+        private bool _triggering;
 
         /// <summary>Builds <see cref="SfxPlayOptions"/> from this emitter's configured fields without allocating.</summary>
         public SfxPlayOptions BuildPlayOptions()
@@ -410,60 +411,73 @@ namespace WallstopStudios.DxAudio.Components
         /// <returns>Whether a voice started.</returns>
         public bool TryTrigger(in SfxPlayOptions options)
         {
+            if (_triggering || _destroyed)
+            {
+                return false;
+            }
+
             SfxPlayer player = _player;
             if (player == null)
             {
                 return false;
             }
 
-            SfxCue targetCue = ResolveCue(player, out bool hasKeyFallback);
-            if (targetCue == null)
+            _triggering = true;
+            try
             {
-                if (hasKeyFallback)
+                SfxCue targetCue = ResolveCue(player, out bool hasKeyFallback);
+                if (targetCue == null)
                 {
-                    // Report unresolved keys to the player without stopping an already-playing loop on this emitter.
-                    _ = player.TryPlay(_cueKey, options, out _);
+                    if (hasKeyFallback)
+                    {
+                        // Report unresolved keys to the player without stopping an already-playing loop on this emitter.
+                        _ = player.TryPlay(_cueKey, options, out _);
+                    }
+
+                    return false;
                 }
 
-                return false;
-            }
+                if (_activeOwner != null && _activeOwner.IsLoopHeld(_activeHandle))
+                {
+                    // Release any held loop before overwriting _activeHandle so cue switches and loop-limit re-triggers never leak voices.
+                    _activeOwner.Stop(_activeHandle);
+                    _activeHandle = SfxVoiceHandle.Invalid;
+                    _activeOwner = null;
+                }
 
-            if (_activeOwner != null && _activeOwner.IsLoopHeld(_activeHandle))
-            {
-                // Release any held loop before overwriting _activeHandle so cue switches and loop-limit re-triggers never leak voices.
-                _activeOwner.Stop(_activeHandle);
-                _activeHandle = SfxVoiceHandle.Invalid;
-                _activeOwner = null;
-            }
+                int generation = _lifecycleGeneration;
+                bool isLoop = targetCue.IsLooping;
+                SfxVoiceHandle handle;
+                bool started = isLoop ? player.TryPlayLooping(targetCue, options, out handle) : player.TryPlay(targetCue, options, out handle);
+                if (!started)
+                {
+                    return false;
+                }
 
-            int generation = _lifecycleGeneration;
-            bool isLoop = targetCue.IsLooping;
-            SfxVoiceHandle handle;
-            bool started = isLoop ? player.TryPlayLooping(targetCue, options, out handle) : player.TryPlay(targetCue, options, out handle);
-            if (!started)
-            {
-                return false;
-            }
+                if (_destroyed)
+                {
+                    if (_stopOnDestroy || player.IsLoopHeld(handle))
+                    {
+                        _ = player.Stop(handle, _fadeOutSeconds, _fadeOutEase);
+                    }
 
-            if (_destroyed)
-            {
-                if (_stopOnDestroy || player.IsLoopHeld(handle))
+                    return false;
+                }
+
+                if ((_lifecycleGeneration != generation || !isActiveAndEnabled) && _stopOnDisable)
                 {
                     _ = player.Stop(handle, _fadeOutSeconds, _fadeOutEase);
+                    return false;
                 }
 
-                return false;
+                _activeOwner = player;
+                _activeHandle = handle;
+                return true;
             }
-
-            if ((_lifecycleGeneration != generation || !isActiveAndEnabled) && _stopOnDisable)
+            finally
             {
-                _ = player.Stop(handle, _fadeOutSeconds, _fadeOutEase);
-                return false;
+                _triggering = false;
             }
-
-            _activeOwner = player;
-            _activeHandle = handle;
-            return true;
         }
 
         /// <summary>Stops this emitter's active voice using <see cref="FadeOutSeconds"/> and <see cref="FadeOutEase"/>. Bindable from a UnityEvent.</summary>
