@@ -873,6 +873,12 @@ namespace WallstopStudios.DxAudio
             return Selection.Release(lease);
         }
 
+        /// <summary>Whether <paramref name="lease"/> is still a live override in this player's stack.</summary>
+        public bool IsHeld(in MusicOverrideLease lease)
+        {
+            return Selection.IsHeld(lease);
+        }
+
         /// <summary>Holds the music down for <paramref name="duck"/> until the lease is released.</summary>
         /// <param name="holder">
         /// Who holds a <see cref="MusicDuckHolders.Many"/> duck. A holder destroyed without releasing is

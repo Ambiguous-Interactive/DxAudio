@@ -120,11 +120,6 @@ namespace WallstopStudios.DxAudio.Components
 
         internal void HandleTriggerExit(Object occupant)
         {
-            if (occupant == null)
-            {
-                return;
-            }
-
             if (_occupants.TryExit(occupant, out bool becameEmpty) && becameEmpty)
             {
                 ReleaseDuck();

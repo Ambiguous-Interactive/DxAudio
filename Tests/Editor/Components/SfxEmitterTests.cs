@@ -55,28 +55,34 @@ namespace WallstopStudios.DxAudio.Tests.Components
             SfxPlayer player = CreatePlayer(made, 4, 2, keyedCue);
             SfxEmitter emitter = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
 
-            Assert.That(emitter.Trigger(), Is.False);
+            Assert.That(emitter.TryTrigger(), Is.False);
             Assert.That(emitter.IsPlaying, Is.False);
 
             emitter.Cue = directCue;
-            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(emitter.TryTrigger(), Is.True);
             Assert.That(emitter.IsPlaying, Is.True);
-            Assert.That(emitter.Stop(0f), Is.True);
+            Assert.That(emitter.TryStop(0f), Is.True);
+            Assert.That(emitter.IsPlaying, Is.False);
+
+            // Void Trigger() and Stop() support UnityEvent bindings directly.
+            emitter.Trigger();
+            Assert.That(emitter.IsPlaying, Is.True);
+            emitter.Stop();
             Assert.That(emitter.IsPlaying, Is.False);
 
             emitter.Cue = null;
             emitter.CueKey = "keyed";
-            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(emitter.TryTrigger(), Is.True);
             Assert.That(emitter.IsPlaying, Is.True);
-            Assert.That(emitter.Stop(0f), Is.True);
+            Assert.That(emitter.TryStop(0f), Is.True);
 
             emitter.CueKey = "missing-key";
-            Assert.That(emitter.Trigger(), Is.False);
+            Assert.That(emitter.TryTrigger(), Is.False);
             Assert.That(player.DropCounts.notPlayable, Is.EqualTo(1));
 
             emitter.Player = null;
             emitter.Cue = directCue;
-            Assert.That(emitter.Trigger(), Is.False);
+            Assert.That(emitter.TryTrigger(), Is.False);
         }
 
         [Test]
@@ -92,7 +98,7 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(onEnableEmitter.IsPlaying, Is.False);
             onEnableEmitter.HandleEnable();
             Assert.That(onEnableEmitter.IsPlaying, Is.True);
-            onEnableEmitter.Stop(0f);
+            onEnableEmitter.TryStop(0f);
 
             SfxEmitter startEmitter = CreateEmitter(made, player, SfxEmitterTrigger.Start);
             startEmitter.Cue = cue;
@@ -100,7 +106,7 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(startEmitter.IsPlaying, Is.False);
             startEmitter.HandleStart();
             Assert.That(startEmitter.IsPlaying, Is.True);
-            startEmitter.Stop(0f);
+            startEmitter.TryStop(0f);
 
             SfxEmitter manualEmitter = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
             manualEmitter.Cue = cue;
@@ -149,7 +155,7 @@ namespace WallstopStudios.DxAudio.Tests.Components
             triggerEmitter.enabled = true;
             triggerEmitter.HandleTriggerEnter(matching);
             Assert.That(triggerEmitter.IsPlaying, Is.True);
-            triggerEmitter.Stop(0f);
+            triggerEmitter.TryStop(0f);
 
             SfxEmitter collisionEmitter = CreateEmitter(made, player, SfxEmitterTrigger.OnCollisionEnter);
             collisionEmitter.Cue = cue;
@@ -164,7 +170,7 @@ namespace WallstopStudios.DxAudio.Tests.Components
 
             collisionEmitter.HandleCollisionEnter(matching);
             Assert.That(collisionEmitter.IsPlaying, Is.True);
-            collisionEmitter.Stop(0f);
+            collisionEmitter.TryStop(0f);
         }
 
         [Test]
@@ -241,7 +247,7 @@ namespace WallstopStudios.DxAudio.Tests.Components
             emitter.FollowTransform = true;
             emitter.transform.position = new Vector3(1f, 2f, 3f);
 
-            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(emitter.TryTrigger(), Is.True);
             AudioSource[] sources = player.GetComponentsInChildren<AudioSource>();
             AudioSource voice = sources[emitter.ActiveHandle.voice];
             Assert.That(voice.transform.position, Is.EqualTo(new Vector3(1f, 2f, 3f)));
@@ -250,7 +256,7 @@ namespace WallstopStudios.DxAudio.Tests.Components
             player.Tick(1f / 60f);
             Assert.That(voice.transform.position, Is.EqualTo(new Vector3(9f, 10f, 11f)));
 
-            emitter.Stop(0f);
+            emitter.TryStop(0f);
         }
 
         [Test]
@@ -258,35 +264,46 @@ namespace WallstopStudios.DxAudio.Tests.Components
         {
             using MadeObjects made = new();
             SfxCue loopCue = CreateCue(made, loop: true, key: "hum");
-            SfxPlayer player = CreatePlayer(made, voiceCount: 4, loopingVoiceLimit: 1, loopCue);
+            SfxCue oneShotCue = CreateCue(made, loop: false, key: "pop");
+            SfxPlayer player = CreatePlayer(made, voiceCount: 4, loopingVoiceLimit: 1, loopCue, oneShotCue);
             SfxEmitter emitter = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
             emitter.CueKey = "hum";
             emitter.FadeOutSeconds = 0.25f;
             emitter.FadeOutEase = MusicEase.Linear;
 
-            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(emitter.TryTrigger(), Is.True);
             Assert.That(emitter.IsLoopHeld, Is.True);
             Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
 
             // Re-triggering at loop limit 1 releases the emitter's own previous hold first.
             SfxVoiceHandle firstHandle = emitter.ActiveHandle;
-            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(emitter.TryTrigger(), Is.True);
             Assert.That(emitter.ActiveHandle.Equals(firstHandle), Is.False);
             Assert.That(emitter.IsLoopHeld, Is.True);
             Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
 
-            // Disable with fade-out starts fading and immediately releases the loop hold.
+            // Switching from a looping cue to a one-shot releases the held loop before playing the one-shot.
+            emitter.CueKey = "pop";
+            Assert.That(emitter.TryTrigger(), Is.True);
+            Assert.That(emitter.IsLoopHeld, Is.False);
+            Assert.That(player.HeldVoiceCount, Is.Zero);
+            emitter.TryStop(0f);
+
+            // Disable with fade-out starts fading and immediately releases the loop hold; SfxPlayer stops the voice on the update after reaching zero.
+            emitter.CueKey = "hum";
+            Assert.That(emitter.TryTrigger(), Is.True);
             emitter.HandleDisable();
             Assert.That(player.HeldVoiceCount, Is.Zero);
             Assert.That(player.TryGetVoiceState(emitter.ActiveHandle.voice, out SfxVoiceState fadingState, out _), Is.True);
             Assert.That(fadingState.isFadingOut, Is.True);
             player.Tick(0.3f);
+            player.Tick(0.01f);
             Assert.That(emitter.IsPlaying, Is.False);
 
             // Destroy always releases a held loop even if StopOnDestroy is false.
             emitter.StopOnDestroy = false;
             emitter.FadeOutSeconds = 0f;
-            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(emitter.TryTrigger(), Is.True);
             Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
             emitter.HandleDestroy();
             Assert.That(player.HeldVoiceCount, Is.Zero);
@@ -304,7 +321,7 @@ namespace WallstopStudios.DxAudio.Tests.Components
             emitter.StopOnDisable = false;
             emitter.StopOnDestroy = false;
 
-            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(emitter.TryTrigger(), Is.True);
             SfxVoiceHandle handle = emitter.ActiveHandle;
             emitter.HandleDisable();
             Assert.That(player.IsPlaying(handle), Is.True);
@@ -313,10 +330,21 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(player.IsPlaying(handle), Is.True);
             player.Stop(handle);
 
+            // Stopping with a non-finite fade duration or while waiting on a delay stops immediately and clears ActiveHandle.
+            Assert.That(emitter.TryTrigger(), Is.True);
+            Assert.That(emitter.TryStop(float.NaN), Is.True);
+            Assert.That(emitter.ActiveHandle.Equals(SfxVoiceHandle.Invalid), Is.True);
+
+            emitter.DelaySeconds = 1f;
+            Assert.That(emitter.TryTrigger(), Is.True);
+            Assert.That(emitter.TryStop(0.5f), Is.True);
+            Assert.That(emitter.ActiveHandle.Equals(SfxVoiceHandle.Invalid), Is.True);
+            emitter.DelaySeconds = 0f;
+
             // Destroying the player before the emitter must not throw during cleanup.
             SfxEmitter orphan = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
             orphan.Cue = oneShot;
-            Assert.That(orphan.Trigger(), Is.True);
+            Assert.That(orphan.TryTrigger(), Is.True);
             made.DestroyNow(player.gameObject);
             Assert.DoesNotThrow(() =>
             {

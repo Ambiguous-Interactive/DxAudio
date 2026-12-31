@@ -385,17 +385,23 @@ namespace WallstopStudios.DxAudio.Components
             return options;
         }
 
+        /// <summary>Plays the configured cue or key using this emitter's play options. Bindable from a UnityEvent.</summary>
+        public void Trigger()
+        {
+            _ = TryTrigger();
+        }
+
         /// <summary>Plays the configured cue or key using this emitter's play options.</summary>
         /// <returns>Whether a voice started.</returns>
-        public bool Trigger()
+        public bool TryTrigger()
         {
             SfxPlayOptions options = BuildPlayOptions();
-            return Trigger(options);
+            return TryTrigger(options);
         }
 
         /// <summary>Plays the configured cue or key with caller-supplied <paramref name="options"/>.</summary>
         /// <returns>Whether a voice started.</returns>
-        public bool Trigger(in SfxPlayOptions options)
+        public bool TryTrigger(in SfxPlayOptions options)
         {
             if (_player == null)
             {
@@ -408,15 +414,15 @@ namespace WallstopStudios.DxAudio.Components
                 return false;
             }
 
-            bool isLoop = targetCue != null && targetCue.Loop;
-            if (isLoop && _activeOwner != null && _activeOwner.IsLoopHeld(_activeHandle))
+            if (_activeOwner != null && _activeOwner.IsLoopHeld(_activeHandle))
             {
-                // Release this emitter's own held loop first so re-triggering succeeds even with a loop limit of one.
+                // Release any held loop before overwriting _activeHandle so cue switches and loop-limit re-triggers never leak voices.
                 _activeOwner.Stop(_activeHandle);
                 _activeHandle = SfxVoiceHandle.Invalid;
                 _activeOwner = null;
             }
 
+            bool isLoop = targetCue != null && targetCue.Loop;
             SfxVoiceHandle handle;
             bool started;
             if (targetCue != null)
@@ -437,16 +443,22 @@ namespace WallstopStudios.DxAudio.Components
             return started;
         }
 
+        /// <summary>Stops this emitter's active voice using <see cref="FadeOutSeconds"/> and <see cref="FadeOutEase"/>. Bindable from a UnityEvent.</summary>
+        public void Stop()
+        {
+            _ = TryStop();
+        }
+
         /// <summary>Stops this emitter's active voice using <see cref="FadeOutSeconds"/> and <see cref="FadeOutEase"/>.</summary>
         /// <returns>Whether an active voice was stopped.</returns>
-        public bool Stop()
+        public bool TryStop()
         {
-            return Stop(_fadeOutSeconds, _fadeOutEase);
+            return TryStop(_fadeOutSeconds, _fadeOutEase);
         }
 
         /// <summary>Stops this emitter's active voice with the given fade duration and ease.</summary>
         /// <returns>Whether an active voice was stopped.</returns>
-        public bool Stop(float fadeOutSeconds, MusicEase ease = MusicEase.OutSine)
+        public bool TryStop(float fadeOutSeconds, MusicEase ease = MusicEase.OutSine)
         {
             if (_activeOwner == null)
             {
@@ -455,7 +467,7 @@ namespace WallstopStudios.DxAudio.Components
             }
 
             bool stopped = _activeOwner.Stop(_activeHandle, fadeOutSeconds, ease);
-            if (!stopped || fadeOutSeconds <= 0f)
+            if (!stopped || !_activeOwner.IsPlaying(_activeHandle))
             {
                 _activeHandle = SfxVoiceHandle.Invalid;
                 _activeOwner = null;
@@ -468,7 +480,7 @@ namespace WallstopStudios.DxAudio.Components
         {
             if (_triggerEvent == SfxEmitterTrigger.OnEnable)
             {
-                _ = Trigger();
+                _ = TryTrigger();
             }
         }
 
@@ -476,7 +488,7 @@ namespace WallstopStudios.DxAudio.Components
         {
             if (_triggerEvent == SfxEmitterTrigger.Start)
             {
-                _ = Trigger();
+                _ = TryTrigger();
             }
         }
 
@@ -489,7 +501,7 @@ namespace WallstopStudios.DxAudio.Components
 
             if (SceneTriggerFilter.Matches(other, _layerMask, _requiredTag))
             {
-                _ = Trigger();
+                _ = TryTrigger();
             }
         }
 
@@ -502,7 +514,7 @@ namespace WallstopStudios.DxAudio.Components
 
             if (SceneTriggerFilter.Matches(other, _layerMask, _requiredTag))
             {
-                _ = Trigger();
+                _ = TryTrigger();
             }
         }
 
@@ -510,7 +522,7 @@ namespace WallstopStudios.DxAudio.Components
         {
             if (_stopOnDisable)
             {
-                _ = Stop(_fadeOutSeconds, _fadeOutEase);
+                _ = TryStop(_fadeOutSeconds, _fadeOutEase);
             }
         }
 
@@ -518,7 +530,7 @@ namespace WallstopStudios.DxAudio.Components
         {
             if (_stopOnDestroy)
             {
-                _ = Stop(_fadeOutSeconds, _fadeOutEase);
+                _ = TryStop(_fadeOutSeconds, _fadeOutEase);
             }
             else if (_activeOwner != null && _activeOwner.IsLoopHeld(_activeHandle))
             {

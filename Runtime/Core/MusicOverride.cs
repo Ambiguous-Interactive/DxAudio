@@ -130,6 +130,25 @@ namespace WallstopStudios.DxAudio
             return Publish(fromRelease: true, releasedTop: found == last);
         }
 
+        /// <summary>Whether <paramref name="lease"/> is still live in this override stack with a live track.</summary>
+        public bool IsHeld(in MusicOverrideLease lease)
+        {
+            if (!lease.IsValid || !lease.IssuedBy(this))
+            {
+                return false;
+            }
+
+            for (int index = _count - 1; 0 <= index; --index)
+            {
+                if (_stack[index].id == lease.Id)
+                {
+                    return !UnityObjects.IsGone(_stack[index].track);
+                }
+            }
+
+            return false;
+        }
+
         internal TTrack GetEntryTrack(int index)
         {
             return _stack[index].track;

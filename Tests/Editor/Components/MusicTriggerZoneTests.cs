@@ -180,6 +180,25 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.IsOverridden, Is.False);
             Assert.That(player.Current == town, Is.True);
+
+            // Destroyed occupant passed to HandleTriggerExit releases immediately without waiting for Tick.
+            GameObject immediateGone = made.Track(new GameObject("immediate-gone"));
+            zone.HandleTriggerEnter(immediateGone, immediateGone);
+            Assert.That(zone.IsHoldingOverride, Is.True);
+            made.DestroyNow(immediateGone);
+            zone.HandleTriggerExit(immediateGone);
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(zone.IsHoldingOverride, Is.False);
+            Assert.That(player.IsOverridden, Is.False);
+
+            // External context switch clears the override stack, and IsHoldingOverride reflects the player's live state immediately.
+            hero.SetActive(true);
+            zone.HandleTriggerEnter(hero, hero);
+            Assert.That(zone.IsHoldingOverride, Is.True);
+            player.PlayContext("town");
+            Assert.That(player.IsOverridden, Is.False);
+            Assert.That(zone.IsHoldingOverride, Is.False);
+            zone.HandleTriggerExit(hero);
         }
 
         [Test]

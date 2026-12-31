@@ -153,8 +153,8 @@ namespace WallstopStudios.DxAudio.Components
         /// <summary>The override lease currently held by this zone, or <see cref="MusicOverrideLease.None"/>.</summary>
         public MusicOverrideLease ActiveLease => _overrideLease;
 
-        /// <summary>Whether this zone currently holds a valid override lease on a live player.</summary>
-        public bool IsHoldingOverride => _overrideOwner != null && _overrideLease.IsValid;
+        /// <summary>Whether this zone currently holds a live override lease on its player.</summary>
+        public bool IsHoldingOverride => _overrideOwner != null && _overrideOwner.IsHeld(_overrideLease);
 
         [Header("Target")]
         [SerializeField]
@@ -273,11 +273,6 @@ namespace WallstopStudios.DxAudio.Components
 
         internal void HandleTriggerExit(Object occupant)
         {
-            if (occupant == null)
-            {
-                return;
-            }
-
             if (_occupants.TryExit(occupant, out bool becameEmpty) && becameEmpty)
             {
                 ReleaseOverride();

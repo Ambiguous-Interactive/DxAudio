@@ -137,6 +137,16 @@ namespace WallstopStudios.DxAudio.Tests.Components
             zone.Tick();
             Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.IsDucked(duck), Is.False);
+
+            // Destroyed occupant passed to HandleTriggerExit releases immediately without waiting for Tick.
+            GameObject immediateGone = made.Track(new GameObject("immediate-gone"));
+            zone.HandleTriggerEnter(immediateGone, immediateGone);
+            Assert.That(zone.IsHoldingDuck, Is.True);
+            made.DestroyNow(immediateGone);
+            zone.HandleTriggerExit(immediateGone);
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(zone.IsHoldingDuck, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
         }
 
         [Test]
@@ -160,6 +170,15 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(playerA.IsDucked(sharedDuck), Is.True);
             Assert.That(playerA.IsDucked(deepDuck), Is.False);
             Assert.That(playerA.TargetAttenuation.volumeScale, Is.EqualTo(0.5f).Within(0.001f));
+
+            // Two separate zones sharing the same MusicDuckHolders.Many asset keep independent leases.
+            MusicDuckZone sharedZonePeer = CreateZone(made, playerA, sharedDuck);
+            sharedZonePeer.HandleTriggerEnter(hero, hero);
+            Assert.That(sharedZonePeer.IsHoldingDuck, Is.True);
+            sharedZonePeer.HandleTriggerExit(hero);
+            Assert.That(sharedZonePeer.IsHoldingDuck, Is.False);
+            Assert.That(zoneA.IsHoldingDuck, Is.True);
+            Assert.That(playerA.IsDucked(sharedDuck), Is.True);
 
             // Reassigning Player still releases the original duck on playerA.
             zoneA.Player = playerB;

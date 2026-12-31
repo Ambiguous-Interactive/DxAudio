@@ -22,7 +22,9 @@ when those Unity modules are enabled, and compile cleanly when neither module is
 
 Assign **Player** and either **Cue** or **Cue Key** on `SfxEmitter`. Set **Trigger Event** to choose when playback
 starts, enable **Follow Transform** to track a moving GameObject, and set **Fade Out Seconds** to fade the active
-voice on disable or destroy. Held loops always release on destroy so no voice leaks.
+voice on disable or destroy. `Trigger()` and `Stop()` return `void` so UnityEvents can bind them directly; call
+`TryTrigger()` or `TryStop()` from code when you need the boolean result. Held loops always release on destroy so no
+voice leaks.
 
 <!-- snippet: unity file -->
 

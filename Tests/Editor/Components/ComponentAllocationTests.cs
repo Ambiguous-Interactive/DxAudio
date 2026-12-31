@@ -49,11 +49,16 @@ namespace WallstopStudios.DxAudio.Tests.Components
             actor.layer = 5;
             actor.tag = "Player";
 
+            int completed = 0;
             Measure("SfxEmitter trigger+stop", () =>
             {
                 emitter.HandleTriggerEnter(actor);
-                emitter.Stop(0f);
+                if (emitter.IsPlaying && emitter.TryStop(0f))
+                {
+                    ++completed;
+                }
             });
+            Assert.That(completed, Is.EqualTo(WarmupCalls + MeasuredCalls));
         }
 
         [Test]
@@ -80,12 +85,19 @@ namespace WallstopStudios.DxAudio.Tests.Components
             actor.layer = 5;
             actor.tag = "Player";
 
+            int completed = 0;
             Measure("MusicTriggerZone enter+tick+exit", () =>
             {
                 zone.HandleTriggerEnter(actor, actor);
+                bool held = zone.IsHoldingOverride;
                 zone.Tick();
                 zone.HandleTriggerExit(actor);
+                if (held && !zone.IsHoldingOverride)
+                {
+                    ++completed;
+                }
             });
+            Assert.That(completed, Is.EqualTo(WarmupCalls + MeasuredCalls));
         }
 
         [Test]
@@ -119,12 +131,19 @@ namespace WallstopStudios.DxAudio.Tests.Components
             actor.layer = 5;
             actor.tag = "Player";
 
+            int completed = 0;
             Measure("MusicDuckZone enter+tick+exit", () =>
             {
                 zone.HandleTriggerEnter(actor, actor);
+                bool held = zone.IsHoldingDuck;
                 zone.Tick();
                 zone.HandleTriggerExit(actor);
+                if (held && !zone.IsHoldingDuck)
+                {
+                    ++completed;
+                }
             });
+            Assert.That(completed, Is.EqualTo(WarmupCalls + MeasuredCalls));
         }
     }
 }
