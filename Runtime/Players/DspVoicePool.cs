@@ -460,6 +460,7 @@ namespace WallstopStudios.DxAudio
             int[] chainVersions = new int[hostCount];
             int[] playChainVersions = new int[hostCount];
             int[] graphVersions = new int[hostCount];
+            bool stillMutated = false;
             for (int copyPass = 0; copyPass < MaxCopyPasses; ++copyPass)
             {
                 bool resync = 0 < copyPass;
@@ -565,6 +566,7 @@ namespace WallstopStudios.DxAudio
 
                 if (!copiedAny)
                 {
+                    stillMutated = false;
                     break;
                 }
 
@@ -616,10 +618,16 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
+                stillMutated = mutated;
                 if (!mutated)
                 {
                     break;
                 }
+            }
+
+            if (stillMutated)
+            {
+                return;
             }
 
             _chains.Clear();

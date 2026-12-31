@@ -2796,6 +2796,45 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(ChainValue(firstHost.LiveChain, 0, "gain"), Is.EqualTo(0.85f).Within(1e-3f), $"mid-copy live tweak on voice 0 survives publication at {channels}ch");
             }
 
+            // If a setter keeps mutating the source slot on every copy pass, abort publication instead of overwriting the newest accepted value.
+            DspChain beforeAbortedRebuild = firstHost.LiveChain;
+            int continuousMutations = 0;
+            bool inSetter = false;
+            effectAsset.OnSetParameter = () =>
+            {
+                if (inSetter)
+                {
+                    return;
+                }
+
+                inSetter = true;
+                try
+                {
+                    ++continuousMutations;
+                    float nextGain = 0.90f + (continuousMutations * 0.001f);
+                    Assert.That(player.TrySetDspParameter(first, 0, "gain", nextGain), Is.True);
+                }
+                finally
+                {
+                    inSetter = false;
+                }
+            };
+
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+            effectAsset.OnSetParameter = null;
+            Assert.That(continuousMutations, Is.GreaterThanOrEqualTo(4), "all four copy passes observed a mid-copy source mutation");
+            Assert.That(firstHost.LiveChain, Is.SameAs(beforeAbortedRebuild), "aborted rebuild must not publish a stale replacement over a newly accepted value");
+            float expectedFinalGain = 0.90f + (continuousMutations * 0.001f);
+            foreach (int channels in Shapes(firstHost))
+            {
+                firstHost.ProcessBuffer(new float[64 * channels], channels);
+                Assert.That(
+                    ChainValue(firstHost.LiveChain, 0, "gain"),
+                    Is.EqualTo(expectedFinalGain).Within(1e-3f),
+                    $"aborted rebuild preserves the latest accepted live gain at {channels}ch"
+                );
+            }
+
             player.StopAll();
         }
 
