@@ -353,7 +353,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicTrack boss = Track(made, "boss", chain: bossChain);
             MusicTrack victory = Track(made, "victory");
             MusicTrack broken = Track(made, "broken", chain: Chain(made, 0.5f, out _, () => throw new InvalidOperationException("broken")));
-            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 0.5f, town, boss, victory);
+            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 0.5f, town);
 
             player.Play(town);
             using MusicOverrideLease bossLease = player.Override(boss);
