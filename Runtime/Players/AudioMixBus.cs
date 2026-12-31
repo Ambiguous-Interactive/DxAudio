@@ -86,6 +86,8 @@ namespace WallstopStudios.DxAudio
 
         // Written on the main thread, read on the audio thread. Volatile makes a swap visible to the next block.
         private volatile DspChainSlot _running;
+        private DspChainSlot _rebuilding;
+        private DspChainSlot _carry;
         private int _liveChannels;
         private AudioLayout.Selection<DspChainAsset> _selection;
         private int _skippedBlocks;
@@ -124,7 +126,8 @@ namespace WallstopStudios.DxAudio
         /// Every prepared block shape takes the value, so a narrower block sounds the same. The change lasts while this
         /// chain runs: assigning the same asset again keeps it, and a chain that is selected again after another one ran
         /// starts from its authored values. A change of audio configuration, such as a new device, rebuilds the chain from
-        /// its asset, which also ends the change. Main thread only.
+        /// its asset and carries the live change into every new shape while keeping the authored value for a later
+        /// selection. Main thread only.
         /// </remarks>
         /// <returns><see langword="false" /> when no chain runs, no effect accepts the key, or the value is not finite.</returns>
         public bool TrySetParameter(string parameterKey, float value)
@@ -196,6 +199,12 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
+            bool outer = !_layout.Rebuilding;
+            if (outer)
+            {
+                _rebuilding = _running;
+            }
+
             try
             {
                 _layout.Rebuild(Rebuild);
@@ -206,15 +215,19 @@ namespace WallstopStudios.DxAudio
                 _running = null;
                 throw;
             }
-#if UNITY_EDITOR
             finally
             {
+                if (outer)
+                {
+                    _rebuilding = null;
+                }
+#if UNITY_EDITOR
                 if (!_layout.Rebuilding)
                 {
                     _peakTap?.SetSampleRate(_layout.SampleRate);
                 }
-            }
 #endif
+            }
         }
 
 #if UNITY_EDITOR
@@ -257,7 +270,18 @@ namespace WallstopStudios.DxAudio
             _running = null;
             if (!_selection.Selecting)
             {
-                Select(_chain);
+                _carry = _rebuilding;
+                try
+                {
+                    Select(_chain);
+                }
+                finally
+                {
+                    if (!_selection.Active)
+                    {
+                        _carry = null;
+                    }
+                }
             }
         }
 
@@ -307,6 +331,11 @@ namespace WallstopStudios.DxAudio
         /// <summary>Publishes the prepared slot for <paramref name="asset" />, owing it a clear first.</summary>
         private void Select(DspChainAsset asset, bool warm = false)
         {
+            if (!warm && !_layout.Rebuilding)
+            {
+                _carry = null;
+            }
+
             DspChainSlot cached = SlotFor(asset, prepare: false);
             if (!_selection.Active && (cached != null || asset == null))
             {
@@ -322,6 +351,11 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
+                if (!_selection.Active)
+                {
+                    _carry = null;
+                }
+
                 if (!warm && !_selection.Active && _chain != null && _running == null && _chain != asset)
                 {
                     try
@@ -338,12 +372,20 @@ namespace WallstopStudios.DxAudio
 
         private void SetMix(DspChainSlot prepared)
         {
-            prepared?.RestoreAuthoredParameters();
-            _chain = prepared?.Asset;
+            DspChainSlot carry = _carry;
+            _carry = null;
             if (prepared != null)
             {
+                prepared.RestoreAuthoredParameters();
+                if (carry != null && carry.Asset != null && carry.Asset == prepared.Asset)
+                {
+                    carry.CopyLiveChangesTo(prepared);
+                }
+
                 prepared.RequestClear();
             }
+
+            _chain = prepared?.Asset;
             _running = prepared;
         }
 

@@ -750,6 +750,229 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        [UnityTest]
+        public IEnumerator AudioSettingsResetKeepsContinuousLoopPausedLoopAndMusicGoing()
+        {
+            if (!Application.isBatchMode)
+            {
+                Assert.Ignore("This probe requires a disposable batchmode project.");
+            }
+
+            yield return new EnterPlayMode();
+
+            AudioConfiguration originalConfig = AudioSettings.GetConfiguration();
+            int originalFrameRate = Time.captureFramerate;
+            bool originalListenerPause = AudioListener.pause;
+            Time.captureFramerate = 30;
+            bool rendererStarted = false;
+
+            try
+            {
+                using MadeObjects made = new();
+                made.Track(new GameObject("Reset listener")).AddComponent<AudioListener>();
+                AudioLayout layout = new();
+                layout.Refresh();
+                // Use an imported clip for looping/music recovery: AudioSettings.Reset clears script-created AudioClip PCM data.
+                string importedPath = AssetDatabase.GUIDToAssetPath("5081b21fa3e1420dbfaac900a77b4b24");
+                AudioClip importedClip = importedPath.Length == 0 ? null : AssetDatabase.LoadAssetAtPath<AudioClip>(importedPath);
+                Assert.That(importedClip != null, Is.True, "Tests/Editor/Unity/Data/TestTone.wav is missing or was not imported as an AudioClip.");
+                Assert.That(importedClip.LoadAudioData(), Is.True, "the imported fixture clip loads its audio data");
+                Assert.That(importedClip.loadState, Is.EqualTo(AudioDataLoadState.Loaded));
+
+                // Keep a long one-shot clip so it is still mid-playback when the reset fires and ends cleanly on reset.
+                int rate = Math.Max(1, AudioSettings.outputSampleRate);
+                int clipSamples = rate * 4;
+                AudioClip shotClip = made.Track(AudioClip.Create("Reset shot", clipSamples, 1, rate, stream: false));
+                float[] pcm = new float[clipSamples];
+                for (int index = 0; index < clipSamples; ++index)
+                {
+                    pcm[index] = 0.5f * (float)Math.Sin(2d * Math.PI * 440d * index / rate);
+                }
+
+                Assert.That(shotClip.SetData(pcm, 0), Is.True);
+
+                if (!AudioRenderer.Start())
+                {
+                    Assert.Ignore("Unity could not start an offline audio capture.");
+                }
+
+                rendererStarted = true;
+
+                IEnumerator RenderFrames(int count, Action<float> observePeak = null)
+                {
+                    float maxPeak = 0f;
+                    for (int frame = 0; frame < count; ++frame)
+                    {
+                        yield return null;
+                        float peak = RenderPeak(layout.Channels, out _);
+                        maxPeak = Math.Max(maxPeak, peak);
+                    }
+
+                    observePeak?.Invoke(maxPeak);
+                }
+
+                void ResetAudioConfiguration(AudioConfiguration config)
+                {
+                    if (rendererStarted)
+                    {
+                        _ = AudioRenderer.Stop();
+                        rendererStarted = false;
+                    }
+
+                    Assert.That(AudioSettings.Reset(config), Is.True);
+                    rendererStarted = AudioRenderer.Start();
+                    Assert.That(rendererStarted, Is.True, "offline audio renderer restarts after AudioSettings.Reset");
+                    layout.Invalidate();
+                    layout.Refresh();
+                }
+
+                SfxPlayer sfx = made.Track(new GameObject("Reset SFX")).AddComponent<SfxPlayer>();
+                SfxCue loopCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(importedClip) }) { Loop = true, MinimumIntervalSeconds = 0f }));
+                SfxCue shotCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(shotClip) }) { Loop = false, MinimumIntervalSeconds = 0f }));
+                sfx.Library = made.Track(SfxLibrary.Create(new(loopCue, shotCue) { VoiceCount = 3, LoopingVoiceLimit = 2 }));
+
+                int endedCount = 0;
+                SfxVoiceHandle lastEnded = new();
+                sfx.VoiceStopped += (handle, _) =>
+                {
+                    ++endedCount;
+                    lastEnded = handle;
+                };
+
+                MusicPlayer music = made.Track(new GameObject("Reset Music")).AddComponent<MusicPlayer>();
+                MusicTrack musicTrack = made.Track(MusicTrack.Create(new MusicTrackOptions(importedClip) { Loop = true }));
+                int musicStops = 0;
+                music.Stopped += () => ++musicStops;
+
+                // 1. Start a continuous loop, a loop that will be paused, a one-shot, and a looping music track.
+                Assert.That(sfx.TryPlayLooping(loopCue, out SfxVoiceHandle contLoop), Is.True);
+                Assert.That(sfx.TryPlayLooping(loopCue, out SfxVoiceHandle pausedLoop), Is.True);
+                Assert.That(sfx.TryPlay(shotCue, out SfxVoiceHandle shot), Is.True);
+                music.Play(musicTrack);
+
+                float peakBefore = 0f;
+                yield return RenderFrames(4, p => peakBefore = p);
+                Assert.That(peakBefore, Is.GreaterThan(0.01f), "all sources render audio before reset");
+
+                AudioSource contSource = sfx.GetMonitorSource(contLoop.voice);
+                AudioSource pausedSource = sfx.GetMonitorSource(pausedLoop.voice);
+                AudioSource musicSource = music.GetMonitorSource(0);
+                for (int attempt = 0; attempt < 8 && (contSource.timeSamples == 0 || pausedSource.timeSamples == 0 || musicSource.timeSamples == 0); ++attempt)
+                {
+                    yield return RenderFrames(1);
+                }
+
+                Assert.That(sfx.TrySetPaused(pausedLoop, true), Is.True);
+                int contSamplesBefore = contSource.timeSamples;
+                int pausedSamplesBefore = pausedSource.timeSamples;
+                int musicSamplesBefore = musicSource.timeSamples;
+                Assert.That(contSamplesBefore, Is.GreaterThan(0), "continuous loop advanced before reset");
+                Assert.That(pausedSamplesBefore, Is.GreaterThan(0), "paused loop advanced before pausing");
+                Assert.That(musicSamplesBefore, Is.GreaterThan(0), "music advanced before reset");
+                Assert.That(sfx.TryGetPlaybackTime(pausedLoop, out float pausedTimeBefore), Is.True);
+
+                // Let both players record the current frame's playheads right before the configuration reset.
+                sfx.Tick(0f);
+                music.Tick(0f);
+
+                // 2. Reset audio configuration with a changed DSP buffer size so both device-config change and source reset run.
+                AudioConfiguration changedConfig = originalConfig;
+                changedConfig.dspBufferSize = originalConfig.dspBufferSize == 1024 ? 512 : 1024;
+                ResetAudioConfiguration(changedConfig);
+
+                // Immediately after reset, active loops restarted and the paused loop stayed at its exact saved playhead.
+                Assert.That(contSource.isPlaying, Is.True, "continuous loop restarted immediately in OnAudioConfigurationChanged");
+                Assert.That(musicSource.isPlaying, Is.True, "music deck restarted immediately in OnAudioConfigurationChanged");
+                Assert.That(pausedSource.isPlaying, Is.False, "paused loop stayed paused immediately after reset");
+                Assert.That(pausedSource.timeSamples, Is.EqualTo(pausedSamplesBefore), "paused loop kept its saved playhead");
+
+                // Let Update() run so any ended one-shot reports via VoiceStopped and recovered sources render audible samples.
+                float peakAfter = 0f;
+                yield return RenderFrames(4, p => peakAfter = p);
+                Assert.That(peakAfter, Is.GreaterThan(0.01f), "recovered audio continues sounding after reset");
+
+                // The playing one-shot ended cleanly with its report.
+                Assert.That(sfx.IsPlaying(shot), Is.False);
+                Assert.That(endedCount, Is.EqualTo(1), "only the one-shot reported its end");
+                Assert.That(lastEnded, Is.EqualTo(shot), "the one-shot handle was reported");
+
+                // The continuous loop stays held and playing.
+                Assert.That(sfx.IsLoopHeld(contLoop), Is.True, "continuous loop stays held after reset");
+                Assert.That(sfx.IsPlaying(contLoop), Is.True, "continuous loop keeps playing after reset");
+
+                // The music track stays playing with no spurious Stopped event.
+                Assert.That(music.IsPlaying, Is.True, "music track keeps playing after reset");
+                Assert.That(musicStops, Is.Zero, "music did not report Stopped");
+
+                // Verify the continuous loop itself makes sound in isolation (music muted).
+                music.Muted = true;
+                float contOnlyPeak = 0f;
+                yield return RenderFrames(3, p => contOnlyPeak = p);
+                Assert.That(contOnlyPeak, Is.GreaterThan(0.01f), "continuous loop produces audible signal after reset");
+                Assert.That(sfx.Stop(contLoop), Is.True);
+                yield return RenderFrames(2);
+                Assert.That(endedCount, Is.EqualTo(2));
+
+                // Verify the music track itself makes sound in isolation (no SFX running).
+                music.Muted = false;
+                float musicOnlyPeak = 0f;
+                yield return RenderFrames(3, p => musicOnlyPeak = p);
+                Assert.That(musicOnlyPeak, Is.GreaterThan(0.01f), "music track produces audible signal after reset");
+
+                // Pause the music track at a non-zero sample, run another reset, verify it stays silent while paused and resumes audibly on unpause.
+                for (int attempt = 0; attempt < 8 && musicSource.timeSamples == 0; ++attempt)
+                {
+                    yield return RenderFrames(1);
+                }
+
+                music.Paused = true;
+                yield return RenderFrames(1);
+                int pausedMusicSamples = musicSource.timeSamples;
+                Assert.That(pausedMusicSamples, Is.GreaterThan(0));
+
+                ResetAudioConfiguration(originalConfig);
+
+                float silentPeak = 0f;
+                yield return RenderFrames(4, p => silentPeak = p);
+                Assert.That(silentPeak, Is.LessThan(0.001f), "paused loop and paused music stay silent after reset");
+                Assert.That(sfx.IsLoopHeld(pausedLoop), Is.True, "paused loop stays held across two resets");
+                Assert.That(sfx.IsPlaying(pausedLoop), Is.False, "paused loop stays paused");
+                Assert.That(sfx.TryGetPlaybackTime(pausedLoop, out float pausedTimeAfter), Is.True);
+                Assert.That(pausedTimeAfter, Is.EqualTo(pausedTimeBefore).Within(0.001f), "paused loop kept its exact playhead across resets");
+                Assert.That(music.IsPlaying, Is.False, "paused music stays paused");
+                Assert.That(musicStops, Is.Zero, "paused music did not report Stopped");
+                Assert.That(musicSource.timeSamples, Is.EqualTo(pausedMusicSamples), "paused music kept its exact playhead across reset");
+
+                // Unpause the paused loop and verify audible recovery.
+                Assert.That(sfx.TrySetPaused(pausedLoop, false), Is.True);
+                float resumedLoopPeak = 0f;
+                yield return RenderFrames(4, p => resumedLoopPeak = p);
+                Assert.That(resumedLoopPeak, Is.GreaterThan(0.01f), "paused loop resumes audible output after reset");
+                Assert.That(sfx.IsPlaying(pausedLoop), Is.True);
+                Assert.That(sfx.Stop(pausedLoop), Is.True);
+                yield return RenderFrames(2);
+
+                // Unpause the paused music track and verify audible recovery.
+                music.Paused = false;
+                float resumedMusicPeak = 0f;
+                yield return RenderFrames(4, p => resumedMusicPeak = p);
+                Assert.That(resumedMusicPeak, Is.GreaterThan(0.01f), "paused music resumes audible output after reset");
+                Assert.That(music.IsPlaying, Is.True);
+                music.Stop();
+            }
+            finally
+            {
+                AudioListener.pause = originalListenerPause;
+                if (rendererStarted)
+                {
+                    _ = AudioRenderer.Stop();
+                }
+
+                _ = AudioSettings.Reset(originalConfig);
+                Time.captureFramerate = originalFrameRate;
+            }
+        }
+
         [UnityTearDown]
         public IEnumerator LeavePlayMode()
         {

@@ -16,6 +16,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>The asset every chain in this slot was built from.</summary>
         public DspChainAsset Asset { get; }
 
+        protected override int ShapeCount => _chains.Length;
+
         /// <summary>How many channel block shapes this slot has prepared.</summary>
         internal int PreparedShapeCount => _chains.Length;
 
@@ -123,7 +125,7 @@ namespace WallstopStudios.DxAudio
             }
 
             bool updated = false;
-            int effects = _chains[0].Count;
+            int effects = MaxEffectCount();
             for (int effect = 0; effect < effects; ++effect)
             {
                 if (SetEveryShape(-1, effect, parameterKey, value))
@@ -139,7 +141,7 @@ namespace WallstopStudios.DxAudio
         /// <remarks>Main thread only. The slot puts the authored value back when it is next assigned.</remarks>
         public bool TrySetParameter(int effectIndex, string parameterKey, float value)
         {
-            if (_chains.Length == 0 || effectIndex < 0 || _chains[0].Count <= effectIndex || string.IsNullOrWhiteSpace(parameterKey) || !AudioMath.IsFinite(value))
+            if (_chains.Length == 0 || effectIndex < 0 || MaxEffectCount() <= effectIndex || string.IsNullOrWhiteSpace(parameterKey) || !AudioMath.IsFinite(value))
             {
                 return false;
             }
@@ -160,15 +162,68 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
+        protected override void CaptureAuthoredStages()
         {
-            if (_chains[0].TryGetParameter(effect, parameterKey, out float authored) && AudioMath.IsFinite(authored))
+            int stages = 0 < _chains.Length ? _chains[0].Count : 0;
+            BeginAuthoredStages(stages, hasNodes: false);
+            for (int effect = 0; effect < stages; ++effect)
+            {
+                RecordAuthoredStage(effect, -1, effect);
+            }
+        }
+
+        protected override object ResolveTarget(int shape, int node, int effect)
+        {
+            if (shape < 0 || _chains.Length <= shape || effect < 0)
+            {
+                return null;
+            }
+
+            DspChain chain = _chains[shape];
+            return effect < chain.Count ? chain[effect] : null;
+        }
+
+        protected override bool TryReadShape(int shape, int node, int effect, string parameterKey, out float value)
+        {
+            if (0 <= shape && shape < _chains.Length && _chains[shape].TryGetParameter(effect, parameterKey, out float authored) && AudioMath.IsFinite(authored))
             {
                 value = authored;
                 return true;
             }
 
             value = 0f;
+            return false;
+        }
+
+        protected override bool TryReadTarget(int shape, int node, int effect, object target, string parameterKey, out float value)
+        {
+            if (0 <= shape && shape < _chains.Length && target is DspEffect stage)
+            {
+                DspChain chain = _chains[shape];
+                int slot = chain.FindSlot(stage, effect);
+                if (0 <= slot && chain.TryGetParameter(slot, parameterKey, out float live) && AudioMath.IsFinite(live))
+                {
+                    value = live;
+                    return true;
+                }
+            }
+
+            value = 0f;
+            return false;
+        }
+
+        protected override bool TryWriteTarget(int shape, int node, int effect, object target, string parameterKey, float value)
+        {
+            if (0 <= shape && shape < _chains.Length && target is DspEffect stage)
+            {
+                DspChain chain = _chains[shape];
+                int slot = chain.FindSlot(stage, effect);
+                if (0 <= slot)
+                {
+                    return chain.TrySetParameter(slot, parameterKey, value);
+                }
+            }
+
             return false;
         }
 
@@ -196,6 +251,20 @@ namespace WallstopStudios.DxAudio
             }
 
             return updated;
+        }
+
+        private int MaxEffectCount()
+        {
+            int max = 0;
+            foreach (DspChain chain in _chains)
+            {
+                if (max < chain.Count)
+                {
+                    max = chain.Count;
+                }
+            }
+
+            return max;
         }
 
 #if UNITY_EDITOR

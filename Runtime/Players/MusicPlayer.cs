@@ -165,6 +165,7 @@ namespace WallstopStudios.DxAudio
                     }
                     if (value)
                     {
+                        voice.lastSamples = voice.source.timeSamples;
                         voice.source.Pause();
                     }
                 }
@@ -253,9 +254,27 @@ namespace WallstopStudios.DxAudio
         private MusicAttenuation _rampTo = MusicAttenuation.Unattenuated;
         private MusicRamp _duckProgress = MusicRamp.At(1f);
         private MusicRamp _volumeRamp = MusicRamp.At(1f);
+        private AudioSettings.AudioConfigurationChangeHandler _deviceChangedHandler;
+        private bool _observesDeviceChanges;
 #if UNITY_EDITOR
         private float _auditionGain = 1f;
 #endif
+
+        private static int ClampSamples(AudioClip clip, int samples)
+        {
+            if (clip == null)
+            {
+                return 0;
+            }
+
+            int length = clip.samples;
+            if (length <= 0 || samples <= 0)
+            {
+                return 0;
+            }
+
+            return length <= samples ? length - 1 : samples;
+        }
 
         // A source waiting on the listener or a clip load can still have the right music queued.
         private static bool WaitingForPlayback(AudioSource source)
@@ -505,6 +524,11 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
+                if (voice.source.isPlaying)
+                {
+                    voice.lastSamples = voice.source.timeSamples;
+                }
+
                 if (voice.waitingToPlay && !_paused && !WaitingForPlayback(voice.source))
                 {
                     voice.waitingToPlay = false;
@@ -546,6 +570,68 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        /// <summary>Recovers active and paused music decks that Unity stopped during an audio configuration reset.</summary>
+        internal void OnAudioConfigurationChanged(bool deviceChanged)
+        {
+            Voice lostCurrent = null;
+            foreach (Voice voice in _voices)
+            {
+                if (voice == null || !InUse(voice) || voice.source == null)
+                {
+                    continue;
+                }
+
+                AudioSource source = voice.source;
+                if (source.isPlaying)
+                {
+                    continue;
+                }
+
+                if (!VoiceClip.HoldsSound(source) || !source.isActiveAndEnabled)
+                {
+                    if (voice == _current)
+                    {
+                        lostCurrent = voice;
+                    }
+                    else
+                    {
+                        Silence(voice);
+                    }
+
+                    continue;
+                }
+
+                source.timeSamples = ClampSamples(source.clip, voice.lastSamples);
+                source.Play();
+                if (_paused)
+                {
+                    source.Pause();
+                    voice.waitingToPlay = true;
+                }
+                else
+                {
+                    voice.waitingToPlay = WaitingForPlayback(source);
+                }
+            }
+
+            if (lostCurrent != null)
+            {
+                try
+                {
+                    Silence(lostCurrent);
+                }
+                catch (Exception error)
+                {
+                    Debug.LogException(error, this);
+                }
+            }
+        }
+
+        private void OnEnable()
+        {
+            SetDeviceSubscription(true);
+        }
+
         private void Update()
         {
             Tick(Time.unscaledDeltaTime);
@@ -553,6 +639,7 @@ namespace WallstopStudios.DxAudio
 
         private void OnDestroy()
         {
+            SetDeviceSubscription(false);
             foreach (Voice voice in _voices)
             {
                 if (voice != null && voice.source != null)
@@ -832,6 +919,7 @@ namespace WallstopStudios.DxAudio
             source.clip = track.Clip;
             source.loop = track.Loop;
             source.time = track.StartTimeSeconds;
+            voice.lastSamples = source.timeSamples;
             source.mute = _muted;
             source.ignoreListenerPause = _playsWhilePaused;
             source.outputAudioMixerGroup = _library != null ? _library.MixerGroup : null;
@@ -890,6 +978,7 @@ namespace WallstopStudios.DxAudio
             }
             voice.track = null;
             voice.identity = new();
+            voice.lastSamples = 0;
             voice.waitingToPlay = false;
             voice.fadingOut = false;
             voice.fade = MusicRamp.At(0f);
@@ -1014,6 +1103,7 @@ namespace WallstopStudios.DxAudio
 
         private void EnsureVoices()
         {
+            SetDeviceSubscription(true);
             for (int index = 0; index < _voices.Length; ++index)
             {
                 if (_voices[index] != null && _voices[index].source != null)
@@ -1064,6 +1154,26 @@ namespace WallstopStudios.DxAudio
             }
         }
 
+        private void SetDeviceSubscription(bool listen)
+        {
+            if (listen == _observesDeviceChanges)
+            {
+                return;
+            }
+
+            if (listen)
+            {
+                _deviceChangedHandler ??= OnAudioConfigurationChanged;
+                AudioSettings.OnAudioConfigurationChanged += _deviceChangedHandler;
+            }
+            else if (_deviceChangedHandler != null)
+            {
+                AudioSettings.OnAudioConfigurationChanged -= _deviceChangedHandler;
+            }
+
+            _observesDeviceChanges = listen;
+        }
+
         private sealed class Voice
         {
             public readonly AudioSource source;
@@ -1073,6 +1183,7 @@ namespace WallstopStudios.DxAudio
             public MusicTrack track;
             public PlaybackIdentity identity;
             public float trim;
+            public int lastSamples;
             public MusicRamp fade = MusicRamp.At(0f);
             public bool fadingOut;
 

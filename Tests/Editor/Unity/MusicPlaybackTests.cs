@@ -973,6 +973,95 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(retired.isPlaying, Is.False);
         }
 
+        [Test]
+        public void ConfigurationResetRecoversActivePausedAndCrossfadingDecksAndEndsLostOnes()
+        {
+            using MadeObjects made = new();
+            MusicTrack theme = Track(made, "theme");
+            MusicTrack bridge = Track(made, "bridge");
+            MusicPlayer player = Player(made, theme, fade: 1f);
+            int stoppedCount = 0;
+            player.Stopped += () => ++stoppedCount;
+
+            // Active looping deck stopped by AudioSettings.Reset resumes at its last observed sample.
+            player.Play(theme);
+            AudioSource deck0 = player.GetMonitorSource(0);
+            deck0.timeSamples = 1_234;
+            player.Tick(0.05f);
+            deck0.Stop();
+            deck0.timeSamples = 0;
+
+            player.OnAudioConfigurationChanged(deviceChanged: false);
+
+            Assert.That(player.IsPlaying, Is.True);
+            Assert.That(deck0.isPlaying, Is.True);
+            Assert.That(deck0.timeSamples, Is.EqualTo(1_234));
+            Assert.That(stoppedCount, Is.Zero);
+
+            // Crossfading outgoing deck also recovers alongside the new current deck.
+            player.Play(bridge);
+            AudioSource deck1 = player.GetMonitorSource(1);
+            deck1.timeSamples = 567;
+            player.Tick(0.1f);
+            deck0.Stop();
+            deck0.timeSamples = 0;
+            deck1.Stop();
+            deck1.timeSamples = 0;
+
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+
+            Assert.That(deck0.isPlaying, Is.True, "outgoing crossfade deck recovers");
+            Assert.That(deck1.isPlaying, Is.True, "incoming current deck recovers");
+            Assert.That(deck1.timeSamples, Is.EqualTo(567));
+            Assert.That(stoppedCount, Is.Zero);
+
+            // Finish crossfade, pause, simulate reset zeroing the paused source, and verify unpause resumes at the saved playhead.
+            player.Tick(1f);
+            deck1.timeSamples = 2_048;
+            player.Paused = true;
+            deck1.Stop();
+            deck1.timeSamples = 0;
+
+            player.OnAudioConfigurationChanged(deviceChanged: false);
+
+            Assert.That(deck1.isPlaying, Is.False, "paused deck stays paused after reset");
+            Assert.That(deck1.timeSamples, Is.EqualTo(2_048), "paused deck keeps its saved playhead");
+            Assert.That(stoppedCount, Is.Zero);
+
+            player.Paused = false;
+            Assert.That(deck1.isPlaying, Is.True, "unpausing after reset resumes the deck");
+
+            // A deck whose clip disappeared during reset ends cleanly with Stopped.
+            deck1.Stop();
+            deck1.clip = null;
+            player.OnAudioConfigurationChanged(deviceChanged: false);
+
+            Assert.That(player.IsPlaying, Is.False);
+            Assert.That(stoppedCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ConfigurationResetIsolatesStoppedHandlerExceptionsSoOtherListenersStillRun()
+        {
+            using MadeObjects made = new();
+            MusicTrack theme = Track(made, "theme");
+            MusicPlayer player = Player(made, theme, fade: 0f);
+            player.Play(theme);
+            AudioSource deck = player.GetMonitorSource(0);
+            deck.Stop();
+            deck.clip = null;
+
+            player.Stopped += () => throw new InvalidOperationException("listener failure");
+            bool nextListenerRan = false;
+            AudioSettings.AudioConfigurationChangeHandler multicast = player.OnAudioConfigurationChanged;
+            multicast += _ => nextListenerRan = true;
+
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Exception, "InvalidOperationException: listener failure");
+            Assert.That(() => multicast(false), Throws.Nothing);
+            Assert.That(nextListenerRan, Is.True, "a throwing Stopped handler must not abort subsequent configuration-change listeners");
+            Assert.That(player.IsPlaying, Is.False);
+        }
+
         private sealed class Stage : DspEffectAsset
         {
             internal Action create;

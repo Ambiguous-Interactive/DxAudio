@@ -87,6 +87,22 @@ namespace WallstopStudios.DxAudio
             return held;
         }
 
+        private static TSlot[] HeldSlots<TSlot>(AudioFilterHost[] hosts, TSlot[] leases)
+            where TSlot : DspPoolSlot
+        {
+            int hostCount = hosts != null ? hosts.Length : 0;
+            TSlot[] held = hostCount == 0 ? Array.Empty<TSlot>() : new TSlot[hostCount];
+            for (int index = 0; index < hostCount; ++index)
+            {
+                if (hosts[index] != null && leases != null && index < leases.Length)
+                {
+                    held[index] = leases[index];
+                }
+            }
+
+            return held;
+        }
+
         /// <summary>Whether at least one prepared chain slot exists for <paramref name="asset" />.</summary>
         public bool IsPrepared(DspChainAsset asset)
         {
@@ -265,6 +281,9 @@ namespace WallstopStudios.DxAudio
             _graphs.CopySnapshot(graphBuckets);
 
             int hostCount = hosts != null ? hosts.Length : 0;
+            DspChainSlot[] previousChains = HeldSlots(hosts, voiceChainSlots);
+            DspChainSlot[] previousPlayChains = HeldSlots(hosts, voicePlayChainSlots);
+            DspGraphSlot[] previousGraphs = HeldSlots(hosts, voiceGraphSlots);
             DspChainAsset[] activeChains = HeldChains(hosts, voiceChainSlots);
             DspChainAsset[] activePlayChains = HeldChains(hosts, voicePlayChainSlots);
             DspGraphAsset[] activeGraphs = hostCount == 0 ? Array.Empty<DspGraphAsset>() : new DspGraphAsset[hostCount];
@@ -288,7 +307,20 @@ namespace WallstopStudios.DxAudio
             try
             {
                 _layout.Rebuild(() =>
-                    RebuildPass(chainBuckets, graphBuckets, hosts, activeChains, activePlayChains, activeGraphs, voiceChainSlots, voicePlayChainSlots, voiceGraphSlots)
+                    RebuildPass(
+                        chainBuckets,
+                        graphBuckets,
+                        hosts,
+                        previousChains,
+                        previousPlayChains,
+                        previousGraphs,
+                        activeChains,
+                        activePlayChains,
+                        activeGraphs,
+                        voiceChainSlots,
+                        voicePlayChainSlots,
+                        voiceGraphSlots
+                    )
                 );
             }
             catch
@@ -303,6 +335,9 @@ namespace WallstopStudios.DxAudio
             List<(DspChainAsset Key, int Count)> chainBuckets,
             List<(DspGraphAsset Key, int Count)> graphBuckets,
             AudioFilterHost[] hosts,
+            DspChainSlot[] previousChains,
+            DspChainSlot[] previousPlayChains,
+            DspGraphSlot[] previousGraphs,
             DspChainAsset[] activeChains,
             DspChainAsset[] activePlayChains,
             DspGraphAsset[] activeGraphs,
@@ -413,6 +448,186 @@ namespace WallstopStudios.DxAudio
 
                     nextGraphs[index] = replacement;
                 }
+            }
+
+            /*
+                Replay live parameter changes onto freshly built slots before mutating pool or host state. If a custom
+                effect parameter setter triggers another layout change, abort cleanly so AudioLayout.Rebuild retries
+                from the untouched live slots. If a setter modifies a source slot mid-copy, re-sync that replacement
+                before publication so no accepted live change is lost.
+            */
+            const int MaxCopyPasses = 4;
+            int[] chainVersions = new int[hostCount];
+            int[] playChainVersions = new int[hostCount];
+            int[] graphVersions = new int[hostCount];
+            bool stillMutated = false;
+            for (int copyPass = 0; copyPass < MaxCopyPasses; ++copyPass)
+            {
+                bool resync = 0 < copyPass;
+                bool copiedAny = false;
+                for (int index = 0; index < hostCount; ++index)
+                {
+                    AudioFilterHost host = hosts[index];
+                    if (host == null)
+                    {
+                        continue;
+                    }
+
+                    DspChainSlot previousChain = index < previousChains.Length ? previousChains[index] : null;
+                    DspChainSlot currentChain = voiceChainSlots != null && index < voiceChainSlots.Length ? voiceChainSlots[index] : null;
+                    DspChainSlot nextChain = nextChains[index];
+                    if (
+                        nextChain != null
+                        && ReferenceEquals(currentChain, previousChain)
+                        && previousChain != null
+                        && previousChain.Asset != null
+                        && previousChain.Asset == nextChain.Asset
+                        && (!resync || chainVersions[index] != previousChain.ChangeVersion)
+                    )
+                    {
+                        chainVersions[index] = previousChain.ChangeVersion;
+                        if (resync)
+                        {
+                            nextChain.RestoreAuthoredParameters();
+                            if (passVersion != _layout.Version)
+                            {
+                                return;
+                            }
+                        }
+
+                        previousChain.CopyLiveChangesTo(nextChain);
+                        copiedAny = true;
+                        if (passVersion != _layout.Version)
+                        {
+                            return;
+                        }
+                    }
+
+                    DspChainSlot previousPlayChain = index < previousPlayChains.Length ? previousPlayChains[index] : null;
+                    DspChainSlot currentPlayChain = voicePlayChainSlots != null && index < voicePlayChainSlots.Length ? voicePlayChainSlots[index] : null;
+                    DspChainSlot nextPlayChain = nextPlayChains[index];
+                    if (
+                        nextPlayChain != null
+                        && ReferenceEquals(currentPlayChain, previousPlayChain)
+                        && previousPlayChain != null
+                        && previousPlayChain.Asset != null
+                        && previousPlayChain.Asset == nextPlayChain.Asset
+                        && (!resync || playChainVersions[index] != previousPlayChain.ChangeVersion)
+                    )
+                    {
+                        playChainVersions[index] = previousPlayChain.ChangeVersion;
+                        if (resync)
+                        {
+                            nextPlayChain.RestoreAuthoredParameters();
+                            if (passVersion != _layout.Version)
+                            {
+                                return;
+                            }
+                        }
+
+                        previousPlayChain.CopyLiveChangesTo(nextPlayChain);
+                        copiedAny = true;
+                        if (passVersion != _layout.Version)
+                        {
+                            return;
+                        }
+                    }
+
+                    DspGraphSlot previousGraph = index < previousGraphs.Length ? previousGraphs[index] : null;
+                    DspGraphSlot currentGraph = voiceGraphSlots != null && index < voiceGraphSlots.Length ? voiceGraphSlots[index] : null;
+                    DspGraphSlot nextGraph = nextGraphs[index];
+                    if (
+                        nextGraph != null
+                        && ReferenceEquals(currentGraph, previousGraph)
+                        && previousGraph != null
+                        && previousGraph.Asset != null
+                        && previousGraph.Asset == nextGraph.Asset
+                        && (!resync || graphVersions[index] != previousGraph.ChangeVersion)
+                    )
+                    {
+                        graphVersions[index] = previousGraph.ChangeVersion;
+                        if (resync)
+                        {
+                            nextGraph.RestoreAuthoredParameters();
+                            if (passVersion != _layout.Version)
+                            {
+                                return;
+                            }
+                        }
+
+                        previousGraph.CopyLiveChangesTo(nextGraph);
+                        copiedAny = true;
+                        if (passVersion != _layout.Version)
+                        {
+                            return;
+                        }
+                    }
+                }
+
+                if (!copiedAny)
+                {
+                    stillMutated = false;
+                    break;
+                }
+
+                bool mutated = false;
+                for (int index = 0; index < hostCount; ++index)
+                {
+                    if (hosts[index] == null)
+                    {
+                        continue;
+                    }
+
+                    DspChainSlot previousChain = index < previousChains.Length ? previousChains[index] : null;
+                    if (
+                        previousChain != null
+                        && voiceChainSlots != null
+                        && index < voiceChainSlots.Length
+                        && ReferenceEquals(voiceChainSlots[index], previousChain)
+                        && chainVersions[index] != previousChain.ChangeVersion
+                    )
+                    {
+                        mutated = true;
+                        break;
+                    }
+
+                    DspChainSlot previousPlayChain = index < previousPlayChains.Length ? previousPlayChains[index] : null;
+                    if (
+                        previousPlayChain != null
+                        && voicePlayChainSlots != null
+                        && index < voicePlayChainSlots.Length
+                        && ReferenceEquals(voicePlayChainSlots[index], previousPlayChain)
+                        && playChainVersions[index] != previousPlayChain.ChangeVersion
+                    )
+                    {
+                        mutated = true;
+                        break;
+                    }
+
+                    DspGraphSlot previousGraph = index < previousGraphs.Length ? previousGraphs[index] : null;
+                    if (
+                        previousGraph != null
+                        && voiceGraphSlots != null
+                        && index < voiceGraphSlots.Length
+                        && ReferenceEquals(voiceGraphSlots[index], previousGraph)
+                        && graphVersions[index] != previousGraph.ChangeVersion
+                    )
+                    {
+                        mutated = true;
+                        break;
+                    }
+                }
+
+                stillMutated = mutated;
+                if (!mutated)
+                {
+                    break;
+                }
+            }
+
+            if (stillMutated)
+            {
+                return;
             }
 
             _chains.Clear();

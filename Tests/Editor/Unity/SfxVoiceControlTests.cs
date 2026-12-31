@@ -1851,6 +1851,154 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.Stop(fresh), Is.True);
         }
 
+        [Test]
+        public void ConfigurationResetRecoversContinuousAndPausedLoopsAndReportsEndedOneShot()
+        {
+            using MadeObjects made = new();
+            SfxCue loopCue = Cue(made, "hum", loop: true);
+            SfxCue shotCue = Cue(made, "tap", loop: false);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(loopCue, shotCue) { VoiceCount = 4, LoopingVoiceLimit = 3 }));
+
+            List<SfxVoiceHandle> ended = new();
+            player.VoiceStopped += (handle, _) => ended.Add(handle);
+
+            Assert.That(player.TryPlayLooping(loopCue, out SfxVoiceHandle cont), Is.True);
+            Assert.That(player.TryPlayLooping(loopCue, out SfxVoiceHandle paused), Is.True);
+            Assert.That(player.TryPlayDrivenLoop(loopCue, out SfxVoiceHandle driven), Is.True);
+            Assert.That(player.TryPlay(shotCue, out SfxVoiceHandle shot), Is.True);
+
+            AudioSource contSource = Voice(player, cont);
+            AudioSource pausedSource = Voice(player, paused);
+            AudioSource drivenSource = Voice(player, driven);
+            AudioSource shotSource = Voice(player, shot);
+
+            contSource.timeSamples = 16_000;
+            pausedSource.timeSamples = 24_000;
+            player.Tick(Tick);
+            Assert.That(player.TrySetPaused(paused, true), Is.True);
+
+            // Simulate Unity's AudioSettings.Reset stopping every source and zeroing timeSamples.
+            contSource.Stop();
+            contSource.timeSamples = 0;
+            pausedSource.Stop();
+            pausedSource.timeSamples = 0;
+            drivenSource.Stop();
+            drivenSource.timeSamples = 0;
+            shotSource.Stop();
+            shotSource.timeSamples = 0;
+
+            player.OnAudioConfigurationChanged(deviceChanged: false);
+            player.Tick(Tick);
+
+            Assert.That(player.IsLoopHeld(cont), Is.True, "continuous loop stays held");
+            Assert.That(contSource.isPlaying, Is.True, "continuous loop restarts playing");
+            Assert.That(contSource.timeSamples, Is.EqualTo(16_000), "continuous loop resumes at its last observed sample");
+
+            Assert.That(player.IsLoopHeld(paused), Is.True, "paused loop stays held");
+            Assert.That(pausedSource.isPlaying, Is.False, "paused loop stays paused");
+            Assert.That(pausedSource.timeSamples, Is.EqualTo(24_000), "paused loop keeps its paused sample");
+            Assert.That(player.TrySetPaused(paused, false), Is.True);
+            Assert.That(pausedSource.isPlaying, Is.True, "unpausing after reset resumes the paused loop");
+
+            Assert.That(player.IsLoopHeld(driven), Is.True, "driven loop stays held for its next RestartLoop");
+            Assert.That(drivenSource.isPlaying, Is.False, "idle driven loop is not auto-started");
+            Assert.That(player.RestartLoop(driven), Is.True);
+            Assert.That(drivenSource.isPlaying, Is.True);
+
+            Assert.That(player.IsPlaying(shot), Is.False, "stopped one-shot ends cleanly");
+            Assert.That(ended, Is.EqualTo(new[] { shot }), "only the one-shot is reported");
+
+            // A continuous loop whose clip disappeared during reset ends with VoiceStopped.
+            contSource.Stop();
+            contSource.clip = null;
+            player.OnAudioConfigurationChanged(deviceChanged: false);
+            player.Tick(Tick);
+            Assert.That(player.IsLoopHeld(cont), Is.False);
+            Assert.That(ended, Is.EqualTo(new[] { shot, cont }));
+
+            player.StopAll();
+        }
+
+        [Test]
+        public void ConfigurationResetRecoveredPausedOneShotEndsCleanlyAtRestAndScheduledStartUsesDspClock()
+        {
+            using MadeObjects made = new();
+            SfxCue shotCue = Cue(made, "tap", loop: false);
+            SfxCue loopCue = Cue(made, "hum", loop: true);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(shotCue, loopCue) { VoiceCount = 3, LoopingVoiceLimit = 1 }));
+
+            List<SfxVoiceHandle> ended = new();
+            player.VoiceStopped += (handle, _) => ended.Add(handle);
+
+            // 1. Paused one-shot recovered after reset updates origin to resumeSamples so finishing at that playhead retires it.
+            Assert.That(player.TryPlay(shotCue, out SfxVoiceHandle pausedShot), Is.True);
+            AudioSource pausedSource = Voice(player, pausedShot);
+            pausedSource.timeSamples = 12_000;
+            Assert.That(player.TrySetPaused(pausedShot, true), Is.True);
+
+            pausedSource.Stop();
+            pausedSource.timeSamples = 0;
+            player.OnAudioConfigurationChanged(deviceChanged: false);
+            Assert.That(pausedSource.isPlaying, Is.False);
+            Assert.That(pausedSource.timeSamples, Is.EqualTo(12_000));
+
+            Assert.That(player.TrySetPaused(pausedShot, false), Is.True);
+            Assert.That(pausedSource.isPlaying, Is.True);
+
+            // Simulate Unity finishing the one-shot and returning timeSamples to the resume position written before Play().
+            pausedSource.Stop();
+            pausedSource.timeSamples = 12_000;
+            player.Tick(Tick);
+            Assert.That(player.IsPlaying(pausedShot), Is.False, "recovered paused one-shot finishes cleanly when resting at its resume sample");
+            Assert.That(ended, Is.EqualTo(new[] { pausedShot }), "VoiceStopped fires once for the finished recovered one-shot");
+
+            // 2. Driven loop paused mid-pass keeps its TryGetPlaybackTime across reset, and reports between-pass rest once unpaused and finished.
+            Assert.That(player.TryPlayDrivenLoop(loopCue, out SfxVoiceHandle driven), Is.True);
+            AudioSource drivenSource = Voice(player, driven);
+            drivenSource.timeSamples = 16_000;
+            Assert.That(player.TrySetPaused(driven, true), Is.True);
+            Assert.That(player.TryGetPlaybackTime(driven, out float beforeDriven), Is.True);
+
+            drivenSource.Stop();
+            drivenSource.timeSamples = 0;
+            player.OnAudioConfigurationChanged(deviceChanged: false);
+            drivenSource.Stop();
+            drivenSource.timeSamples = 0;
+            player.OnAudioConfigurationChanged(deviceChanged: false);
+            Assert.That(drivenSource.isPlaying, Is.False);
+            Assert.That(drivenSource.timeSamples, Is.EqualTo(16_000));
+            Assert.That(player.TryGetPlaybackTime(driven, out float afterDriven), Is.True, "paused mid-pass driven loop keeps its playback time across repeated resets");
+            Assert.That(afterDriven, Is.EqualTo(beforeDriven).Within(1e-4f));
+
+            Assert.That(player.TrySetPaused(driven, false), Is.True);
+            drivenSource.Stop();
+            drivenSource.timeSamples = 16_000;
+            Assert.That(player.TryGetPlaybackTime(driven, out _), Is.False, "recovered driven loop reads as between passes after its pass finishes");
+
+            // 3. Scheduled voice waiting while AudioListener.pause is true keeps its DSP-clock start time across reset.
+            bool savedPause = AudioListener.pause;
+            try
+            {
+                AudioListener.pause = true;
+                double scheduled = AudioSettings.dspTime + 5d;
+                Assert.That(player.TryPlay(shotCue, SfxPlayOptions.Default.WithStartDspTime(scheduled), out SfxVoiceHandle waiting), Is.True);
+                AudioSource waitingSource = Voice(player, waiting);
+                waitingSource.Stop();
+                waitingSource.timeSamples = 0;
+
+                player.OnAudioConfigurationChanged(deviceChanged: false);
+                Assert.That(waitingSource.isPlaying, Is.True, "scheduled voice stays scheduled across reset while listener is paused");
+                Assert.That(player.IsPlaying(waiting), Is.False, "a voice waiting on a future DSP start is not yet sounding");
+                Assert.That(player.TryGetPlaybackTime(waiting, out float waitingTime), Is.True, "scheduled voice remains live after reset");
+                Assert.That(waitingTime, Is.Zero);
+            }
+            finally
+            {
+                AudioListener.pause = savedPause;
+                player.StopAll();
+            }
+        }
+
         public enum PlayEnd
         {
             [Obsolete("Name how the play ends.", true)]

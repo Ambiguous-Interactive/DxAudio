@@ -15,6 +15,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>The asset every graph in this slot was built from.</summary>
         public DspGraphAsset Asset { get; }
 
+        protected override int ShapeCount => _graphs.Length;
+
         /// <summary>How many channel block shapes this slot has prepared.</summary>
         internal int PreparedShapeCount => _graphs.Length;
 
@@ -71,6 +73,95 @@ namespace WallstopStudios.DxAudio
             }
 
             return graph.TryGetChain(node, out DspChain chain) && chain.TrySetParameter(effect, parameterKey, value);
+        }
+
+        private static bool TryReadKnob(DspGraph graph, int node, int effect, string parameterKey, out float value)
+        {
+            DspEffect stage = 0 <= effect && graph.TryGetChain(node, out DspChain chain) && effect < chain.Count ? chain[effect] : null;
+            float knob = 0f;
+            for (int attempt = 0; attempt < MaxKnobReads; ++attempt)
+            {
+                if (!TryRead(graph, node, effect, parameterKey, out float live))
+                {
+                    value = 0f;
+                    return false;
+                }
+
+                knob = graph.UnmodulatedValue(node, stage, parameterKey, live) ?? live;
+
+                // The audio thread can apply the wire between the two reads. Read again until the value holds still.
+                if (TryRead(graph, node, effect, parameterKey, out float again) && again == live)
+                {
+                    break;
+                }
+            }
+
+            if (!AudioMath.IsFinite(knob))
+            {
+                value = 0f;
+                return false;
+            }
+
+            value = knob;
+            return true;
+        }
+
+        private static bool TryFindSource(DspGraph graph, int nodeHint, DspSource target, out int node)
+        {
+            if (graph.TryGetSource(nodeHint, out DspSource hinted) && ReferenceEquals(hinted, target))
+            {
+                node = nodeHint;
+                return true;
+            }
+
+            int nodes = graph.NodeCount;
+            for (int index = 0; index < nodes; ++index)
+            {
+                if (index != nodeHint && graph.TryGetSource(index, out DspSource candidate) && ReferenceEquals(candidate, target))
+                {
+                    node = index;
+                    return true;
+                }
+            }
+
+            node = -1;
+            return false;
+        }
+
+        private static bool TryFindEffect(DspGraph graph, int nodeHint, int effectHint, DspEffect target, out int node, out DspChain chain, out int slot)
+        {
+            if (graph.TryGetChain(nodeHint, out DspChain hinted))
+            {
+                int hintedSlot = hinted.FindSlot(target, effectHint);
+                if (0 <= hintedSlot)
+                {
+                    node = nodeHint;
+                    chain = hinted;
+                    slot = hintedSlot;
+                    return true;
+                }
+            }
+
+            int nodes = graph.NodeCount;
+            for (int index = 0; index < nodes; ++index)
+            {
+                if (index != nodeHint && graph.TryGetChain(index, out DspChain candidate))
+                {
+                    int found = candidate.FindSlot(target, effectHint);
+                    if (0 <= found)
+                    {
+                        node = index;
+                        chain = candidate;
+                        slot = found;
+                        return true;
+                    }
+                }
+            }
+
+            node = -1;
+            chain = null;
+            slot = -1;
+            return false;
         }
 
         /// <summary>Builds one graph for every block shape up to <paramref name="shapes" /> channels.</summary>
@@ -145,7 +236,13 @@ namespace WallstopStudios.DxAudio
                 return SetEveryShape(node, -1, address.KeyText, value);
             }
 
-            if (!template.TryGetChain(node, out DspChain chain) || !address.NamesEffectOf(chain))
+            if (!template.TryGetChain(node, out _))
+            {
+                return false;
+            }
+
+            int maxEffects = MaxChainEffectCount(node);
+            if (address.EffectIndex.HasValue && (address.EffectIndex.Value < 0 || maxEffects <= address.EffectIndex.Value))
             {
                 return false;
             }
@@ -153,7 +250,7 @@ namespace WallstopStudios.DxAudio
             string key = address.Key;
             bool updated = false;
             int first = address.EffectIndex ?? 0;
-            int end = address.EffectIndex.HasValue ? first + 1 : chain.Count;
+            int end = address.EffectIndex.HasValue ? first + 1 : maxEffects;
             for (int effect = first; effect < end; ++effect)
             {
                 if (SetEveryShape(node, effect, key, value))
@@ -177,37 +274,113 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        // A wire can be driving the parameter on this shape. The knob under it is what a new play starts from.
-        protected override bool TryReadFirstShape(int node, int effect, string parameterKey, out float value)
+        protected override void CaptureAuthoredStages()
         {
-            DspGraph graph = _graphs[0];
-            DspEffect stage = 0 <= effect && graph.TryGetChain(node, out DspChain chain) ? chain[effect] : null;
-            float knob = 0f;
-            for (int attempt = 0; attempt < MaxKnobReads; ++attempt)
+            if (_graphs.Length == 0 || !_graphs[0].IsPrepared)
             {
-                if (!TryRead(graph, node, effect, parameterKey, out float live))
+                BeginAuthoredStages(0, hasNodes: true);
+                return;
+            }
+
+            DspGraph template = _graphs[0];
+            int nodes = template.NodeCount;
+            int total = 0;
+            for (int node = 0; node < nodes; ++node)
+            {
+                if (template.TryGetSource(node, out _))
                 {
-                    value = 0f;
-                    return false;
+                    ++total;
                 }
-
-                knob = graph.UnmodulatedValue(node, stage, parameterKey, live) ?? live;
-
-                // The audio thread can apply the wire between the two reads. Read again until the value holds still.
-                if (TryRead(graph, node, effect, parameterKey, out float again) && again == live)
+                else if (template.TryGetChain(node, out DspChain chain))
                 {
-                    break;
+                    total += chain.Count;
                 }
             }
 
-            if (!AudioMath.IsFinite(knob))
+            BeginAuthoredStages(total, hasNodes: true);
+            int stage = 0;
+            for (int node = 0; node < nodes; ++node)
             {
-                value = 0f;
-                return false;
+                if (template.TryGetSource(node, out _))
+                {
+                    RecordAuthoredStage(stage++, node, -1);
+                }
+                else if (template.TryGetChain(node, out DspChain chain))
+                {
+                    int effects = chain.Count;
+                    for (int effect = 0; effect < effects; ++effect)
+                    {
+                        RecordAuthoredStage(stage++, node, effect);
+                    }
+                }
+            }
+        }
+
+        protected override object ResolveTarget(int shape, int node, int effect)
+        {
+            if (shape < 0 || _graphs.Length <= shape)
+            {
+                return null;
             }
 
-            value = knob;
-            return true;
+            DspGraph graph = _graphs[shape];
+            if (effect < 0)
+            {
+                return graph.TryGetSource(node, out DspSource source) ? source : null;
+            }
+
+            return graph.TryGetChain(node, out DspChain chain) && effect < chain.Count ? chain[effect] : null;
+        }
+
+        // A wire can be driving the parameter on this shape. The knob under it is what a new play starts from.
+        protected override bool TryReadShape(int shape, int node, int effect, string parameterKey, out float value)
+        {
+            if (0 <= shape && shape < _graphs.Length)
+            {
+                return TryReadKnob(_graphs[shape], node, effect, parameterKey, out value);
+            }
+
+            value = 0f;
+            return false;
+        }
+
+        protected override bool TryReadTarget(int shape, int node, int effect, object target, string parameterKey, out float value)
+        {
+            if (0 <= shape && shape < _graphs.Length)
+            {
+                DspGraph graph = _graphs[shape];
+                if (target is DspSource source && TryFindSource(graph, node, source, out int sourceNode))
+                {
+                    return TryReadKnob(graph, sourceNode, -1, parameterKey, out value);
+                }
+
+                if (target is DspEffect stage && TryFindEffect(graph, node, effect, stage, out int chainNode, out _, out int slot))
+                {
+                    return TryReadKnob(graph, chainNode, slot, parameterKey, out value);
+                }
+            }
+
+            value = 0f;
+            return false;
+        }
+
+        protected override bool TryWriteTarget(int shape, int node, int effect, object target, string parameterKey, float value)
+        {
+            if (0 <= shape && shape < _graphs.Length)
+            {
+                DspGraph graph = _graphs[shape];
+                if (target is DspSource source && TryFindSource(graph, node, source, out _))
+                {
+                    return source.TrySetParameter(parameterKey, value);
+                }
+
+                if (target is DspEffect stage && TryFindEffect(graph, node, effect, stage, out _, out DspChain chain, out int slot))
+                {
+                    return chain.TrySetParameter(slot, parameterKey, value);
+                }
+            }
+
+            return false;
         }
 
         /*
@@ -246,6 +419,20 @@ namespace WallstopStudios.DxAudio
             }
 
             return updated;
+        }
+
+        private int MaxChainEffectCount(int node)
+        {
+            int max = 0;
+            foreach (DspGraph graph in _graphs)
+            {
+                if (graph.TryGetChain(node, out DspChain chain) && max < chain.Count)
+                {
+                    max = chain.Count;
+                }
+            }
+
+            return max;
         }
     }
 }
