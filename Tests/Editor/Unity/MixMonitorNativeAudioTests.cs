@@ -334,10 +334,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
 
             System.Collections.Generic.List<float> captured = new(rate);
+            int targetSamples = (int)(rate * 0.85d);
             music.Play(track);
             try
             {
-                for (int frame = 0; frame < 30; ++frame)
+                for (int frame = 0; frame < 120 && captured.Count < targetSamples; ++frame)
                 {
                     yield return null;
                     int count = AudioRenderer.GetSampleCountForCaptureFrame();
@@ -353,6 +354,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     }
                 }
 
+                // Tick once after capturing past the hand-off so MusicPlayer clears the finished intro state.
+                music.Tick(0.05f);
                 Assert.That(music.IsPlaying, Is.True, "music keeps playing after intro hand-off");
                 Assert.That(music.TryGetIntroSchedule(0, out _, out _), Is.False, "pending intro completed after hand-off");
             }
