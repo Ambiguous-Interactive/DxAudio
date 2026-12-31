@@ -2,6 +2,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 {
     using System;
     using NUnit.Framework;
+    using UnityEditor;
     using UnityEngine;
 
     public sealed class MusicIntroTests
@@ -617,6 +618,197 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.GetComponentsInChildren<AudioSource>().Length, Is.EqualTo(MusicPlayer.VoiceCount));
             Assert.That(player.GetIntroMonitorSource(0) == null, Is.True);
             player.Stop(0f);
+        }
+
+        [Test]
+        public void PitchChangeAtOrAfterHandOffDoesNotPushLoopIntoTheFuture()
+        {
+            using MadeObjects made = new();
+            AudioClip intro = Clip(made, "intro", samples: 16_000, frequency: 8_000); // 2.0 s
+            AudioClip loop = Clip(made, "loop", samples: 32_000, frequency: 8_000);
+            MusicTrack track = IntroTrack(made, "level", intro, loop);
+            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 0f, track);
+
+            player.Play(track);
+            Assert.That(player.TryGetIntroSchedule(0, out double introDsp, out double mainDsp), Is.True);
+            AudioSource introSource = player.GetIntroMonitorSource(0);
+            AudioSource mainSource = player.GetMainMonitorSource(0);
+
+            // Simulate FMOD finishing the intro slightly before mainDsp while a pitch ramp is active.
+            introSource.Stop();
+            player.SetPitch(1.5f, 1f, MusicEase.Linear);
+            player.Tick(0.1f, mainDsp - 0.005d);
+            Assert.That(player.TryGetIntroSchedule(0, out _, out double afterEarlyTickMainDsp), Is.True);
+            Assert.That(afterEarlyTickMainDsp, Is.EqualTo(mainDsp), "ended intro must not reschedule loop forward by full intro duration");
+
+            // Passing mainDsp completes the hand-off cleanly while pitch still applies to mainSource.
+            player.Tick(0.1f, mainDsp + 0.01d);
+            Assert.That(player.TryGetIntroSchedule(0, out _, out _), Is.False);
+            Assert.That(mainSource.isPlaying, Is.True);
+            Assert.That(mainSource.pitch, Is.GreaterThan(1f));
+            Assert.That(introDsp, Is.LessThan(mainDsp));
+            player.Stop(0f);
+        }
+
+        [Test]
+        public void AudioConfigurationResetAfterIntroFinishesRecoversLoopWithoutReplayingIntro()
+        {
+            using MadeObjects made = new();
+            AudioClip intro = Clip(made, "intro", samples: 16_000, frequency: 8_000);
+            AudioClip loop = Clip(made, "loop", samples: 32_000, frequency: 8_000);
+            MusicTrack track = IntroTrack(made, "level", intro, loop);
+            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 0f, track);
+
+            player.Play(track);
+            AudioSource introSource = player.GetIntroMonitorSource(0);
+            AudioSource mainSource = player.GetMainMonitorSource(0);
+
+            // Simulate intro having finished and loop having started before Tick could clear hasPendingIntro.
+            introSource.Stop();
+            mainSource.timeSamples = 4_000;
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+
+            Assert.That(player.TryGetIntroSchedule(0, out _, out _), Is.False, "completed intro is cleared instead of replayed on reset");
+            Assert.That(introSource.isPlaying, Is.False);
+            Assert.That(mainSource.isPlaying, Is.True);
+            player.Stop(0f);
+        }
+
+        [Test]
+        public void ExternalPauseAndListenerPauseDoNotKillIntroAcrossDspTime()
+        {
+            using MadeObjects made = new();
+            AudioClip intro = Clip(made, "intro", samples: 16_000, frequency: 8_000); // 2.0 s
+            AudioClip loop = Clip(made, "loop", samples: 32_000, frequency: 8_000);
+            MusicTrack track = IntroTrack(made, "level", intro, loop);
+            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 0f, track);
+            int stops = 0;
+            player.Stopped += () => ++stops;
+
+            // External AudioSource.Pause() mid-intro must survive ticks past mainStartDspTime + margin.
+            player.Play(track);
+            Assert.That(player.TryGetIntroSchedule(0, out _, out double mainDsp), Is.True);
+            AudioSource introSource = player.GetIntroMonitorSource(0);
+            introSource.timeSamples = 4_000;
+            introSource.Pause();
+
+            player.Tick(0.1f, mainDsp + 5d);
+            Assert.That(stops, Is.Zero);
+            Assert.That(player.TryGetIntroSchedule(0, out _, out _), Is.True, "externally paused intro must not be cleared by wall dspTime");
+            Assert.That(introSource.clip == intro, Is.True);
+            Assert.That(introSource.timeSamples, Is.EqualTo(4_000));
+            player.Stop(0f);
+
+            // AudioListener.pause with _playsWhilePaused == false suspends intro and reschedules cleanly on resume.
+            bool originalListenerPause = AudioListener.pause;
+            try
+            {
+                using SerializedObject serialized = new(player);
+                serialized.FindProperty("_playsWhilePaused").boolValue = false;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+
+                AudioListener.pause = false;
+                player.Play(track);
+                Assert.That(player.TryGetIntroSchedule(0, out _, out double initialMainDsp), Is.True);
+                introSource = player.GetIntroMonitorSource(0);
+                AudioSource mainSource = player.GetMainMonitorSource(0);
+                introSource.timeSamples = 6_000; // 1.25 s remaining
+
+                AudioListener.pause = true;
+                player.Tick(0.1f, initialMainDsp + 10d);
+                Assert.That(stops, Is.Zero);
+                Assert.That(player.TryGetIntroSchedule(0, out _, out _), Is.True);
+                Assert.That(introSource.isPlaying, Is.False);
+                Assert.That(mainSource.isPlaying, Is.False);
+
+                AudioListener.pause = false;
+                player.Tick(0.1f, initialMainDsp + 11d);
+                Assert.That(player.TryGetIntroSchedule(0, out double resumedIntroDsp, out double resumedMainDsp), Is.True);
+                Assert.That(resumedMainDsp - resumedIntroDsp, Is.EqualTo(1.25d).Within(1e-9d));
+                Assert.That(introSource.timeSamples, Is.EqualTo(6_000));
+                Assert.That(introSource.isPlaying, Is.True);
+                Assert.That(mainSource.isPlaying, Is.True);
+                player.Stop(0f);
+            }
+            finally
+            {
+                AudioListener.pause = originalListenerPause;
+            }
+        }
+
+        [Test]
+        public void DestroyingIntroClipWhilePausedEndsPlaybackOnUnpauseInsteadOfSkippingToLoop()
+        {
+            using MadeObjects made = new();
+            AudioClip intro = Clip(made, "intro", samples: 16_000, frequency: 8_000);
+            AudioClip loop = Clip(made, "loop", samples: 32_000, frequency: 8_000);
+            MusicTrack track = IntroTrack(made, "level", intro, loop);
+            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 0f, track);
+
+            int stops = 0;
+            player.Stopped += () => ++stops;
+
+            player.Play(track);
+            player.Paused = true;
+            made.DestroyNow(intro);
+            player.Paused = false;
+
+            Assert.That(stops, Is.EqualTo(1), "destroyed intro clip while paused must fire Stopped on unpause");
+            Assert.That(player.IsPlaying, Is.False);
+            Assert.That(player.GetMainMonitorSource(0).isPlaying, Is.False);
+        }
+
+        [Test]
+        public void StackedOverridesAndExternalMixScaleWithIntroTracksAndBusChain()
+        {
+            using MadeObjects made = new();
+            MusicTrack town = IntroTrack(made, "town", Clip(made, "town-intro", 16_000), Clip(made, "town-loop", 32_000));
+            MusicTrack boss = IntroTrack(made, "boss", Clip(made, "boss-intro", 16_000), Clip(made, "boss-loop", 32_000));
+            MusicTrack victory = IntroTrack(made, "victory", Clip(made, "victory-intro", 16_000), Clip(made, "victory-loop", 32_000));
+            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 0f, town, boss, victory);
+
+            player.Play(town);
+            MusicOverrideLease bossLease = player.Override(boss);
+            MusicOverrideLease victoryLease = player.Override(victory);
+            Assert.That(player.Current, Is.SameAs(victory));
+            Assert.That(player.IsPlaying, Is.True);
+
+            Assert.That(player.ReleaseOverride(victoryLease), Is.True);
+            Assert.That(player.Current, Is.SameAs(boss));
+            Assert.That(player.IsPlaying, Is.True);
+
+            Assert.That(player.ReleaseOverride(bossLease), Is.True);
+            Assert.That(player.Current, Is.SameAs(town));
+            Assert.That(player.IsPlaying, Is.True);
+            player.Stop(0f);
+
+            // External mix scaling past VoiceCount (4 simultaneous intro tracks) applies BusChain to every intro host.
+            MusicPlayer external = made.Track(new GameObject("ext-intro-4")).AddComponent<MusicPlayer>();
+            MusicTrack[] four = new MusicTrack[4];
+            for (int index = 0; index < 4; ++index)
+            {
+                four[index] = IntroTrack(made, $"t{index}", Clip(made, $"i{index}", 16_000), Clip(made, $"l{index}", 32_000));
+            }
+            external.Library = made.Track(MusicLibrary.Create(new(four) { FadeInSeconds = 0f, FadeOutSeconds = 1f }));
+            Assert.That(external.TryUseExternalMix(), Is.True);
+            DspChainAsset bus = GainChain(made, 0.5f);
+            external.BusChain = bus;
+
+            for (int index = 0; index < 4; ++index)
+            {
+                external.Play(four[index]);
+                external.CurrentVoiceGain = 0.8f;
+            }
+
+            Assert.That(external.DeckCount, Is.EqualTo(4));
+            for (int index = 0; index < 4; ++index)
+            {
+                AudioFilterHost introHost = external.GetIntroMonitorSource(index).GetComponent<AudioFilterHost>();
+                float[] block = { 1f, -1f };
+                introHost.ProcessBuffer(block, 1);
+                Assert.That(block, Is.EqualTo(new[] { 0.5f, -0.5f }), $"deck {index} intro host carries BusChain");
+            }
+            external.Stop(0f);
         }
 
         private sealed class ScaleStage : DspEffectAsset

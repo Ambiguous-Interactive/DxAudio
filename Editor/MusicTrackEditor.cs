@@ -24,6 +24,7 @@ namespace WallstopStudios.DxAudio.Editor
         private const string BlockedMessage = "The clip's type did not change; a per-platform override or a read-only file may block it.";
 
         private string _warning;
+        private AudioClip _blockedClip;
 
         public override VisualElement CreateInspectorGUI()
         {
@@ -48,10 +49,10 @@ namespace WallstopStudios.DxAudio.Editor
 
         private void Rebuild(VisualElement container, MusicTrack track)
         {
-            Rebuild(container, track, track == null ? null : track.Clip);
+            Rebuild(container, track, track == null ? null : track.Clip, track == null ? null : track.IntroClip);
         }
 
-        private void Rebuild(VisualElement container, MusicTrack track, AudioClip clip)
+        private void Rebuild(VisualElement container, MusicTrack track, AudioClip clip, AudioClip introClip)
         {
             container.Clear();
             if (track == null)
@@ -61,7 +62,7 @@ namespace WallstopStudios.DxAudio.Editor
 
             VisualElement problems = DxAudioInspectorUi.AddSection(container, "Problems");
             IReadOnlyList<DxAudioValidation.Finding> findings = DxAudioValidation.Find(track, clip);
-            problems.Add(new DxAudioInspectorUi.ProblemList(findings, "No active problems.", index => FindFix(findings[index], container, track, clip)));
+            problems.Add(new DxAudioInspectorUi.ProblemList(findings, "No active problems.", index => FindFix(findings[index], container, track, clip, introClip)));
             VisualElement effects = DxAudioInspectorUi.AddSection(container, "Effects");
             VisualElement rows = new VisualElement();
             effects.Add(rows);
@@ -74,10 +75,10 @@ namespace WallstopStudios.DxAudio.Editor
             }
 
             VisualElement transport = DxAudioInspectorUi.AddSection(container, "Clip Preview");
-            if (track.IntroClip != null)
+            if (introClip != null)
             {
                 string bodyKind = track.Loop ? "loop" : "clip";
-                transport.Add(new Label($"Intro {track.IntroClip.length:0.###}s into {clip.length:0.###}s {bodyKind}; starts at {track.StartTimeSeconds:0.###}s."));
+                transport.Add(new Label($"Intro {introClip.length:0.###}s into {clip.length:0.###}s {bodyKind}; starts at {track.StartTimeSeconds:0.###}s."));
             }
             else
             {
@@ -115,11 +116,11 @@ namespace WallstopStudios.DxAudio.Editor
             transport.Add(controls);
 
             VisualElement section = DxAudioInspectorUi.AddSection(container, "Clip Import");
-            section.Add(BuildClipImport(track, clip, container, track.ResolvedClipLoadType, "clip", StatusName, ApplyButtonName));
-            if (track.IntroClip != null && track.IntroClip != clip)
+            section.Add(BuildClipImport(track, clip, introClip, clip, container, track.ResolvedClipLoadType, "clip", StatusName, ApplyButtonName));
+            if (introClip != null && introClip != clip)
             {
-                MusicClipLoadType resolvedIntro = MusicLoadPolicy.Resolve(track.IntroClip.length, track.ClipLoadType);
-                section.Add(BuildClipImport(track, track.IntroClip, container, resolvedIntro, "intro clip", IntroStatusName, ApplyIntroButtonName));
+                MusicClipLoadType resolvedIntro = MusicLoadPolicy.Resolve(introClip.length, track.ClipLoadType);
+                section.Add(BuildClipImport(track, clip, introClip, introClip, container, resolvedIntro, "intro clip", IntroStatusName, ApplyIntroButtonName));
             }
             if (_warning != null)
             {
@@ -127,18 +128,37 @@ namespace WallstopStudios.DxAudio.Editor
             }
         }
 
-        private Action FindFix(DxAudioValidation.Finding finding, VisualElement container, MusicTrack track, AudioClip clip)
+        private Action FindFix(DxAudioValidation.Finding finding, VisualElement container, MusicTrack track, AudioClip clip, AudioClip introClip)
         {
-            return finding.Rule switch
+            if (finding.Rule == DxAudioValidation.Rule.NoTrackClip)
             {
-                DxAudioValidation.Rule.NoTrackClip => () => DxAudioInspectorUi.FocusProperty(container.parent, finding.PropertyPath),
-                DxAudioValidation.Rule.ClipLoadType => MusicClipImport.CanApply(clip) ? () => Write(track, clip, track.ResolvedClipLoadType, container) : null,
-                _ => () => DxAudioAuthoringWindow.Open(finding.Asset),
-            };
+                return () => DxAudioInspectorUi.FocusProperty(container.parent, finding.PropertyPath);
+            }
+
+            if (finding.Rule == DxAudioValidation.Rule.ClipLoadType)
+            {
+                bool mainMismatch = MusicClipImport.TryGetAppliedLoadType(clip, out MusicClipLoadType mainApplied) && mainApplied != track.ResolvedClipLoadType;
+                if (mainMismatch)
+                {
+                    return MusicClipImport.CanApply(clip) ? () => Write(track, clip, introClip, clip, track.ResolvedClipLoadType, container) : null;
+                }
+
+                if (introClip != null && introClip != clip)
+                {
+                    MusicClipLoadType resolvedIntro = MusicLoadPolicy.Resolve(introClip.length, track.ClipLoadType);
+                    return MusicClipImport.CanApply(introClip) ? () => Write(track, clip, introClip, introClip, resolvedIntro, container) : null;
+                }
+
+                return null;
+            }
+
+            return () => DxAudioAuthoringWindow.Open(finding.Asset);
         }
 
         private VisualElement BuildClipImport(
             MusicTrack track,
+            AudioClip mainClip,
+            AudioClip introClip,
             AudioClip clip,
             VisualElement container,
             MusicClipLoadType resolved,
@@ -156,8 +176,12 @@ namespace WallstopStudios.DxAudio.Editor
 
             if (applied == resolved)
             {
-                // Settling the mismatch any other way also settles the blocked write that reported it.
-                _warning = null;
+                // Settling the mismatch on the blocked clip clears the warning without masking another clip's warning.
+                if (_blockedClip == null || _blockedClip == clip)
+                {
+                    _warning = null;
+                    _blockedClip = null;
+                }
                 view.Add(new Label($"{clip.length:0.#}s {label}, imported as {applied}.") { name = statusName });
                 return view;
             }
@@ -169,7 +193,7 @@ namespace WallstopStudios.DxAudio.Editor
                 return view;
             }
 
-            Button apply = new Button(() => Write(track, clip, resolved, container)) { text = $"Apply {resolved} to the {label}", name = applyName };
+            Button apply = new Button(() => Write(track, mainClip, introClip, clip, resolved, container)) { text = $"Apply {resolved} to the {label}", name = applyName };
             view.Add(apply);
             return view;
         }
@@ -179,15 +203,17 @@ namespace WallstopStudios.DxAudio.Editor
             SfxAudition.DestroyPreview(target);
         }
 
-        private void Write(MusicTrack track, AudioClip clip, MusicClipLoadType resolved, VisualElement container)
+        private void Write(MusicTrack track, AudioClip mainClip, AudioClip introClip, AudioClip targetClip, MusicClipLoadType resolved, VisualElement container)
         {
             // A reimport can replace the loaded clip, so rebuild from the clip the asset database loads by path.
-            string path = AssetDatabase.GetAssetPath(clip);
-            bool applied = MusicClipImport.TryApply(clip, resolved);
-            AudioClip fresh = string.IsNullOrEmpty(path) ? clip : AssetDatabase.LoadAssetAtPath<AudioClip>(path);
+            string path = AssetDatabase.GetAssetPath(targetClip);
+            bool applied = MusicClipImport.TryApply(targetClip, resolved);
+            AudioClip fresh = string.IsNullOrEmpty(path) ? targetClip : AssetDatabase.LoadAssetAtPath<AudioClip>(path);
             _warning = applied ? null : BlockedMessage;
-            AudioClip mainClip = clip == track.Clip ? fresh : track.Clip;
-            Rebuild(container, track, mainClip);
+            _blockedClip = applied ? null : fresh;
+            AudioClip updatedMain = targetClip == mainClip ? fresh : mainClip;
+            AudioClip updatedIntro = targetClip == introClip ? fresh : introClip;
+            Rebuild(container, track, updatedMain, updatedIntro);
         }
     }
 }

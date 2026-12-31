@@ -1,6 +1,6 @@
-<!-- Keep this short. A reader should know why this exists after one sentence. -->
-
 DISCLOSURE: LLM-GENERATED TEXT
+
+<!-- Keep this short. A reader should know why this exists after one sentence. -->
 
 **Why:**
 

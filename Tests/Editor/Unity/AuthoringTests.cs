@@ -660,6 +660,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(introStatus.text, Does.Contain("the track asks for Streaming"));
                 Assert.That(applyIntro != null, Is.True);
                 Assert.That(applyIntro.text, Does.Contain("Apply Streaming to the intro clip"));
+                Assert.That(MusicClipImport.Matches(withIntro), Is.False);
+                Assert.That(DxAudioValidation.FindAsset(withIntro), Has.Count.EqualTo(1));
             }
             finally
             {
@@ -667,6 +669,28 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 {
                     Object.DestroyImmediate(editor);
                 }
+            }
+
+            // SfxAudition.Play(MusicTrack) auditions IntroClip when StartTimeSeconds is inside it, and Clip when past it.
+            AudioClip intro = Clip(made, 2f);
+            AudioClip body = Clip(made, 4f);
+            MusicTrack inIntro = made.Track(MusicTrack.Create(new MusicTrackOptions(body) { IntroClip = intro, StartTimeSeconds = 0.5f }));
+            MusicTrack pastIntro = made.Track(MusicTrack.Create(new MusicTrackOptions(body) { IntroClip = intro, StartTimeSeconds = 3f }));
+            try
+            {
+                AudioSource first = SfxAudition.Play(inIntro);
+                Assert.That(first != null, Is.True);
+                Assert.That(first.clip == intro, Is.True);
+                Assert.That(first.time, Is.EqualTo(0.5f).Within(0.05f));
+
+                AudioSource second = SfxAudition.Play(pastIntro);
+                Assert.That(second != null, Is.True);
+                Assert.That(second.clip == body, Is.True);
+                Assert.That(second.time, Is.EqualTo(1f).Within(0.05f));
+            }
+            finally
+            {
+                SfxAudition.DestroyPreview();
             }
         }
 

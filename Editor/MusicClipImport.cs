@@ -30,7 +30,7 @@ namespace WallstopStudios.DxAudio.Editor
             return true;
         }
 
-        /// <summary>Whether the clip's effective load type is the one its track resolves to.</summary>
+        /// <summary>Whether the track's clip (and optional intro clip) match the load type the track resolves to.</summary>
         public static bool Matches(MusicTrack track)
         {
             if (track == null || track.Clip == null)
@@ -38,7 +38,19 @@ namespace WallstopStudios.DxAudio.Editor
                 return false;
             }
 
-            return TryGetAppliedLoadType(track.Clip, out MusicClipLoadType applied) && applied == track.ResolvedClipLoadType;
+            if (!TryGetAppliedLoadType(track.Clip, out MusicClipLoadType applied) || applied != track.ResolvedClipLoadType)
+            {
+                return false;
+            }
+
+            AudioClip intro = track.IntroClip;
+            if (intro == null || intro == track.Clip)
+            {
+                return true;
+            }
+
+            MusicClipLoadType resolvedIntro = MusicLoadPolicy.Resolve(intro.length, track.ClipLoadType);
+            return TryGetAppliedLoadType(intro, out MusicClipLoadType appliedIntro) && appliedIntro == resolvedIntro;
         }
 
         /// <summary>Whether the clip has an importer this editor can write.</summary>
