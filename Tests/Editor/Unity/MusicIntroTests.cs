@@ -206,7 +206,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AudioSource intro3Source = player.GetIntroMonitorSource(0);
             AudioSource main3Source = player.GetMainMonitorSource(0);
             Assert.That(intro3Source != null, Is.True);
-            UnityEngine.Object.DestroyImmediate(intro3Source);
+            made.DestroyNow(intro3Source);
             player.Tick(0.05f);
             Assert.That(stops, Is.EqualTo(1), "destroying intro source before hand-off must retire the voice");
             Assert.That(player.IsPlaying, Is.False);
