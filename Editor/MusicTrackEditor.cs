@@ -60,6 +60,12 @@ namespace WallstopStudios.DxAudio.Editor
                 return;
             }
 
+            if (_blockedClip != null && _blockedClip != clip && _blockedClip != introClip)
+            {
+                _warning = null;
+                _blockedClip = null;
+            }
+
             VisualElement problems = DxAudioInspectorUi.AddSection(container, "Problems");
             IReadOnlyList<DxAudioValidation.Finding> findings = DxAudioValidation.Find(track, clip);
             problems.Add(new DxAudioInspectorUi.ProblemList(findings, "No active problems.", index => FindFix(findings[index], container, track, clip, introClip)));
@@ -130,29 +136,12 @@ namespace WallstopStudios.DxAudio.Editor
 
         private Action FindFix(DxAudioValidation.Finding finding, VisualElement container, MusicTrack track, AudioClip clip, AudioClip introClip)
         {
-            if (finding.Rule == DxAudioValidation.Rule.NoTrackClip)
+            return finding.Rule switch
             {
-                return () => DxAudioInspectorUi.FocusProperty(container.parent, finding.PropertyPath);
-            }
-
-            if (finding.Rule == DxAudioValidation.Rule.ClipLoadType)
-            {
-                bool mainMismatch = MusicClipImport.TryGetAppliedLoadType(clip, out MusicClipLoadType mainApplied) && mainApplied != track.ResolvedClipLoadType;
-                if (mainMismatch)
-                {
-                    return MusicClipImport.CanApply(clip) ? () => Write(track, clip, introClip, clip, track.ResolvedClipLoadType, container) : null;
-                }
-
-                if (introClip != null && introClip != clip)
-                {
-                    MusicClipLoadType resolvedIntro = MusicLoadPolicy.Resolve(introClip.length, track.ClipLoadType);
-                    return MusicClipImport.CanApply(introClip) ? () => Write(track, clip, introClip, introClip, resolvedIntro, container) : null;
-                }
-
-                return null;
-            }
-
-            return () => DxAudioAuthoringWindow.Open(finding.Asset);
+                DxAudioValidation.Rule.NoTrackClip => () => DxAudioInspectorUi.FocusProperty(container.parent, finding.PropertyPath),
+                DxAudioValidation.Rule.ClipLoadType => MusicClipImport.CanApply(clip) ? () => Write(track, clip, introClip, clip, track.ResolvedClipLoadType, container) : null,
+                _ => () => DxAudioAuthoringWindow.Open(finding.Asset),
+            };
         }
 
         private VisualElement BuildClipImport(

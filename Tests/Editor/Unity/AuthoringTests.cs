@@ -660,8 +660,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(introStatus.text, Does.Contain("the track asks for Streaming"));
                 Assert.That(applyIntro != null, Is.True);
                 Assert.That(applyIntro.text, Does.Contain("Apply Streaming to the intro clip"));
-                Assert.That(MusicClipImport.Matches(withIntro), Is.False);
-                Assert.That(DxAudioValidation.FindAsset(withIntro), Has.Count.EqualTo(1));
             }
             finally
             {

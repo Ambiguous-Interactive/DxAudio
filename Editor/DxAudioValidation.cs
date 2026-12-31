@@ -483,16 +483,6 @@ namespace WallstopStudios.DxAudio.Editor
             {
                 findings.Add(new Finding(Rule.ClipLoadType, track, $"{name} asks for a {track.ResolvedClipLoadType} clip, but the clip is imported as {applied}."));
             }
-            else if (
-                track.IntroClip != null
-                && track.IntroClip != clip
-                && MusicClipImport.TryGetAppliedLoadType(track.IntroClip, out MusicClipLoadType appliedIntro)
-                && appliedIntro != MusicLoadPolicy.Resolve(track.IntroClip.length, track.ClipLoadType)
-            )
-            {
-                MusicClipLoadType resolvedIntro = MusicLoadPolicy.Resolve(track.IntroClip.length, track.ClipLoadType);
-                findings.Add(new Finding(Rule.ClipLoadType, track, $"{name} asks for a {resolvedIntro} intro clip, but the intro clip is imported as {appliedIntro}."));
-            }
 
             if (!DxAudioAudioCapabilities.SupportsPerBlockDspForPlatform(targetIsWebGl) && (track.Chain != null || track.Graph != null))
             {

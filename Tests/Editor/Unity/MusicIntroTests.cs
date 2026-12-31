@@ -672,6 +672,51 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(introSource.isPlaying, Is.False);
             Assert.That(mainSource.isPlaying, Is.True);
             player.Stop(0f);
+
+            // Simulate a real device reset stopping BOTH sources after main had already started advancing.
+            player.Play(track);
+            introSource = player.GetIntroMonitorSource(0);
+            mainSource = player.GetMainMonitorSource(0);
+            introSource.Stop();
+            mainSource.Stop();
+            mainSource.timeSamples = 6_000;
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+
+            Assert.That(player.TryGetIntroSchedule(0, out _, out _), Is.False, "stopped post-hand-off reset recovers loop instead of replaying intro");
+            Assert.That(introSource.isPlaying, Is.False);
+            Assert.That(mainSource.isPlaying, Is.True);
+            player.Stop(0f);
+        }
+
+        [Test]
+        public void PitchChangeWhileExternallyPausedReschedulesOnceIntroResumes()
+        {
+            using MadeObjects made = new();
+            AudioClip intro = Clip(made, "intro", samples: 16_000, frequency: 8_000); // 2.0 s
+            AudioClip loop = Clip(made, "loop", samples: 32_000, frequency: 8_000);
+            MusicTrack track = IntroTrack(made, "level", intro, loop);
+            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 0f, track);
+
+            player.Play(track);
+            Assert.That(player.TryGetIntroSchedule(0, out double introDsp, out double initialMainDsp), Is.True);
+            AudioSource introSource = player.GetIntroMonitorSource(0);
+
+            // Externally pause mid-intro (4,000 samples = 0.5 s elapsed -> 1.5 s remaining at pitch 1).
+            introSource.timeSamples = 4_000;
+            introSource.Pause();
+
+            // Changing pitch while paused must NOT stamp scheduledPitch prematurely.
+            player.Pitch = 2f;
+            Assert.That(player.TryGetIntroSchedule(0, out _, out double pausedMainDsp), Is.True);
+            Assert.That(pausedMainDsp, Is.EqualTo(initialMainDsp));
+
+            // Once intro unpauses, Tick reschedules mainStartDspTime to match the 2x pitch (1.5 s / 2 = 0.75 s remaining).
+            introSource.UnPause();
+            double resumeDsp = introDsp + 0.6d;
+            player.Tick(0.05f, resumeDsp);
+            Assert.That(player.TryGetIntroSchedule(0, out _, out double rescheduledMainDsp), Is.True);
+            Assert.That(rescheduledMainDsp, Is.EqualTo(resumeDsp + 0.75d).Within(1e-6d));
+            player.Stop(0f);
         }
 
         [Test]

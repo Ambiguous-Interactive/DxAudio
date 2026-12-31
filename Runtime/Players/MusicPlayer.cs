@@ -537,16 +537,15 @@ namespace WallstopStudios.DxAudio
         {
             AudioSource intro = voice.introSource;
             AudioClip introClip = intro != null ? intro.clip : null;
-            if (
-                intro == null
-                || introClip == null
-                || voice.introSuspended
-                || WaitingForPlayback(voice)
-                || (0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspNow)
-                || (voice.introStartDspTime <= dspNow && !intro.isPlaying)
-            )
+            if (intro == null || introClip == null || (0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspNow))
             {
                 voice.scheduledPitch = pitch;
+                return;
+            }
+
+            // Do not stamp scheduledPitch on transient pauses or waiting states so playback reschedules once it resumes.
+            if (voice.introSuspended || WaitingForPlayback(voice) || (voice.introStartDspTime <= dspNow && !intro.isPlaying))
+            {
                 return;
             }
 
@@ -1043,7 +1042,13 @@ namespace WallstopStudios.DxAudio
 
                     if (!_paused)
                     {
-                        if (WaitingForPlayback(voice))
+                        bool mainAlreadyAdvanced =
+                            !voice.introSuspended && intro != null && !intro.isPlaying && VoiceClip.IsAtRest(intro, voice.introOriginSamples) && 0 < voice.source.timeSamples;
+                        if (mainAlreadyAdvanced)
+                        {
+                            CompleteIntroHandOff(voice);
+                        }
+                        else if (WaitingForPlayback(voice))
                         {
                             if (!voice.introSuspended)
                             {
@@ -1131,9 +1136,8 @@ namespace WallstopStudios.DxAudio
                             !_paused
                             && !voice.introSuspended
                             && !WaitingForPlayback(voice)
-                            && 0d < voice.mainStartDspTime
-                            && voice.mainStartDspTime <= dspNow
                             && (intro == null || !intro.isPlaying)
+                            && ((0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspNow) || 0 < source.timeSamples)
                         );
                     if (alreadyHandedOff)
                     {
