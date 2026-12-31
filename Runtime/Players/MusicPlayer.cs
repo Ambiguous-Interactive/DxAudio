@@ -432,7 +432,7 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
-                if (!_preparing)
+                if (!_preparing && !_selectionPending)
                 {
                     ClearTransitionOptions();
                 }
@@ -449,7 +449,7 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
-                if (!_preparing)
+                if (!_preparing && !_selectionPending)
                 {
                     ClearTransitionOptions();
                 }
@@ -484,7 +484,7 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
-                if (!_preparing)
+                if (!_preparing && !_selectionPending)
                 {
                     ClearTransitionOptions();
                 }
@@ -533,7 +533,7 @@ namespace WallstopStudios.DxAudio
             }
             finally
             {
-                if (!_preparing)
+                if (!_preparing && !_selectionPending)
                 {
                     ClearTransitionOptions();
                 }
@@ -943,9 +943,16 @@ namespace WallstopStudios.DxAudio
             else if (_current != null && !IsSelectedOrStacked(_current))
             {
                 // A failed or deferred request can keep its context or a stacked override, but a superseded override must fade.
+                MusicPlayOptions deferredOptions = _transitionOptions;
+                bool deferredShorten = _shortenOutgoingFades;
                 StartSelection(null, null);
+                if (_selectionPending)
+                {
+                    _transitionOptions = deferredOptions;
+                    _shortenOutgoingFades = deferredShorten;
+                }
             }
-            else
+            else if (!_selectionPending)
             {
                 ClearTransitionOptions();
             }
