@@ -576,22 +576,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         [TestCase(false)]
         [TestCase(true)]
-        public void AnOverrideThatFailsDuringSetupReturnsToTheContext(bool paused)
+        public void AnOverrideThatFailsDuringSetupReturnsToThePreviousSelection(bool paused)
         {
             using MadeObjects made = new();
             MusicTrack town = Track(made, "town");
+            MusicTrack bridge = Track(made, "bridge");
             MusicPlayer player = Player(made, town);
             player.Paused = paused;
             player.Play(town);
+            MusicOverrideLease prior = new();
             if (paused)
             {
-                _ = player.Override(Track(made, "bridge"));
+                prior = player.Override(bridge);
             }
 
             MusicTrack broken = Track(made, "cave", Chain(made, 0.5f, () => throw new InvalidOperationException()));
             Assert.Throws<InvalidOperationException>(() => player.Override(broken));
-            Assert.That(player.Current, Is.SameAs(town));
-            Assert.That(player.IsOverridden, Is.False);
+            Assert.That(player.Current, Is.SameAs(paused ? bridge : town));
+            Assert.That(player.IsOverridden, Is.EqualTo(paused));
+            if (paused)
+            {
+                prior.Dispose();
+                Assert.That(player.Current, Is.SameAs(town));
+                Assert.That(player.IsOverridden, Is.False);
+            }
+
             player.Paused = false;
             player.Tick(2f);
             Assert.That(player.GetMonitorSource(0).clip, Is.SameAs(town.Clip));
@@ -612,8 +621,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspChainAsset chain = Chain(made, 0.5f);
             MusicTrack town = Track(made, "town", chain);
             player.Play(town);
-            _ = player.Override(bridge);
-            player.Tick(2f);
+            using (player.Override(bridge))
+            {
+                player.Tick(2f);
+            }
+
             MusicOverrideLease active = player.Override(Track(made, "battle"));
             player.Tick(2f);
             player.Paused = paused;
@@ -630,7 +642,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             stage.create = Fail;
             if (replaceWithContext)
             {
-                Assert.Throws<InvalidOperationException>(() => player.Override(town));
+                Assert.Throws<InvalidOperationException>(() => player.Play(town));
             }
             else
             {
@@ -864,10 +876,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.TrackChanged += _ => ++changes;
             if (route == 0)
             {
+                stale.Dispose();
                 player.ReleaseOverride(active);
             }
             else if (route == 1)
             {
+                stale.Dispose();
                 active.Dispose();
             }
             else if (route < 4)
@@ -888,7 +902,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 made.DestroyNow(old);
             }
 
-            stale.Dispose();
+            if (2 <= route)
+            {
+                stale.Dispose();
+            }
             player.Tick(0.1f);
             Assert.That(player.Current, Is.SameAs(town));
             Assert.That(player.TryObserveDeck(0, out MusicTrack selected, out _), Is.True);

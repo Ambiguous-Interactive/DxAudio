@@ -65,7 +65,9 @@ precision, so adding a short interval to a large timestamp can round down to an 
 | `TrackChanged`      | The track that now plays                       |
 | `Stopped`           | The music stopped                              |
 | `Current`           | The track selected now, override included      |
+| `IsOverridden`      | Whether one or more overrides are stacked      |
 | `IsPlaying`         | The voice is sounding with a loaded clip       |
+| `Pitch`             | Target pitch scale for every music voice       |
 | `Attenuation`       | The gain and filters applied this frame        |
 | `TargetAttenuation` | The gain and filters the live ducks compose to |
 

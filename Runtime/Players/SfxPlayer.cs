@@ -355,12 +355,9 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Whether a source that is not playing sits where a sound that ran out leaves it, not where a pause holds one.</summary>
-        /// <remarks>A clip that runs out reads its length in that frame, and then the last position that was set. <c>Stop</c> reads zero.</remarks>
         private static bool IsAtRest(AudioSource source, in VoicePlayback active)
         {
-            AudioClip clip = source.clip;
-            int playhead = source.timeSamples;
-            return clip == null || playhead <= active.origin || clip.samples <= playhead;
+            return VoiceClip.IsAtRest(source, active.origin);
         }
 
         private static bool RunsInPlace(SfxDspOverrideMode mode)

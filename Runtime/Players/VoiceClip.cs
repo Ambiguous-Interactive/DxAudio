@@ -62,5 +62,14 @@ namespace WallstopStudios.DxAudio
             AudioDataLoadState state = clip.loadState;
             return state == AudioDataLoadState.Failed || (isPlaying && state == AudioDataLoadState.Unloaded);
         }
+
+        /// <summary>Whether a source that is not playing sits where a sound that ran out leaves it, not where a pause holds one.</summary>
+        /// <remarks>A clip that runs out reads its length in that frame, and then the last position that was set. <c>Stop</c> reads zero.</remarks>
+        internal static bool IsAtRest(AudioSource source, int originSamples)
+        {
+            AudioClip clip = source.clip;
+            int playhead = source.timeSamples;
+            return clip == null || playhead <= originSamples || clip.samples <= playhead;
+        }
     }
 }
