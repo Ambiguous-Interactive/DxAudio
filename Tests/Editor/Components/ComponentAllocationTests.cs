@@ -22,9 +22,9 @@ namespace WallstopStudios.DxAudio.Tests.Components
             }
 
             long start = Stopwatch.GetTimestamp();
-            long counted = AllocationCounter.Count(action, MeasuredCalls, out long compiled);
+            long counted = AllocationCounter.Count(action, MeasuredCalls);
             double meanMicroseconds = (Stopwatch.GetTimestamp() - start) * 1_000_000d / Stopwatch.Frequency / MeasuredCalls;
-            AllocationCounter.AssertNoAllocations(counted, compiled, operation);
+            Assert.That(counted, Is.Zero, $"{operation} ({MeasuredCalls:N0} calls) allocated {counted} {AllocationCounter.Unit}.");
             TestContext.Out.WriteLine($"Component timing for {operation} on {SystemInfo.processorType}, {MeasuredCalls} calls. Mean {meanMicroseconds:F3} us per call.");
         }
 

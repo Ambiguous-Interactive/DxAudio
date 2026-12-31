@@ -422,7 +422,7 @@ namespace WallstopStudios.DxAudio.Components
                 _activeOwner = null;
             }
 
-            bool isLoop = targetCue != null && targetCue.Loop;
+            bool isLoop = targetCue != null && targetCue.IsLooping;
             SfxVoiceHandle handle;
             bool started;
             if (targetCue != null)
