@@ -15,6 +15,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             return made.Track(DspChainAsset.Create(new(stage)));
         }
 
+        private static AudioSource SourceFor(MusicPlayer player, AudioClip clip)
+        {
+            for (int index = 0; index < player.DeckCount; ++index)
+            {
+                AudioSource source = player.GetMonitorSource(index);
+                if (source != null && source.clip == clip)
+                {
+                    return source;
+                }
+            }
+
+            return null;
+        }
+
         private static AudioClip Clip(MadeObjects made, string name = "music", int samples = 32_000, int frequency = 8_000)
         {
             return made.Track(AudioClip.Create(name, samples, 1, frequency, stream: false));
@@ -301,7 +315,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             MusicOverrideLease bossLease = player.Override(boss);
             MusicOverrideLease victoryLease = player.Override(victory, MusicPlayOptions.Default.WithStartTimeSeconds(0.5f));
             Assert.That(player.Current, Is.SameAs(victory));
-            Assert.That(player.GetMonitorSource(2).timeSamples, Is.EqualTo(4_000));
+            AudioSource victorySource = SourceFor(player, victory.Clip);
+            Assert.That(victorySource != null, Is.True);
+            Assert.That(victorySource.timeSamples, Is.EqualTo(4_000));
 
             // Releasing victory hands back to boss, not town.
             Assert.That(player.ReleaseOverride(victoryLease), Is.True);
@@ -361,7 +377,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             // Releasing victory when boss's effect throws must still fade victory out cleanly.
             MusicOverrideLease victoryLease = player.Override(victory);
             player.Tick(0.5f);
-            AudioSource victorySource = player.GetMonitorSource(0);
+            AudioSource victorySource = SourceFor(player, victory.Clip);
+            Assert.That(victorySource != null, Is.True);
             Assert.That(victorySource.clip, Is.SameAs(victory.Clip));
 
             bossStage.create = () => throw new InvalidOperationException("boss failed");

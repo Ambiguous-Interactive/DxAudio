@@ -621,12 +621,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             DspChainAsset chain = Chain(made, 0.5f);
             MusicTrack town = Track(made, "town", chain);
             player.Play(town);
-            using (player.Override(bridge))
-            {
-                player.Tick(2f);
-            }
-
+            MusicOverrideLease bridgeLease = player.Override(bridge);
+            player.Tick(2f);
             MusicOverrideLease active = player.Override(Track(made, "battle"));
+            bridgeLease.Dispose();
             player.Tick(2f);
             player.Paused = paused;
             Stage stage = (Stage)chain.Effects[0];
