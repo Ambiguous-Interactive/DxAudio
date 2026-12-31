@@ -12,12 +12,14 @@ All notable changes to this package are documented here. The format follows [Kee
 - Mark a voice that fades out with `SfxVoiceState.isFadingOut`, which a new cue takes before every other busy voice ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 - Set or ramp the volume and pitch, follow a transform, and update low-pass and DSP parameters on any live sound with `SfxPlayer.TrySetVolume`, `TrySetPitch`, `TrySetFollowTarget`, `TrySetLowPass`, `TrySetDspParameter` and `TrySetGraphParameter` ([#462](https://github.com/Ambiguous-Interactive/DxAudio/issues/462), [#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
 - Hear each sound end with `SfxPlayer.VoiceStopped` ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
+- Override per-call fade durations, ease curves and start time on `MusicPlayer.Play`, `PlayContext` and `Override` with `MusicPlayOptions`, fade out with `MusicPlayer.Stop(float, MusicEase)`, and scale or ramp music pitch with `MusicPlayer.Pitch` and `SetPitch` ([#465](https://github.com/Ambiguous-Interactive/DxAudio/issues/465)).
 
 ### Changed
 
 - **Breaking:** Use `SfxVoiceHandle` for loops too; it replaces `SfxLoopHandle`, so drop `ToVoiceHandle()` and keep the handle that the player returns, because `voice` and `lease` no longer make one ([#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
 - **Breaking:** Replace `StopLoop` with `Stop`, `TrySetLoopPosition` with `TrySetPosition` and `TrySetLoopGain` with `TrySetVolume`, which each work for a loop and a one-shot ([#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
 - Move a paused or waiting one-shot with `TrySetPosition`, which returned `false` for it ([#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
+- **Breaking:** Stack `MusicPlayer.Override` leases in last-in, first-out order so releasing the top override returns to the previous live override instead of dropping directly to the context ([#465](https://github.com/Ambiguous-Interactive/DxAudio/issues/465)).
 
 ### Fixed
 
@@ -27,6 +29,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Restore live DSP parameter changes by effect instance across structural chain and graph edits instead of dropping restoration for every channel shape ([#488](https://github.com/Ambiguous-Interactive/DxAudio/issues/488)).
 - Preserve live DSP parameter changes across audio device configuration changes in every prepared shape while still restoring authored values on the next assignment ([#474](https://github.com/Ambiguous-Interactive/DxAudio/issues/474)).
 - Keep held continuous loops, player-paused sounds and active `MusicPlayer` decks at their playheads after an audio configuration reset instead of leaving them silent ([#597](https://github.com/Ambiguous-Interactive/DxAudio/issues/597)).
+- Keep a non-looping `MusicTrack` alive when the game pauses its `AudioSource` directly instead of ending it on the next update ([#596](https://github.com/Ambiguous-Interactive/DxAudio/issues/596)).
 
 ## [0.9.0] - 2026-12-27
 

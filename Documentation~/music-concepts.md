@@ -75,9 +75,12 @@ the result to each music voice. `Attenuation` reports the value applied this fra
 
 The player volume levels for SFX and music default to 1 and clamp to the range from 0 to 1. They scale new and active voices and survive library
 changes. Music level changes ramp over 10 ms of update time and multiply the track level, fade, and duck gain.
+`MusicPlayer.Pitch` and `SetPitch` scale playback rate for all active and outgoing music voices, clamped to `[0.125, 3]`.
 
 Muting detaches output and keeps state, so loops and music resume in time. Pause holds each voice at its playhead
 and keeps loops, leases and mute state. A cue or track started during the pause waits at its start.
+A non-looping track also stays alive when the game pauses its `AudioSource` directly after playback starts, and resumes
+when unpaused without firing `Stopped`.
 See [voice selection](cue-concepts.md#how-a-voice-is-chosen) for how paused cues share the pool.
 The player pause settings work independently of `AudioListener.pause`. Asking for the same music preserves
 a voice the player paused or queued. If the listener or a load hides whether a track already ended,

@@ -260,6 +260,45 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(BaseCategory)]
+        public void PlayingWithMusicOptionsPitchRampAndNestedOverridesAllocatesNothing()
+        {
+            using MadeObjects made = new();
+            MusicTrack town = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "town" }));
+            MusicTrack boss = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "boss" }));
+            MusicTrack victory = made.Track(MusicTrack.Create(new MusicTrackOptions(Clip(made)) { Context = "victory" }));
+            MusicPlayer player = made.Track(new GameObject("music-options")).AddComponent<MusicPlayer>();
+            player.Library = made.Track(MusicLibrary.Create(new(town, boss, victory) { FadeInSeconds = 0.2f, FadeOutSeconds = 0.2f }));
+            MusicPlayOptions template = MusicPlayOptions.Default.WithFadeInEase(MusicEase.OutSine).WithFadeOutEase(MusicEase.InOutSine);
+            int cycles = 0;
+
+            void Exercise()
+            {
+                MusicPlayOptions fast = template.WithFadeInSeconds(0.1f).WithFadeOutSeconds(0.1f).WithStartTimeSeconds(0.05f);
+                if (player.PlayContext("town", fast))
+                {
+                    player.SetPitch(0.75f, 0.2f, MusicEase.OutQuad);
+                    player.Tick(0.05f);
+                    MusicOverrideLease first = player.Override(boss, fast);
+                    MusicOverrideLease second = player.Override(victory, fast);
+                    bool buriedReleased = !player.ReleaseOverride(first);
+                    bool topReleased = player.ReleaseOverride(second);
+                    player.Tick(0.05f);
+                    player.Pitch = 1f;
+                    player.Stop(0.1f, MusicEase.Linear);
+                    player.Tick(0.1f);
+                    if (buriedReleased && topReleased && !player.IsOverridden)
+                    {
+                        ++cycles;
+                    }
+                }
+            }
+
+            MeasureMusic("options, pitch ramp, nested overrides, stop and tick", Exercise);
+            Assert.That(cycles, Is.EqualTo(WarmupCalls + MeasuredCalls));
+        }
+
+        [Test]
         public void AnExternalMixReusesTheVoicesAfterAPeak()
         {
             using MadeObjects made = new();

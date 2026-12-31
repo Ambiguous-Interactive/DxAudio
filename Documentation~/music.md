@@ -26,8 +26,21 @@ See [how Unity stores clip data](music-concepts.md#clip-load-type) to choose a l
 ```csharp
 _music.PlayContext("level-1");     // crossfades; the same music asked for again keeps playing
 _music.Play(track);                // by reference
-_music.Stop();                     // fades out
+_music.Stop();                     // fades out with the library's duration and ease
+
+MusicPlayOptions cut = MusicPlayOptions.Default
+    .WithFadeInSeconds(0f)
+    .WithFadeOutSeconds(0.25f)
+    .WithFadeOutEase(MusicEase.OutQuad)
+    .WithStartTimeSeconds(8f);
+_music.PlayContext("boss", cut);   // per-call transition options
+_music.Play(track, cut);           // by reference with options
+_music.Stop(0.5f, MusicEase.OutSine);
 ```
+
+`MusicPlayOptions.Default` leaves every setting unset so the player uses the library's fade settings and the track's
+authored start offset. Pass `0f` for a hard cut. `Stop(float, MusicEase)` fades out with that duration and ease and
+shortens any longer outgoing fade.
 
 See [context switches](music-concepts.md#context-switches) for when playback restarts.
 
@@ -70,22 +83,28 @@ Limit the number of distinct tracks started within one fade interval to bound th
 
 ## Overrides
 
-An override plays other music over the context until its lease is released, then hands the context back:
+An override plays other music over the context until its lease is released, then hands back. Overrides stack in
+last-in, first-out order, so releasing a nested override returns to the previous live override before the context:
 
-<!-- snippet: unity async MusicPlayer _music, MusicTrack bossTrack, Func<Task> BossFight -->
+<!-- snippet: unity async MusicPlayer _music, MusicTrack bossTrack, MusicTrack victoryTrack, Func<Task> BossFight, Func<Task> VictoryFanfare -->
 
 ```csharp
 using (_music.Override(bossTrack))
 {
     await BossFight();
+    using (_music.Override(victoryTrack, MusicPlayOptions.Default.WithFadeInSeconds(0f)))
+    {
+        await VictoryFanfare();
+    }
 }
 ```
 
-`IsOverridden` reports whether an override is live. `ReleaseOverride` releases a lease that outlives the `using` scope.
+`IsOverridden` reports whether an override is live. `ReleaseOverride` releases any lease (top or buried) that outlives
+a `using` scope. Releasing a buried lease leaves the top track playing and skips the released entry when the top ends.
 The newest override wins, even if you take it inside `TrackChanged`. Each successful call returns its own lease.
-Releasing an older lease leaves the new track playing. A failed call gives up its claim.
-If the context's effects throw as the override ends, the override still fades out. Call `Play` again
-after fixing the effect to return to the context.
+A failed call gives up its claim and leaves the previous override or context playing. Setting a new context clears
+every stacked override. If the context's or lower override's effects throw as an override ends, the released override
+still fades out. Call `Play` again after fixing the effect to return to the context.
 
 ## Events and state
 
@@ -99,6 +118,18 @@ after fixing the effect to return to the context.
 
 To route music through your mix, assign the Music group to the music library.
 Assign the SFX group to the SFX library. Set a cue's **Mixer Group Override** to route it to another group.
+
+## Pitch
+
+<!-- snippet: unity statements MusicPlayer _music -->
+
+```csharp
+_music.Pitch = 1f;                                   // immediate scale, clamped to [0.125, 3]
+_music.SetPitch(0.75f, 0.4f, MusicEase.OutSine);     // ramp every music voice smoothly
+```
+
+`Pitch` sets the target pitch and playback speed immediately and cancels any active pitch ramp. `SetPitch` ramps
+active, outgoing, and new music voices over unscaled time.
 
 ## Volume, mute, and pause
 
