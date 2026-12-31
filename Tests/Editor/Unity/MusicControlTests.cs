@@ -515,6 +515,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.Current == null, Is.True);
             Assert.That(activeBoss.isPlaying, Is.False);
             Assert.That(outgoingTown.isPlaying, Is.False, "re-entrant Stop(0f) also shortens already-fading outgoing voices");
+
+            // Re-entrant Stop(0f) inside a BusChain factory when Current is already null must still shorten outgoing fades.
+            player.Play(town);
+            player.Stop(2f);
+            AudioSource fading = player.GetMonitorSource(0);
+            Assert.That(fading.isPlaying, Is.True);
+            player.BusChain = Chain(made, 0.5f, out _, () => player.Stop(0f));
+            Assert.That(fading.isPlaying, Is.False, "Stop(0f) from a BusChain factory shortens outgoing fades even when Current is null");
         }
 
         [Test]

@@ -127,7 +127,7 @@ namespace WallstopStudios.DxAudio
 
             _stack[last] = new();
             _count = last;
-            return Publish(fromRelease: true);
+            return Publish(fromRelease: true, releasedTop: found == last);
         }
 
         internal TTrack GetEntryTrack(int index)
@@ -172,13 +172,18 @@ namespace WallstopStudios.DxAudio
         /// <see cref="Current"/> also changes with no call here: when an override track is destroyed. Its
         /// release must still hand the music back to the next live override or the context.
         /// </remarks>
-        private bool Publish(bool fromRelease = false)
+        private bool Publish(bool fromRelease = false, bool releasedTop = false)
         {
             TTrack previous = _announced;
             TTrack current = Current;
             bool unchanged = previous == null ? current == null : current != null && _sameMusic.Equals(previous, current);
             if (unchanged)
             {
+                if (fromRelease && releasedTop)
+                {
+                    OnSelectionReleased?.Invoke();
+                }
+
                 if (!ReferenceEquals(previous, current))
                 {
                     _announced = current;

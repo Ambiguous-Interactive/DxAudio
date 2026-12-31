@@ -470,9 +470,16 @@ namespace WallstopStudios.DxAudio
             _shortenOutgoingFades = true;
             try
             {
-                if (!Selection.SetContextTrack(null) && !_preparing)
+                if (!Selection.SetContextTrack(null))
                 {
-                    ShortenOutgoingFades(clamped, sanitized);
+                    if (_preparing)
+                    {
+                        _selectionPending = true;
+                    }
+                    else
+                    {
+                        ShortenOutgoingFades(clamped, sanitized);
+                    }
                 }
             }
             finally
@@ -901,6 +908,7 @@ namespace WallstopStudios.DxAudio
                             AudioFilterHost.ApplyBus(_hosts, ref _busChain, ref _busPending);
                             if (!_selectionPending && firstError == null)
                             {
+                                ClearTransitionOptions();
                                 return;
                             }
                         }
