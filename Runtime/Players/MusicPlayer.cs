@@ -163,7 +163,7 @@ namespace WallstopStudios.DxAudio
                 Voice lost = null;
                 foreach (Voice voice in _voices)
                 {
-                    if (voice == null || voice.source == null)
+                    if (voice == null || voice.source == null || !InUse(voice))
                     {
                         continue;
                     }
@@ -268,7 +268,11 @@ namespace WallstopStudios.DxAudio
                     }
                     if (value)
                     {
-                        voice.lastSamples = voice.source.timeSamples;
+                        if (voice.source.clip != null)
+                        {
+                            voice.lastSamples = voice.source.timeSamples;
+                        }
+
                         voice.source.Pause();
                     }
                 }
@@ -463,12 +467,12 @@ namespace WallstopStudios.DxAudio
                 return true;
             }
 
-            if (intro.isPlaying)
+            if (intro.isPlaying || !VoiceClip.IsAtRest(intro, voice.introOriginSamples))
             {
                 return false;
             }
 
-            return 0 < voice.source.timeSamples || (0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspTime);
+            return (voice.source.clip != null && 0 < voice.source.timeSamples) || (0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspTime);
         }
 
         private static bool IsIntroHandOffComplete(Voice voice, double dspTime)
@@ -490,7 +494,7 @@ namespace WallstopStudios.DxAudio
             }
 
             bool introAtRest = !intro.isPlaying && VoiceClip.IsAtRest(intro, voice.introOriginSamples);
-            if (introAtRest && (voice.mainStartDspTime <= dspTime || 0 < voice.source.timeSamples))
+            if (introAtRest && (voice.mainStartDspTime <= dspTime || (voice.source.clip != null && 0 < voice.source.timeSamples)))
             {
                 return true;
             }
@@ -518,17 +522,28 @@ namespace WallstopStudios.DxAudio
             AudioSource intro = voice.introSource;
             if (intro != null)
             {
-                if (intro.isPlaying || !VoiceClip.IsAtRest(intro, voice.introOriginSamples))
+                if (intro.clip != null)
                 {
-                    voice.introLastSamples = ClampSamples(intro.clip, intro.timeSamples);
-                }
+                    if (intro.isPlaying || !VoiceClip.IsAtRest(intro, voice.introOriginSamples))
+                    {
+                        voice.introLastSamples = ClampSamples(intro.clip, intro.timeSamples);
+                    }
 
-                intro.Stop();
-                intro.timeSamples = voice.introLastSamples;
+                    intro.Stop();
+                    intro.timeSamples = voice.introLastSamples;
+                }
+                else
+                {
+                    intro.Stop();
+                }
             }
 
             voice.source.Stop();
-            voice.source.timeSamples = 0;
+            if (voice.source.clip != null)
+            {
+                voice.source.timeSamples = 0;
+            }
+
             voice.introStartDspTime = 0d;
             voice.mainStartDspTime = 0d;
             voice.waitingToPlay = true;
@@ -589,8 +604,11 @@ namespace WallstopStudios.DxAudio
                 voice.mainStartDspTime = newMainStartDsp;
                 intro.SetScheduledEndTime(newMainStartDsp);
                 voice.source.Stop();
-                voice.source.timeSamples = 0;
-                voice.source.PlayScheduled(newMainStartDsp);
+                if (voice.source.clip != null)
+                {
+                    voice.source.timeSamples = 0;
+                    voice.source.PlayScheduled(newMainStartDsp);
+                }
             }
 
             voice.scheduledPitch = pitch;
@@ -1066,7 +1084,7 @@ namespace WallstopStudios.DxAudio
                 if (voice.hasPendingIntro)
                 {
                     AudioSource intro = voice.introSource;
-                    if (!voice.introSuspended && intro != null && (intro.isPlaying || !VoiceClip.IsAtRest(intro, voice.introOriginSamples)))
+                    if (!voice.introSuspended && intro != null && intro.clip != null && (intro.isPlaying || !VoiceClip.IsAtRest(intro, voice.introOriginSamples)))
                     {
                         voice.introLastSamples = intro.timeSamples;
                     }
@@ -1074,7 +1092,12 @@ namespace WallstopStudios.DxAudio
                     if (!_paused)
                     {
                         bool mainAlreadyAdvanced =
-                            !voice.introSuspended && intro != null && !intro.isPlaying && VoiceClip.IsAtRest(intro, voice.introOriginSamples) && 0 < voice.source.timeSamples;
+                            !voice.introSuspended
+                            && intro != null
+                            && !intro.isPlaying
+                            && VoiceClip.IsAtRest(intro, voice.introOriginSamples)
+                            && voice.source.clip != null
+                            && 0 < voice.source.timeSamples;
                         if (mainAlreadyAdvanced)
                         {
                             CompleteIntroHandOff(voice);
@@ -1099,7 +1122,7 @@ namespace WallstopStudios.DxAudio
                     }
                 }
 
-                if (!voice.hasPendingIntro && (voice.source.isPlaying || !VoiceClip.IsAtRest(voice.source, voice.originSamples)))
+                if (!voice.hasPendingIntro && voice.source.clip != null && (voice.source.isPlaying || !VoiceClip.IsAtRest(voice.source, voice.originSamples)))
                 {
                     voice.lastSamples = voice.source.timeSamples;
                 }
@@ -1168,7 +1191,7 @@ namespace WallstopStudios.DxAudio
                             && !voice.introSuspended
                             && !WaitingForPlayback(voice)
                             && (intro == null || !intro.isPlaying)
-                            && ((0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspNow) || 0 < source.timeSamples)
+                            && ((0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspNow) || (source.clip != null && 0 < source.timeSamples))
                         );
                     if (alreadyHandedOff)
                     {
@@ -1787,7 +1810,11 @@ namespace WallstopStudios.DxAudio
             )
             {
                 CompleteIntroHandOff(voice);
-                voice.source.timeSamples = 0;
+                if (voice.source.clip != null)
+                {
+                    voice.source.timeSamples = 0;
+                }
+
                 voice.originSamples = 0;
                 voice.lastSamples = 0;
                 voice.source.mute = _muted;
@@ -1803,7 +1830,10 @@ namespace WallstopStudios.DxAudio
             intro.pitch = pitch;
             intro.mute = _muted;
             voice.source.Stop();
-            voice.source.timeSamples = 0;
+            if (voice.source.clip != null)
+            {
+                voice.source.timeSamples = 0;
+            }
             voice.source.pitch = pitch;
             voice.source.mute = _muted;
             voice.introOriginSamples = resumeSample;
