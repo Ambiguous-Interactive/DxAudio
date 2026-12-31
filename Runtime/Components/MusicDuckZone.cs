@@ -2,6 +2,9 @@ namespace WallstopStudios.DxAudio.Components
 {
     using UnityEngine;
     using Object = UnityEngine.Object;
+#if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
+    using System.Collections.Generic;
+#endif
 
     /// <summary>Collider trigger zone that holds a <see cref="MusicDuckLease"/> on a <see cref="MusicPlayer"/> while matching objects stay inside.</summary>
     /// <remarks>
@@ -37,7 +40,11 @@ namespace WallstopStudios.DxAudio.Components
         public string RequiredTag
         {
             get => _requiredTag;
-            set => _requiredTag = value ?? string.Empty;
+            set
+            {
+                _requiredTag = value ?? string.Empty;
+                _invalidTagCache = null;
+            }
         }
 
         /// <summary>Whether at least one matching occupant is currently tracked inside this zone.</summary>
@@ -71,8 +78,17 @@ namespace WallstopStudios.DxAudio.Components
         private string _requiredTag = string.Empty;
 
         private readonly TriggerZoneState<Object> _occupants = new();
+#if DXAUDIO_PHYSICS_3D
+        private readonly List<Collider> _zoneColliders3D = new(2);
+#endif
+#if DXAUDIO_PHYSICS_2D
+        private readonly List<Collider2D> _zoneColliders2D = new(2);
+#endif
         private MusicPlayer _duckOwner;
         private MusicDuckLease _duckLease = MusicDuckLease.None;
+        private string _invalidTagCache;
+        private int _lifecycleGeneration;
+        private bool _hadZoneTriggerCollider;
 
         /// <summary>Releases any active duck lease held by this zone.</summary>
         public void ReleaseDuck()
@@ -94,34 +110,51 @@ namespace WallstopStudios.DxAudio.Components
 
         internal void HandleTriggerEnter(Object occupant, GameObject other)
         {
-            if (!isActiveAndEnabled || occupant == null || other == null || _player == null || _duck == null)
+            MusicPlayer player = _player;
+            MusicDuck duck = _duck;
+            if (!isActiveAndEnabled || occupant == null || other == null || player == null || duck == null)
             {
                 return;
             }
 
-            if (!SceneTriggerFilter.Matches(other, _layerMask, _requiredTag))
+            if (!SceneTriggerFilter.Matches(other, _layerMask, _requiredTag, ref _invalidTagCache))
             {
                 return;
             }
 
-            if (!_occupants.TryEnter(occupant, out bool becameOccupied) || !becameOccupied)
+            if (!_occupants.TryEnter(occupant, out bool becameOccupied, out _) || !becameOccupied)
             {
                 return;
             }
 
+            _hadZoneTriggerCollider = HasActiveZoneTriggerCollider();
             ReleaseDuck();
-            MusicDuckLease lease = _player.Duck(_duck, this);
-            if (lease.IsValid)
+            int generation = _lifecycleGeneration;
+            MusicDuckLease lease = player.Duck(duck, this);
+            if (!lease.IsValid)
             {
-                _duckOwner = _player;
-                _duckLease = lease;
+                return;
             }
+
+            if (_lifecycleGeneration != generation || !_occupants.IsOccupied || !isActiveAndEnabled)
+            {
+                if (player != null)
+                {
+                    _ = player.Release(lease);
+                }
+
+                return;
+            }
+
+            _duckOwner = player;
+            _duckLease = lease;
         }
 
         internal void HandleTriggerExit(Object occupant)
         {
             if (_occupants.TryExit(occupant, out bool becameEmpty) && becameEmpty)
             {
+                _hadZoneTriggerCollider = false;
                 ReleaseDuck();
             }
         }
@@ -133,22 +166,57 @@ namespace WallstopStudios.DxAudio.Components
                 return;
             }
 
+            if (_hadZoneTriggerCollider && !HasActiveZoneTriggerCollider())
+            {
+                _hadZoneTriggerCollider = false;
+                _ = _occupants.Clear();
+                ReleaseDuck();
+                return;
+            }
+
             if (_occupants.PruneInactive(SceneTriggerFilter.IsOccupantActive, out bool becameEmpty) && becameEmpty)
             {
+                _hadZoneTriggerCollider = false;
                 ReleaseDuck();
             }
         }
 
         internal void HandleDisable()
         {
+            ++_lifecycleGeneration;
+            _hadZoneTriggerCollider = false;
             _ = _occupants.Clear();
             ReleaseDuck();
         }
 
         internal void HandleDestroy()
         {
+            ++_lifecycleGeneration;
+            _hadZoneTriggerCollider = false;
             _ = _occupants.Clear();
             ReleaseDuck();
+        }
+
+        private bool HasActiveZoneTriggerCollider()
+        {
+#if DXAUDIO_PHYSICS_3D
+            if (SceneTriggerFilter.HasActiveTriggerCollider3D(gameObject, _zoneColliders3D))
+            {
+                return true;
+            }
+#endif
+#if DXAUDIO_PHYSICS_2D
+            if (SceneTriggerFilter.HasActiveTriggerCollider2D(gameObject, _zoneColliders2D))
+            {
+                return true;
+            }
+#endif
+            return false;
+        }
+
+        private void OnValidate()
+        {
+            _invalidTagCache = null;
         }
 
         private void Update()

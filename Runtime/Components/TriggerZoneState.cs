@@ -2,7 +2,7 @@ namespace WallstopStudios.DxAudio.Components
 {
     using System;
 
-    /// <summary>Tracks matching occupants inside a trigger zone without allocating on warmed enter, prune, or exit transitions.</summary>
+    /// <summary>Tracks matching occupants and their compound-trigger overlap counts without allocating on warmed transitions.</summary>
     internal sealed class TriggerZoneState<TOccupant>
         where TOccupant : class
     {
@@ -12,7 +12,7 @@ namespace WallstopStudios.DxAudio.Components
 
         public bool IsOccupied => 0 < _count;
 
-        private TOccupant[] _occupants = new TOccupant[InitialCapacity];
+        private Entry[] _entries = new Entry[InitialCapacity];
         private int _count;
 
         public static bool MatchesLayer(int layer, int layerMask)
@@ -20,32 +20,36 @@ namespace WallstopStudios.DxAudio.Components
             return 0 <= layer && layer < 32 && ((1 << layer) & layerMask) != 0;
         }
 
-        public bool TryEnter(TOccupant occupant, out bool becameOccupied)
+        public bool TryEnter(TOccupant occupant, out bool becameOccupied, out bool isNewOccupant)
         {
             if (ReferenceEquals(occupant, null))
             {
                 becameOccupied = false;
+                isNewOccupant = false;
                 return false;
             }
 
             for (int index = 0; index < _count; ++index)
             {
-                if (ReferenceEquals(_occupants[index], occupant))
+                if (ReferenceEquals(_entries[index].occupant, occupant))
                 {
+                    ++_entries[index].overlapCount;
                     becameOccupied = false;
-                    return false;
+                    isNewOccupant = false;
+                    return true;
                 }
             }
 
             bool wasEmpty = _count == 0;
-            int capacity = _occupants.Length;
+            int capacity = _entries.Length;
             if (_count == capacity)
             {
-                Array.Resize(ref _occupants, capacity * 2);
+                Array.Resize(ref _entries, capacity * 2);
             }
 
-            _occupants[_count++] = occupant;
+            _entries[_count++] = new Entry { occupant = occupant, overlapCount = 1 };
             becameOccupied = wasEmpty;
+            isNewOccupant = true;
             return true;
         }
 
@@ -59,14 +63,22 @@ namespace WallstopStudios.DxAudio.Components
 
             for (int index = 0; index < _count; ++index)
             {
-                if (!ReferenceEquals(_occupants[index], occupant))
+                if (!ReferenceEquals(_entries[index].occupant, occupant))
                 {
                     continue;
                 }
 
+                int remaining = _entries[index].overlapCount - 1;
+                if (0 < remaining)
+                {
+                    _entries[index].overlapCount = remaining;
+                    becameEmpty = false;
+                    return true;
+                }
+
                 --_count;
-                _occupants[index] = _occupants[_count];
-                _occupants[_count] = null;
+                _entries[index] = _entries[_count];
+                _entries[_count] = new();
                 becameEmpty = _count == 0;
                 return true;
             }
@@ -86,14 +98,14 @@ namespace WallstopStudios.DxAudio.Components
             bool removedAny = false;
             for (int index = _count - 1; 0 <= index; --index)
             {
-                if (isActive(_occupants[index]))
+                if (isActive(_entries[index].occupant))
                 {
                     continue;
                 }
 
                 --_count;
-                _occupants[index] = _occupants[_count];
-                _occupants[_count] = null;
+                _entries[index] = _entries[_count];
+                _entries[_count] = new();
                 removedAny = true;
             }
 
@@ -108,9 +120,15 @@ namespace WallstopStudios.DxAudio.Components
                 return false;
             }
 
-            Array.Clear(_occupants, 0, _count);
+            Array.Clear(_entries, 0, _count);
             _count = 0;
             return true;
+        }
+
+        private struct Entry
+        {
+            public TOccupant occupant;
+            public int overlapCount;
         }
     }
 }

@@ -196,5 +196,57 @@ namespace WallstopStudios.DxAudio.Tests.Components
                 zoneA.HandleDestroy();
             });
         }
+
+        [Test]
+        public void UndefinedRequiredTagFailsFilterWithoutThrowing()
+        {
+            using MadeObjects made = new();
+            MusicPlayer player = CreatePlayer(made);
+            MusicDuck duck = CreateDuck(made, MusicDuckHolders.Many, 0.3f);
+            MusicDuckZone zone = CreateZone(made, player, duck);
+            zone.RequiredTag = "DxAudioUndefinedTag";
+
+            GameObject hero = made.Track(new GameObject("hero"));
+            Assert.DoesNotThrow(() =>
+            {
+                zone.HandleTriggerEnter(hero, hero);
+                zone.HandleTriggerEnter(hero, hero);
+            });
+            Assert.That(zone.IsHoldingDuck, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+        }
+
+#if DXAUDIO_PHYSICS_3D
+        [Test]
+        public void DisablingOrDestroyingZoneTriggerColliderReleasesDuckOnTick()
+        {
+            using MadeObjects made = new();
+            MusicPlayer player = CreatePlayer(made);
+            MusicDuck duck = CreateDuck(made, MusicDuckHolders.Many, 0.3f);
+            MusicDuckZone zone = CreateZone(made, player, duck);
+            BoxCollider zoneTrigger = zone.gameObject.AddComponent<BoxCollider>();
+            zoneTrigger.isTrigger = true;
+
+            GameObject actor = made.Track(new GameObject("actor-3d"));
+            BoxCollider actorCollider = actor.AddComponent<BoxCollider>();
+
+            zone.HandleTriggerEnter(actorCollider, actor);
+            Assert.That(player.IsDucked(duck), Is.True);
+            zoneTrigger.enabled = false;
+            zone.Tick();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(zone.IsHoldingDuck, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+
+            zoneTrigger.enabled = true;
+            zone.HandleTriggerEnter(actorCollider, actor);
+            Assert.That(player.IsDucked(duck), Is.True);
+            made.Track(zoneTrigger);
+            made.DestroyNow(zoneTrigger);
+            zone.Tick();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+        }
+#endif
     }
 }

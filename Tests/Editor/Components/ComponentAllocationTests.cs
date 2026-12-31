@@ -75,6 +75,10 @@ namespace WallstopStudios.DxAudio.Tests.Components
             player.PlayContext("town");
 
             MusicTriggerZone zone = made.Track(new GameObject("alloc-music-zone")).AddComponent<MusicTriggerZone>();
+#if DXAUDIO_PHYSICS_3D
+            BoxCollider zoneTrigger = zone.gameObject.AddComponent<BoxCollider>();
+            zoneTrigger.isTrigger = true;
+#endif
             zone.Player = player;
             zone.Mode = MusicTriggerZoneMode.HoldOverride;
             zone.OverrideTrack = boss;
@@ -122,6 +126,10 @@ namespace WallstopStudios.DxAudio.Tests.Components
                 )
             );
             MusicDuckZone zone = made.Track(new GameObject("alloc-duck-zone")).AddComponent<MusicDuckZone>();
+#if DXAUDIO_PHYSICS_3D
+            BoxCollider zoneTrigger = zone.gameObject.AddComponent<BoxCollider>();
+            zoneTrigger.isTrigger = true;
+#endif
             zone.Player = player;
             zone.Duck = duck;
             zone.LayerMask = 1 << 5;

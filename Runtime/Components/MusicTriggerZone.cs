@@ -2,6 +2,9 @@ namespace WallstopStudios.DxAudio.Components
 {
     using UnityEngine;
     using Object = UnityEngine.Object;
+#if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
+    using System.Collections.Generic;
+#endif
 
     /// <summary>Collider trigger zone that switches <see cref="MusicPlayer"/> context or holds a <see cref="MusicOverrideLease"/> while matching objects stay inside.</summary>
     /// <remarks>
@@ -141,7 +144,11 @@ namespace WallstopStudios.DxAudio.Components
         public string RequiredTag
         {
             get => _requiredTag;
-            set => _requiredTag = value ?? string.Empty;
+            set
+            {
+                _requiredTag = value ?? string.Empty;
+                _invalidTagCache = null;
+            }
         }
 
         /// <summary>Whether at least one matching occupant is currently tracked inside this zone.</summary>
@@ -217,8 +224,17 @@ namespace WallstopStudios.DxAudio.Components
         private float _startTimeSeconds;
 
         private readonly TriggerZoneState<Object> _occupants = new();
+#if DXAUDIO_PHYSICS_3D
+        private readonly List<Collider> _zoneColliders3D = new(2);
+#endif
+#if DXAUDIO_PHYSICS_2D
+        private readonly List<Collider2D> _zoneColliders2D = new(2);
+#endif
         private MusicPlayer _overrideOwner;
         private MusicOverrideLease _overrideLease = MusicOverrideLease.None;
+        private string _invalidTagCache;
+        private int _lifecycleGeneration;
+        private bool _hadZoneTriggerCollider;
 
         /// <summary>Builds <see cref="MusicPlayOptions"/> from this zone's configured transition overrides without allocating.</summary>
         public MusicPlayOptions BuildPlayOptions()
@@ -253,28 +269,35 @@ namespace WallstopStudios.DxAudio.Components
 
         internal void HandleTriggerEnter(Object occupant, GameObject other)
         {
-            if (!isActiveAndEnabled || occupant == null || other == null || _player == null)
+            MusicPlayer player = _player;
+            if (!isActiveAndEnabled || occupant == null || other == null || player == null)
             {
                 return;
             }
 
-            if (!SceneTriggerFilter.Matches(other, _layerMask, _requiredTag))
+            if (!SceneTriggerFilter.Matches(other, _layerMask, _requiredTag, ref _invalidTagCache))
             {
                 return;
             }
 
-            if (!_occupants.TryEnter(occupant, out bool becameOccupied) || !becameOccupied)
+            if (!_occupants.TryEnter(occupant, out bool becameOccupied, out bool isNewOccupant))
             {
                 return;
             }
 
-            ApplyEntry();
+            if (becameOccupied)
+            {
+                _hadZoneTriggerCollider = HasActiveZoneTriggerCollider();
+            }
+
+            ApplyEntry(player, becameOccupied, isNewOccupant);
         }
 
         internal void HandleTriggerExit(Object occupant)
         {
             if (_occupants.TryExit(occupant, out bool becameEmpty) && becameEmpty)
             {
+                _hadZoneTriggerCollider = false;
                 ReleaseOverride();
             }
         }
@@ -286,58 +309,84 @@ namespace WallstopStudios.DxAudio.Components
                 return;
             }
 
+            if (_hadZoneTriggerCollider && !HasActiveZoneTriggerCollider())
+            {
+                _hadZoneTriggerCollider = false;
+                _ = _occupants.Clear();
+                ReleaseOverride();
+                return;
+            }
+
             if (_occupants.PruneInactive(SceneTriggerFilter.IsOccupantActive, out bool becameEmpty) && becameEmpty)
             {
+                _hadZoneTriggerCollider = false;
                 ReleaseOverride();
             }
         }
 
         internal void HandleDisable()
         {
+            ++_lifecycleGeneration;
+            _hadZoneTriggerCollider = false;
             _ = _occupants.Clear();
             ReleaseOverride();
         }
 
         internal void HandleDestroy()
         {
+            ++_lifecycleGeneration;
+            _hadZoneTriggerCollider = false;
             _ = _occupants.Clear();
             ReleaseOverride();
         }
 
-        private void ApplyEntry()
+        private void ApplyEntry(MusicPlayer player, bool becameOccupied, bool isNewOccupant)
         {
             MusicPlayOptions options = BuildPlayOptions();
             if (_mode == MusicTriggerZoneMode.SwitchContext)
             {
-                if (!string.IsNullOrEmpty(_context))
+                if (isNewOccupant && !string.IsNullOrEmpty(_context))
                 {
-                    _ = _player.PlayContext(_context, options);
+                    _ = player.PlayContext(_context, options);
                 }
 
                 return;
             }
 
-            if (_mode != MusicTriggerZoneMode.HoldOverride)
+            if (_mode != MusicTriggerZoneMode.HoldOverride || !becameOccupied)
             {
                 return;
             }
 
-            MusicTrack track = ResolveOverrideTrack();
+            MusicTrack track = ResolveOverrideTrack(player);
             if (track == null)
             {
                 return;
             }
 
             ReleaseOverride();
-            MusicOverrideLease lease = _player.Override(track, options);
-            if (lease.IsValid)
+            int generation = _lifecycleGeneration;
+            MusicOverrideLease lease = player.Override(track, options);
+            if (!lease.IsValid)
             {
-                _overrideOwner = _player;
-                _overrideLease = lease;
+                return;
             }
+
+            if (_lifecycleGeneration != generation || !_occupants.IsOccupied || !isActiveAndEnabled)
+            {
+                if (player != null)
+                {
+                    _ = player.ReleaseOverride(lease);
+                }
+
+                return;
+            }
+
+            _overrideOwner = player;
+            _overrideLease = lease;
         }
 
-        private MusicTrack ResolveOverrideTrack()
+        private MusicTrack ResolveOverrideTrack(MusicPlayer player)
         {
             if (_overrideTrack != null)
             {
@@ -349,13 +398,35 @@ namespace WallstopStudios.DxAudio.Components
                 return null;
             }
 
-            MusicLibrary library = _player.Library;
+            MusicLibrary library = player.Library;
             if (library != null && library.TryGetTrack(_context, out MusicTrack track))
             {
                 return track;
             }
 
             return null;
+        }
+
+        private bool HasActiveZoneTriggerCollider()
+        {
+#if DXAUDIO_PHYSICS_3D
+            if (SceneTriggerFilter.HasActiveTriggerCollider3D(gameObject, _zoneColliders3D))
+            {
+                return true;
+            }
+#endif
+#if DXAUDIO_PHYSICS_2D
+            if (SceneTriggerFilter.HasActiveTriggerCollider2D(gameObject, _zoneColliders2D))
+            {
+                return true;
+            }
+#endif
+            return false;
+        }
+
+        private void OnValidate()
+        {
+            _invalidTagCache = null;
         }
 
         private void Update()

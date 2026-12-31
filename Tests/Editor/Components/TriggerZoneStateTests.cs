@@ -5,7 +5,7 @@ namespace WallstopStudios.DxAudio.Tests.Components
     using WallstopStudios.DxAudio.Components;
     using WallstopStudios.DxAudio.Tests.Editor;
 
-    /// <summary>Verifies engine-free trigger zone occupancy, layer mask filtering, pruning, and zero-allocation transitions.</summary>
+    /// <summary>Verifies engine-free trigger zone occupancy, compound overlap counting, layer mask filtering, pruning, and zero-allocation transitions.</summary>
     [TestFixture]
     public sealed class TriggerZoneStateTests
     {
@@ -31,13 +31,15 @@ namespace WallstopStudios.DxAudio.Tests.Components
             FakeOccupant first = new();
             FakeOccupant second = new();
 
-            Assert.That(state.TryEnter(first, out bool becameOccupied), Is.True);
+            Assert.That(state.TryEnter(first, out bool becameOccupied, out bool isNewOccupant), Is.True);
             Assert.That(becameOccupied, Is.True);
+            Assert.That(isNewOccupant, Is.True);
             Assert.That(state.Count, Is.EqualTo(1));
             Assert.That(state.IsOccupied, Is.True);
 
-            Assert.That(state.TryEnter(second, out becameOccupied), Is.True);
+            Assert.That(state.TryEnter(second, out becameOccupied, out isNewOccupant), Is.True);
             Assert.That(becameOccupied, Is.False);
+            Assert.That(isNewOccupant, Is.True);
             Assert.That(state.Count, Is.EqualTo(2));
 
             Assert.That(state.TryExit(first, out bool becameEmpty), Is.True);
@@ -52,29 +54,40 @@ namespace WallstopStudios.DxAudio.Tests.Components
         }
 
         [Test]
-        public void DuplicateEnterUnknownExitAndNullsAreIgnored()
+        public void CompoundTriggerOverlapsRequireMatchingExitsAndNullOrUnknownCallsAreIgnored()
         {
             TriggerZoneState<FakeOccupant> state = new();
             FakeOccupant occupant = new();
             FakeOccupant stranger = new();
 
-            Assert.That(state.TryEnter(null, out bool becameOccupied), Is.False);
+            Assert.That(state.TryEnter(null, out bool becameOccupied, out bool isNewOccupant), Is.False);
             Assert.That(becameOccupied, Is.False);
+            Assert.That(isNewOccupant, Is.False);
             Assert.That(state.TryExit(null, out bool becameEmpty), Is.False);
             Assert.That(becameEmpty, Is.False);
 
-            Assert.That(state.TryEnter(occupant, out becameOccupied), Is.True);
+            // Entering two compound trigger colliders on the same zone counts overlaps for one distinct occupant.
+            Assert.That(state.TryEnter(occupant, out becameOccupied, out isNewOccupant), Is.True);
             Assert.That(becameOccupied, Is.True);
-            Assert.That(state.TryEnter(occupant, out becameOccupied), Is.False);
+            Assert.That(isNewOccupant, Is.True);
+            Assert.That(state.TryEnter(occupant, out becameOccupied, out isNewOccupant), Is.True);
             Assert.That(becameOccupied, Is.False);
+            Assert.That(isNewOccupant, Is.False);
             Assert.That(state.Count, Is.EqualTo(1));
 
             Assert.That(state.TryExit(stranger, out becameEmpty), Is.False);
             Assert.That(becameEmpty, Is.False);
             Assert.That(state.Count, Is.EqualTo(1));
 
+            // Leaving the first trigger keeps the occupant inside until the second trigger also exits.
+            Assert.That(state.TryExit(occupant, out becameEmpty), Is.True);
+            Assert.That(becameEmpty, Is.False);
+            Assert.That(state.Count, Is.EqualTo(1));
+            Assert.That(state.IsOccupied, Is.True);
+
             Assert.That(state.TryExit(occupant, out becameEmpty), Is.True);
             Assert.That(becameEmpty, Is.True);
+            Assert.That(state.Count, Is.Zero);
             Assert.That(state.TryExit(occupant, out becameEmpty), Is.False);
             Assert.That(becameEmpty, Is.False);
         }
@@ -87,8 +100,9 @@ namespace WallstopStudios.DxAudio.Tests.Components
             for (int index = 0; index < occupants.Length; ++index)
             {
                 occupants[index] = new FakeOccupant();
-                Assert.That(state.TryEnter(occupants[index], out bool becameOccupied), Is.True);
+                Assert.That(state.TryEnter(occupants[index], out bool becameOccupied, out bool isNewOccupant), Is.True);
                 Assert.That(becameOccupied, Is.EqualTo(index == 0));
+                Assert.That(isNewOccupant, Is.True);
             }
 
             Assert.That(state.Count, Is.EqualTo(10));
@@ -103,7 +117,7 @@ namespace WallstopStudios.DxAudio.Tests.Components
         }
 
         [Test]
-        public void PruneInactiveRemovesDeadOccupantsAndSignalsWhenEmpty()
+        public void PruneInactiveRemovesDeadOccupantsEvenWithMultipleOverlaps()
         {
             TriggerZoneState<FakeOccupant> state = new();
             FakeOccupant first = new();
@@ -113,9 +127,10 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(state.PruneInactive(IsActive, out bool becameEmpty), Is.False);
             Assert.That(becameEmpty, Is.False);
 
-            state.TryEnter(first, out _);
-            state.TryEnter(second, out _);
-            state.TryEnter(third, out _);
+            state.TryEnter(first, out _, out _);
+            state.TryEnter(second, out _, out _);
+            state.TryEnter(second, out _, out _);
+            state.TryEnter(third, out _, out _);
 
             Assert.That(state.PruneInactive(null, out becameEmpty), Is.False);
             Assert.That(becameEmpty, Is.False);
@@ -145,16 +160,17 @@ namespace WallstopStudios.DxAudio.Tests.Components
             FakeOccupant second = new();
 
             Assert.That(state.Clear(), Is.False);
-            state.TryEnter(first, out _);
-            state.TryEnter(second, out _);
+            state.TryEnter(first, out _, out _);
+            state.TryEnter(second, out _, out _);
 
             Assert.That(state.Clear(), Is.True);
             Assert.That(state.Count, Is.Zero);
             Assert.That(state.IsOccupied, Is.False);
             Assert.That(state.Clear(), Is.False);
 
-            Assert.That(state.TryEnter(first, out bool becameOccupied), Is.True);
+            Assert.That(state.TryEnter(first, out bool becameOccupied, out bool isNewOccupant), Is.True);
             Assert.That(becameOccupied, Is.True);
+            Assert.That(isNewOccupant, Is.True);
         }
 
         [Test]
@@ -166,9 +182,11 @@ namespace WallstopStudios.DxAudio.Tests.Components
 
             void RunCycle()
             {
-                state.TryEnter(first, out _);
-                state.TryEnter(second, out _);
+                state.TryEnter(first, out _, out _);
+                state.TryEnter(first, out _, out _);
+                state.TryEnter(second, out _, out _);
                 state.PruneInactive(IsActive, out _);
+                state.TryExit(first, out _);
                 state.TryExit(first, out _);
                 state.TryExit(second, out _);
             }

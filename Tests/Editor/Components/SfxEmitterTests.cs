@@ -1,5 +1,6 @@
 namespace WallstopStudios.DxAudio.Tests.Components
 {
+    using System;
     using NUnit.Framework;
     using UnityEngine;
     using WallstopStudios.DxAudio.Components;
@@ -282,6 +283,13 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(emitter.IsLoopHeld, Is.True);
             Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
 
+            // Switching to an unresolved CueKey reports a drop without stopping the active loop.
+            emitter.CueKey = "does-not-exist";
+            Assert.That(emitter.TryTrigger(), Is.False);
+            Assert.That(player.DropCounts.notPlayable, Is.EqualTo(1));
+            Assert.That(emitter.IsLoopHeld, Is.True);
+            Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
+
             // Switching from a looping cue to a one-shot releases the held loop before playing the one-shot.
             emitter.CueKey = "pop";
             Assert.That(emitter.TryTrigger(), Is.True);
@@ -351,6 +359,103 @@ namespace WallstopStudios.DxAudio.Tests.Components
                 orphan.HandleDisable();
                 orphan.HandleDestroy();
             });
+        }
+
+        [Test]
+        public void UndefinedRequiredTagFailsFilterWithoutThrowing()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = CreateCue(made);
+            SfxPlayer player = CreatePlayer(made, 4, 2);
+            SfxEmitter emitter = CreateEmitter(made, player, SfxEmitterTrigger.OnTriggerEnter);
+            emitter.Cue = cue;
+            emitter.RequiredTag = "DxAudioUndefinedTag";
+
+            GameObject actor = made.Track(new GameObject("actor"));
+            Assert.DoesNotThrow(() =>
+            {
+                emitter.HandleTriggerEnter(actor);
+                emitter.HandleTriggerEnter(actor);
+            });
+            Assert.That(emitter.IsPlaying, Is.False);
+
+            emitter.RequiredTag = "Player";
+            actor.tag = "Player";
+            emitter.HandleTriggerEnter(actor);
+            Assert.That(emitter.IsPlaying, Is.True);
+            emitter.TryStop(0f);
+        }
+
+        [Test]
+        public void ReentrantDisableOrPlayerSwapDuringTriggerNeverLeaksLoop()
+        {
+            using MadeObjects made = new();
+            SfxCue loopCue = made.Track(
+                SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(CreateClip(made)), new SfxVariant(CreateClip(made)) }) { Loop = true, MinimumIntervalSeconds = 0f })
+            );
+            SfxPlayer playerA = CreatePlayer(made, 4, 2);
+            SfxPlayer playerB = CreatePlayer(made, 4, 2);
+
+            // Control: enabled emitter keeps its held loop.
+            SfxEmitter control = CreateEmitter(made, playerA, SfxEmitterTrigger.Manual);
+            control.Cue = loopCue;
+            Assert.That(control.TryTrigger(), Is.True);
+            Assert.That(playerA.HeldVoiceCount, Is.EqualTo(1));
+            control.TryStop(0f);
+
+            // Callback disables the emitter during TryTrigger with StopOnDisable=true -> zero held voices.
+            SfxEmitter disablingEmitter = CreateEmitter(made, playerA, SfxEmitterTrigger.Manual);
+            disablingEmitter.Cue = loopCue;
+            disablingEmitter.StopOnDisable = true;
+            bool disabledCallbackRan = false;
+            playerA.RandomFactory = _ => new CallbackRandom(() =>
+            {
+                disabledCallbackRan = true;
+                disablingEmitter.enabled = false;
+                disablingEmitter.HandleDisable();
+            });
+            Assert.That(disablingEmitter.TryTrigger(), Is.False);
+            Assert.That(disabledCallbackRan, Is.True);
+            Assert.That(playerA.HeldVoiceCount, Is.Zero);
+            Assert.That(disablingEmitter.IsLoopHeld, Is.False);
+
+            // Callback reassigns emitter.Player to playerB during TryTrigger -> Stop still releases loop on playerA.
+            SfxEmitter swappingEmitter = CreateEmitter(made, playerA, SfxEmitterTrigger.Manual);
+            swappingEmitter.Cue = loopCue;
+            bool swapCallbackRan = false;
+            playerA.RandomFactory = _ => new CallbackRandom(() =>
+            {
+                swapCallbackRan = true;
+                swappingEmitter.Player = playerB;
+            });
+            Assert.That(swappingEmitter.TryTrigger(), Is.True);
+            Assert.That(swapCallbackRan, Is.True);
+            Assert.That(playerA.HeldVoiceCount, Is.EqualTo(1));
+            Assert.That(playerB.HeldVoiceCount, Is.Zero);
+            Assert.That(swappingEmitter.TryStop(0f), Is.True);
+            Assert.That(playerA.HeldVoiceCount, Is.Zero);
+        }
+
+        private sealed class CallbackRandom : ISfxRandom
+        {
+            private readonly Action _onNext;
+            private bool _invoked;
+
+            public CallbackRandom(Action onNext)
+            {
+                _onNext = onNext;
+            }
+
+            public double NextDouble()
+            {
+                if (!_invoked)
+                {
+                    _invoked = true;
+                    _onNext();
+                }
+
+                return 0.5d;
+            }
         }
     }
 }

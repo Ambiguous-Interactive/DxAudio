@@ -66,12 +66,22 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(zone.IsOccupied, Is.True);
             Assert.That(zone.IsHoldingOverride, Is.False);
 
+            // Another switch while occupied followed by a second matching actor entering switches back cleanly.
+            player.PlayContext("town");
+            Assert.That(player.Current == town, Is.True);
+            GameObject secondHero = made.Track(new GameObject("second-hero"));
+            secondHero.layer = 5;
+            secondHero.tag = "Player";
+            zone.HandleTriggerEnter(secondHero, secondHero);
+            Assert.That(player.Current == forest, Is.True);
+
             // Exiting a SwitchContext zone does not revert the context.
             zone.HandleTriggerExit(hero);
+            zone.HandleTriggerExit(secondHero);
             Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.Current == forest, Is.True);
 
-            // Another switch followed by re-entering switches back cleanly.
+            // Another switch after emptying followed by re-entering switches back cleanly.
             player.PlayContext("town");
             Assert.That(player.Current == town, Is.True);
             zone.HandleTriggerEnter(hero, hero);
@@ -116,6 +126,10 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(zone.OccupantCount, Is.EqualTo(2));
             Assert.That(zone.ActiveLease.Equals(firstLease), Is.True);
 
+            // Compound trigger overlap for heroBody requires two exits before removing heroBody.
+            zone.HandleTriggerEnter(heroBody, heroBody);
+            zone.HandleTriggerExit(heroBody);
+            Assert.That(zone.OccupantCount, Is.EqualTo(2));
             zone.HandleTriggerExit(heroBody);
             Assert.That(zone.OccupantCount, Is.EqualTo(1));
             Assert.That(zone.IsHoldingOverride, Is.True);
@@ -257,6 +271,60 @@ namespace WallstopStudios.DxAudio.Tests.Components
             });
         }
 
+        [Test]
+        public void UndefinedRequiredTagAndReentrantCallbacksDuringOverrideStaySafe()
+        {
+            using MadeObjects made = new();
+            MusicTrack town = CreateTrack(made, "town");
+            MusicTrack boss = CreateTrack(made, "boss");
+            MusicPlayer playerA = CreatePlayer(made, town, boss);
+            MusicPlayer playerB = CreatePlayer(made, town, boss);
+            playerA.PlayContext("town");
+
+            MusicTriggerZone zone = CreateZone(made, playerA, MusicTriggerZoneMode.HoldOverride);
+            zone.OverrideTrack = boss;
+            zone.RequiredTag = "DxAudioUndefinedTag";
+            GameObject hero = made.Track(new GameObject("hero"));
+            Assert.DoesNotThrow(() =>
+            {
+                zone.HandleTriggerEnter(hero, hero);
+                zone.HandleTriggerEnter(hero, hero);
+            });
+            Assert.That(zone.IsHoldingOverride, Is.False);
+
+            // Re-entrant disable + re-enable inside TrackChanged must immediately release the newly returned override lease.
+            zone.RequiredTag = string.Empty;
+            bool disableOnTrackChanged = true;
+            playerA.TrackChanged += _ =>
+            {
+                if (disableOnTrackChanged)
+                {
+                    disableOnTrackChanged = false;
+                    zone.HandleDisable();
+                }
+            };
+            zone.HandleTriggerEnter(hero, hero);
+            Assert.That(zone.IsHoldingOverride, Is.False);
+            Assert.That(playerA.IsOverridden, Is.False);
+
+            // Re-entrant Player reassignment inside TrackChanged must still release the lease on playerA.
+            bool swapPlayerOnTrackChanged = true;
+            playerA.TrackChanged += _ =>
+            {
+                if (swapPlayerOnTrackChanged)
+                {
+                    swapPlayerOnTrackChanged = false;
+                    zone.Player = playerB;
+                }
+            };
+            zone.HandleTriggerEnter(hero, hero);
+            Assert.That(playerA.IsOverridden, Is.True);
+            Assert.That(zone.IsHoldingOverride, Is.True);
+            zone.HandleTriggerExit(hero);
+            Assert.That(playerA.IsOverridden, Is.False);
+            Assert.That(zone.IsHoldingOverride, Is.False);
+        }
+
 #if DXAUDIO_PHYSICS_3D
         [Test]
         public void Physics3DColliderDisabledWhileInsideIsPrunedOnTick()
@@ -269,6 +337,8 @@ namespace WallstopStudios.DxAudio.Tests.Components
 
             MusicTriggerZone zone = CreateZone(made, player, MusicTriggerZoneMode.HoldOverride);
             zone.OverrideTrack = cave;
+            BoxCollider zoneTrigger = zone.gameObject.AddComponent<BoxCollider>();
+            zoneTrigger.isTrigger = true;
 
             GameObject actor = made.Track(new GameObject("actor-3d"));
             BoxCollider collider = actor.AddComponent<BoxCollider>();
@@ -277,6 +347,25 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(player.IsOverridden, Is.True);
 
             collider.enabled = false;
+            zone.Tick();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(player.IsOverridden, Is.False);
+
+            // Disabling the zone's own trigger collider clears occupancy and releases the override on Tick.
+            collider.enabled = true;
+            zone.HandleTriggerEnter(collider, actor);
+            Assert.That(player.IsOverridden, Is.True);
+            zoneTrigger.enabled = false;
+            zone.Tick();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(player.IsOverridden, Is.False);
+
+            // Destroying the zone's own trigger collider also releases on Tick.
+            zoneTrigger.enabled = true;
+            zone.HandleTriggerEnter(collider, actor);
+            Assert.That(player.IsOverridden, Is.True);
+            made.Track(zoneTrigger);
+            made.DestroyNow(zoneTrigger);
             zone.Tick();
             Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.IsOverridden, Is.False);
@@ -295,6 +384,8 @@ namespace WallstopStudios.DxAudio.Tests.Components
 
             MusicTriggerZone zone = CreateZone(made, player, MusicTriggerZoneMode.HoldOverride);
             zone.OverrideTrack = cave;
+            BoxCollider2D zoneTrigger = zone.gameObject.AddComponent<BoxCollider2D>();
+            zoneTrigger.isTrigger = true;
 
             GameObject actor = made.Track(new GameObject("actor-2d"));
             BoxCollider2D collider = actor.AddComponent<BoxCollider2D>();
@@ -303,6 +394,14 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(player.IsOverridden, Is.True);
 
             collider.enabled = false;
+            zone.Tick();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(player.IsOverridden, Is.False);
+
+            collider.enabled = true;
+            zone.HandleTriggerEnter(collider, actor);
+            Assert.That(player.IsOverridden, Is.True);
+            zoneTrigger.enabled = false;
             zone.Tick();
             Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.IsOverridden, Is.False);
