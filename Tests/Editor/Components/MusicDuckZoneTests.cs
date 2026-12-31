@@ -1,0 +1,181 @@
+namespace WallstopStudios.DxAudio.Tests.Components
+{
+    using NUnit.Framework;
+    using UnityEngine;
+    using WallstopStudios.DxAudio.Components;
+    using WallstopStudios.DxAudio.Tests.Editor;
+
+    /// <summary>Verifies <see cref="MusicDuckZone"/> duck lease lifecycle, filtering, composition, and teardown release.</summary>
+    [TestFixture]
+    public sealed class MusicDuckZoneTests
+    {
+        private static MusicPlayer CreatePlayer(MadeObjects made)
+        {
+            AudioClip clip = made.Track(AudioClip.Create("music-clip", 8_000, 1, 8_000, stream: false));
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(clip) { Context = "main" }));
+            MusicLibrary library = made.Track(MusicLibrary.Create(new MusicLibraryOptions(track) { FadeInSeconds = 0f, FadeOutSeconds = 0f }));
+            MusicPlayer player = made.Track(new GameObject("music-player")).AddComponent<MusicPlayer>();
+            player.Library = library;
+            player.PlayContext("main");
+            return player;
+        }
+
+        private static MusicDuck CreateDuck(MadeObjects made, MusicDuckHolders holders = MusicDuckHolders.Many, float volumeScale = 0.4f)
+        {
+            return made.Track(
+                MusicDuck.Create(
+                    new MusicDuckOptions(holders)
+                    {
+                        VolumeScale = volumeScale,
+                        ApplySeconds = 0f,
+                        ReleaseSeconds = 0f,
+                    }
+                )
+            );
+        }
+
+        private static MusicDuckZone CreateZone(MadeObjects made, MusicPlayer player, MusicDuck duck)
+        {
+            MusicDuckZone zone = made.Track(new GameObject("duck-zone")).AddComponent<MusicDuckZone>();
+            zone.Player = player;
+            zone.Duck = duck;
+            return zone;
+        }
+
+        [Test]
+        public void HoldsOneDuckLeaseAcrossMultipleOccupantsAndReleasesOnLastExit()
+        {
+            using MadeObjects made = new();
+            MusicPlayer player = CreatePlayer(made);
+            MusicDuck duck = CreateDuck(made, MusicDuckHolders.Many, 0.35f);
+            MusicDuckZone zone = CreateZone(made, player, duck);
+            zone.LayerMask = 1 << 5;
+            zone.RequiredTag = "Player";
+
+            GameObject wrongLayer = made.Track(new GameObject("wrong-layer"));
+            wrongLayer.layer = 4;
+            wrongLayer.tag = "Player";
+            GameObject wrongTag = made.Track(new GameObject("wrong-tag"));
+            wrongTag.layer = 5;
+            wrongTag.tag = "MainCamera";
+
+            GameObject first = made.Track(new GameObject("hero-a"));
+            first.layer = 5;
+            first.tag = "Player";
+            GameObject second = made.Track(new GameObject("hero-b"));
+            second.layer = 5;
+            second.tag = "Player";
+
+            zone.HandleTriggerEnter(wrongLayer, wrongLayer);
+            zone.HandleTriggerEnter(wrongTag, wrongTag);
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(zone.IsHoldingDuck, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+
+            zone.enabled = false;
+            zone.HandleTriggerEnter(first, first);
+            Assert.That(zone.IsHoldingDuck, Is.False);
+
+            zone.enabled = true;
+            zone.HandleTriggerEnter(first, first);
+            Assert.That(zone.IsOccupied, Is.True);
+            Assert.That(zone.OccupantCount, Is.EqualTo(1));
+            Assert.That(zone.IsHoldingDuck, Is.True);
+            Assert.That(player.IsDucked(duck), Is.True);
+            Assert.That(player.TargetAttenuation.volumeScale, Is.EqualTo(0.35f).Within(0.001f));
+
+            MusicDuckLease lease = zone.ActiveLease;
+            zone.HandleTriggerEnter(second, second);
+            Assert.That(zone.OccupantCount, Is.EqualTo(2));
+            Assert.That(zone.ActiveLease.Equals(lease), Is.True);
+
+            zone.HandleTriggerExit(first);
+            Assert.That(zone.OccupantCount, Is.EqualTo(1));
+            Assert.That(zone.IsHoldingDuck, Is.True);
+            Assert.That(player.IsDucked(duck), Is.True);
+
+            zone.HandleTriggerExit(second);
+            Assert.That(zone.OccupantCount, Is.Zero);
+            Assert.That(zone.IsHoldingDuck, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+            Assert.That(player.TargetAttenuation.volumeScale, Is.EqualTo(1f).Within(0.001f));
+        }
+
+        [Test]
+        public void ReleasesDuckLeaseOnDisableDestroyAndWhenOccupantDisappears()
+        {
+            using MadeObjects made = new();
+            MusicPlayer player = CreatePlayer(made);
+            MusicDuck duck = CreateDuck(made, MusicDuckHolders.Many, 0.25f);
+            MusicDuckZone zone = CreateZone(made, player, duck);
+            GameObject hero = made.Track(new GameObject("hero"));
+
+            zone.HandleTriggerEnter(hero, hero);
+            Assert.That(player.IsDucked(duck), Is.True);
+            zone.HandleDisable();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(zone.IsHoldingDuck, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+
+            zone.HandleTriggerEnter(hero, hero);
+            Assert.That(player.IsDucked(duck), Is.True);
+            zone.HandleDestroy();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+
+            zone.HandleTriggerEnter(hero, hero);
+            Assert.That(player.IsDucked(duck), Is.True);
+            hero.SetActive(false);
+            zone.Tick();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+
+            GameObject transient = made.Track(new GameObject("transient"));
+            zone.HandleTriggerEnter(transient, transient);
+            Assert.That(player.IsDucked(duck), Is.True);
+            made.DestroyNow(transient);
+            zone.Tick();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+        }
+
+        [Test]
+        public void TwoDuckZonesComposeAndReleaseIndependentlyAndSurviveSwappedOrGonePlayer()
+        {
+            using MadeObjects made = new();
+            MusicPlayer playerA = CreatePlayer(made);
+            MusicPlayer playerB = CreatePlayer(made);
+            MusicDuck sharedDuck = CreateDuck(made, MusicDuckHolders.Many, 0.5f);
+            MusicDuck deepDuck = CreateDuck(made, MusicDuckHolders.Many, 0.2f);
+
+            MusicDuckZone zoneA = CreateZone(made, playerA, sharedDuck);
+            MusicDuckZone zoneB = CreateZone(made, playerA, deepDuck);
+            GameObject hero = made.Track(new GameObject("hero"));
+
+            zoneA.HandleTriggerEnter(hero, hero);
+            zoneB.HandleTriggerEnter(hero, hero);
+            Assert.That(playerA.TargetAttenuation.volumeScale, Is.EqualTo(0.2f).Within(0.001f));
+
+            zoneB.HandleTriggerExit(hero);
+            Assert.That(playerA.IsDucked(sharedDuck), Is.True);
+            Assert.That(playerA.IsDucked(deepDuck), Is.False);
+            Assert.That(playerA.TargetAttenuation.volumeScale, Is.EqualTo(0.5f).Within(0.001f));
+
+            // Reassigning Player still releases the original duck on playerA.
+            zoneA.Player = playerB;
+            zoneA.HandleTriggerExit(hero);
+            Assert.That(playerA.IsDucked(sharedDuck), Is.False);
+            Assert.That(playerA.TargetAttenuation.volumeScale, Is.EqualTo(1f).Within(0.001f));
+
+            // Destroying playerB before zoneA teardown must not throw.
+            zoneA.HandleTriggerEnter(hero, hero);
+            Assert.That(playerB.IsDucked(sharedDuck), Is.True);
+            made.DestroyNow(playerB.gameObject);
+            Assert.DoesNotThrow(() =>
+            {
+                zoneA.HandleDisable();
+                zoneA.HandleDestroy();
+            });
+        }
+    }
+}

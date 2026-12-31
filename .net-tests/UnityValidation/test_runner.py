@@ -1054,7 +1054,7 @@ class UnityRunnerTests(unittest.TestCase):
         docs = project / "Assets/DocSnippets"
         runtime = json.loads((docs / "DocSnippets.asmdef").read_text(encoding="utf-8"))
         self.assertEqual(runtime["name"], "WallstopStudios.DxAudio.Documentation.Validation")
-        references = ["WallstopStudios.DxAudio"]
+        references = ["WallstopStudios.DxAudio", "WallstopStudios.DxAudio.Components"]
         if integration:
             references.extend(["WallstopStudios.DxAudio.Integration.DxMessaging", "WallstopStudios.DxMessaging"])
         self.assertCountEqual(runtime["references"], references)

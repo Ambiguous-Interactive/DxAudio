@@ -14,6 +14,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Hear each sound end with `SfxPlayer.VoiceStopped` ([#461](https://github.com/Ambiguous-Interactive/DxAudio/issues/461)).
 - Override per-call fade durations, ease curves and start time on `MusicPlayer.Play`, `PlayContext` and `Override` with `MusicPlayOptions`, fade out with `MusicPlayer.Stop(float, MusicEase)`, and scale or ramp music pitch with `MusicPlayer.Pitch` and `SetPitch` ([#465](https://github.com/Ambiguous-Interactive/DxAudio/issues/465)).
 - Play an optional non-looping intro clip into a seamless loop with `MusicTrack.IntroClip` and `MusicTrackOptions.WithIntroClip`, keeping crossfades, ducks, mute, pause, pitch and stop continuous across the hand-off ([#466](https://github.com/Ambiguous-Interactive/DxAudio/issues/466)).
+- Add the optional `WallstopStudios.DxAudio.Components` assembly with allocation-free `SfxEmitter`, `MusicTriggerZone` and `MusicDuckZone` scene trigger components ([#467](https://github.com/Ambiguous-Interactive/DxAudio/issues/467)).
 
 ### Changed
 

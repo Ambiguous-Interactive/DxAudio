@@ -14,7 +14,7 @@ PACKAGE = "WallstopStudios.DxAudio"
 
 
 def definitions(*, with_integration: bool) -> dict[str, dict[str, object]]:
-    references = [PACKAGE]
+    references = [PACKAGE, f"{PACKAGE}.Components"]
     if with_integration:
         references.extend([f"{PACKAGE}.Integration.DxMessaging", "WallstopStudios.DxMessaging"])
     return {

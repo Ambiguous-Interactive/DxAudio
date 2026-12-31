@@ -1,0 +1,328 @@
+namespace WallstopStudios.DxAudio.Tests.Components
+{
+    using NUnit.Framework;
+    using UnityEngine;
+    using WallstopStudios.DxAudio.Components;
+    using WallstopStudios.DxAudio.Tests.Editor;
+
+    /// <summary>Verifies <see cref="SfxEmitter"/> lifecycle triggers, filtering, option mapping, follow tracking, and stop/fade cleanup.</summary>
+    [TestFixture]
+    public sealed class SfxEmitterTests
+    {
+        private static AudioClip CreateClip(MadeObjects made, int samples = 8_000)
+        {
+            return made.Track(AudioClip.Create("emitter-clip", samples, 1, 8_000, stream: false));
+        }
+
+        private static SfxCue CreateCue(MadeObjects made, bool loop = false, string key = null, float spatialBlend = 0f, string context = null)
+        {
+            SfxVariant variant = new(new SfxVariantOptions(CreateClip(made)) { Context = context });
+            return made.Track(
+                SfxCue.Create(
+                    new SfxCueOptions(new[] { variant })
+                    {
+                        Key = key,
+                        Loop = loop,
+                        MinimumIntervalSeconds = 0f,
+                        SpatialBlend = spatialBlend,
+                    }
+                )
+            );
+        }
+
+        private static SfxPlayer CreatePlayer(MadeObjects made, int voiceCount = 4, int loopingVoiceLimit = 2, params SfxCue[] cues)
+        {
+            SfxLibrary library = made.Track(SfxLibrary.Create(new SfxLibraryOptions(cues) { VoiceCount = voiceCount, LoopingVoiceLimit = loopingVoiceLimit }));
+            SfxPlayer player = made.Track(new GameObject("sfx-player")).AddComponent<SfxPlayer>();
+            player.Library = library;
+            return player;
+        }
+
+        private static SfxEmitter CreateEmitter(MadeObjects made, SfxPlayer player, SfxEmitterTrigger triggerEvent = SfxEmitterTrigger.Manual)
+        {
+            SfxEmitter emitter = made.Track(new GameObject("sfx-emitter")).AddComponent<SfxEmitter>();
+            emitter.Player = player;
+            emitter.TriggerEvent = triggerEvent;
+            return emitter;
+        }
+
+        [Test]
+        public void TriggerPlaysCueByReferenceAndByKeyAndIgnoresUnconfiguredTargets()
+        {
+            using MadeObjects made = new();
+            SfxCue directCue = CreateCue(made, key: "direct");
+            SfxCue keyedCue = CreateCue(made, key: "keyed");
+            SfxPlayer player = CreatePlayer(made, 4, 2, keyedCue);
+            SfxEmitter emitter = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
+
+            Assert.That(emitter.Trigger(), Is.False);
+            Assert.That(emitter.IsPlaying, Is.False);
+
+            emitter.Cue = directCue;
+            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(emitter.IsPlaying, Is.True);
+            Assert.That(emitter.Stop(0f), Is.True);
+            Assert.That(emitter.IsPlaying, Is.False);
+
+            emitter.Cue = null;
+            emitter.CueKey = "keyed";
+            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(emitter.IsPlaying, Is.True);
+            Assert.That(emitter.Stop(0f), Is.True);
+
+            emitter.CueKey = "missing-key";
+            Assert.That(emitter.Trigger(), Is.False);
+            Assert.That(player.DropCounts.notPlayable, Is.EqualTo(1));
+
+            emitter.Player = null;
+            emitter.Cue = directCue;
+            Assert.That(emitter.Trigger(), Is.False);
+        }
+
+        [Test]
+        public void LifecycleTriggersFireOnlyForTheirConfiguredEvent()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = CreateCue(made);
+            SfxPlayer player = CreatePlayer(made, 4, 2);
+
+            SfxEmitter onEnableEmitter = CreateEmitter(made, player, SfxEmitterTrigger.OnEnable);
+            onEnableEmitter.Cue = cue;
+            onEnableEmitter.HandleStart();
+            Assert.That(onEnableEmitter.IsPlaying, Is.False);
+            onEnableEmitter.HandleEnable();
+            Assert.That(onEnableEmitter.IsPlaying, Is.True);
+            onEnableEmitter.Stop(0f);
+
+            SfxEmitter startEmitter = CreateEmitter(made, player, SfxEmitterTrigger.Start);
+            startEmitter.Cue = cue;
+            startEmitter.HandleEnable();
+            Assert.That(startEmitter.IsPlaying, Is.False);
+            startEmitter.HandleStart();
+            Assert.That(startEmitter.IsPlaying, Is.True);
+            startEmitter.Stop(0f);
+
+            SfxEmitter manualEmitter = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
+            manualEmitter.Cue = cue;
+            manualEmitter.HandleEnable();
+            manualEmitter.HandleStart();
+            Assert.That(manualEmitter.IsPlaying, Is.False);
+        }
+
+        [Test]
+        public void TriggerAndCollisionEventsRespectLayerTagAndEnabledState()
+        {
+            using MadeObjects made = new();
+            SfxCue cue = CreateCue(made);
+            SfxPlayer player = CreatePlayer(made, 4, 2);
+
+            GameObject matching = made.Track(new GameObject("matching"));
+            matching.layer = 5;
+            matching.tag = "Player";
+
+            GameObject wrongLayer = made.Track(new GameObject("wrong-layer"));
+            wrongLayer.layer = 4;
+            wrongLayer.tag = "Player";
+
+            GameObject wrongTag = made.Track(new GameObject("wrong-tag"));
+            wrongTag.layer = 5;
+            wrongTag.tag = "MainCamera";
+
+            SfxEmitter triggerEmitter = CreateEmitter(made, player, SfxEmitterTrigger.OnTriggerEnter);
+            triggerEmitter.Cue = cue;
+            triggerEmitter.LayerMask = 1 << 5;
+            triggerEmitter.RequiredTag = "Player";
+
+            triggerEmitter.HandleCollisionEnter(matching);
+            Assert.That(triggerEmitter.IsPlaying, Is.False);
+
+            triggerEmitter.HandleTriggerEnter(wrongLayer);
+            Assert.That(triggerEmitter.IsPlaying, Is.False);
+
+            triggerEmitter.HandleTriggerEnter(wrongTag);
+            Assert.That(triggerEmitter.IsPlaying, Is.False);
+
+            triggerEmitter.enabled = false;
+            triggerEmitter.HandleTriggerEnter(matching);
+            Assert.That(triggerEmitter.IsPlaying, Is.False);
+
+            triggerEmitter.enabled = true;
+            triggerEmitter.HandleTriggerEnter(matching);
+            Assert.That(triggerEmitter.IsPlaying, Is.True);
+            triggerEmitter.Stop(0f);
+
+            SfxEmitter collisionEmitter = CreateEmitter(made, player, SfxEmitterTrigger.OnCollisionEnter);
+            collisionEmitter.Cue = cue;
+            collisionEmitter.LayerMask = 1 << 5;
+            collisionEmitter.RequiredTag = "Player";
+
+            collisionEmitter.HandleTriggerEnter(matching);
+            Assert.That(collisionEmitter.IsPlaying, Is.False);
+
+            collisionEmitter.HandleCollisionEnter(wrongLayer);
+            Assert.That(collisionEmitter.IsPlaying, Is.False);
+
+            collisionEmitter.HandleCollisionEnter(matching);
+            Assert.That(collisionEmitter.IsPlaying, Is.True);
+            collisionEmitter.Stop(0f);
+        }
+
+        [Test]
+        public void BuildPlayOptionsMapsAllConfiguredFieldsAndFollowTransform()
+        {
+            using MadeObjects made = new();
+            SfxPlayer player = CreatePlayer(made, 4, 2);
+            SfxEmitter emitter = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
+            emitter.transform.position = new Vector3(3f, 4f, 5f);
+
+            SfxPlayOptions defaults = emitter.BuildPlayOptions();
+            Assert.That(defaults.VolumeScale, Is.EqualTo(1f));
+            Assert.That(defaults.PitchScale, Is.EqualTo(1f));
+            Assert.That(defaults.PriorityOverride.HasValue, Is.False);
+            Assert.That(defaults.VariantIndex.HasValue, Is.False);
+            Assert.That(defaults.Context == null, Is.True);
+            Assert.That(defaults.FollowTarget == null, Is.True);
+            Assert.That(defaults.Position, Is.EqualTo(new Vector3(3f, 4f, 5f)));
+
+            DspChainAsset chain = made.Track(DspChainAsset.Create(new DspChainOptions()));
+            DspGraphAsset graph = made.Track(DspGraphAsset.Create(new DspGraphOptions()));
+
+            emitter.FollowTransform = true;
+            emitter.VolumeScale = 0.65f;
+            emitter.PitchScale = 1.25f;
+            emitter.PanStereo = -0.4f;
+            emitter.LowPassHertz = 2_400f;
+            emitter.PriorityOverride = SfxPriority.High;
+            emitter.Context = "wood";
+            emitter.DelaySeconds = 0.1f;
+            emitter.FadeInSeconds = 0.2f;
+            emitter.FadeInEase = MusicEase.OutQuad;
+            emitter.VariantIndex = 0;
+            emitter.Chain = chain;
+            emitter.ChainMode = SfxDspOverrideMode.ReplaceCue;
+            emitter.Graph = graph;
+            emitter.GraphMode = SfxDspOverrideMode.BypassCue;
+
+            SfxPlayOptions configured = emitter.BuildPlayOptions();
+            Assert.That(configured.FollowTarget == emitter.transform, Is.True);
+            Assert.That(configured.Position.HasValue, Is.False);
+            Assert.That(configured.VolumeScale, Is.EqualTo(0.65f));
+            Assert.That(configured.PitchScale, Is.EqualTo(1.25f));
+            Assert.That(configured.PanStereo, Is.EqualTo(-0.4f));
+            Assert.That(configured.LowPassHertz, Is.EqualTo(2_400f));
+            Assert.That(configured.PriorityOverride, Is.EqualTo(SfxPriority.High));
+            Assert.That(configured.Context, Is.EqualTo("wood"));
+            Assert.That(configured.DelaySeconds, Is.EqualTo(0.1f));
+            Assert.That(configured.FadeInSeconds, Is.EqualTo(0.2f));
+            Assert.That(configured.FadeInEase, Is.EqualTo(MusicEase.OutQuad));
+            Assert.That(configured.VariantIndex, Is.EqualTo(0));
+            Assert.That(configured.Chain == chain, Is.True);
+            Assert.That(configured.ChainMode, Is.EqualTo(SfxDspOverrideMode.ReplaceCue));
+            Assert.That(configured.Graph == graph, Is.True);
+            Assert.That(configured.GraphMode, Is.EqualTo(SfxDspOverrideMode.BypassCue));
+
+            emitter.PriorityOverride = null;
+            emitter.VariantIndex = null;
+            emitter.Context = null;
+            SfxPlayOptions cleared = emitter.BuildPlayOptions();
+            Assert.That(cleared.PriorityOverride.HasValue, Is.False);
+            Assert.That(cleared.VariantIndex.HasValue, Is.False);
+            Assert.That(cleared.Context == null, Is.True);
+        }
+
+        [Test]
+        public void FollowTransformMovesActiveSpatialVoiceWhenEmitterMoves()
+        {
+            using MadeObjects made = new();
+            SfxCue spatialCue = CreateCue(made, loop: true, spatialBlend: 1f);
+            SfxPlayer player = CreatePlayer(made, 4, 2);
+            SfxEmitter emitter = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
+            emitter.Cue = spatialCue;
+            emitter.FollowTransform = true;
+            emitter.transform.position = new Vector3(1f, 2f, 3f);
+
+            Assert.That(emitter.Trigger(), Is.True);
+            AudioSource[] sources = player.GetComponentsInChildren<AudioSource>();
+            AudioSource voice = sources[emitter.ActiveHandle.voice];
+            Assert.That(voice.transform.position, Is.EqualTo(new Vector3(1f, 2f, 3f)));
+
+            emitter.transform.position = new Vector3(9f, 10f, 11f);
+            player.Tick(1f / 60f);
+            Assert.That(voice.transform.position, Is.EqualTo(new Vector3(9f, 10f, 11f)));
+
+            emitter.Stop(0f);
+        }
+
+        [Test]
+        public void LoopingCueReTriggersAtLoopLimitAndFadesOutOnDisableAndDestroy()
+        {
+            using MadeObjects made = new();
+            SfxCue loopCue = CreateCue(made, loop: true, key: "hum");
+            SfxPlayer player = CreatePlayer(made, voiceCount: 4, loopingVoiceLimit: 1, loopCue);
+            SfxEmitter emitter = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
+            emitter.CueKey = "hum";
+            emitter.FadeOutSeconds = 0.25f;
+            emitter.FadeOutEase = MusicEase.Linear;
+
+            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(emitter.IsLoopHeld, Is.True);
+            Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
+
+            // Re-triggering at loop limit 1 releases the emitter's own previous hold first.
+            SfxVoiceHandle firstHandle = emitter.ActiveHandle;
+            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(emitter.ActiveHandle.Equals(firstHandle), Is.False);
+            Assert.That(emitter.IsLoopHeld, Is.True);
+            Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
+
+            // Disable with fade-out starts fading and immediately releases the loop hold.
+            emitter.HandleDisable();
+            Assert.That(player.HeldVoiceCount, Is.Zero);
+            Assert.That(player.TryGetVoiceState(emitter.ActiveHandle.voice, out SfxVoiceState fadingState, out _), Is.True);
+            Assert.That(fadingState.isFadingOut, Is.True);
+            player.Tick(0.3f);
+            Assert.That(emitter.IsPlaying, Is.False);
+
+            // Destroy always releases a held loop even if StopOnDestroy is false.
+            emitter.StopOnDestroy = false;
+            emitter.FadeOutSeconds = 0f;
+            Assert.That(emitter.Trigger(), Is.True);
+            Assert.That(player.HeldVoiceCount, Is.EqualTo(1));
+            emitter.HandleDestroy();
+            Assert.That(player.HeldVoiceCount, Is.Zero);
+            Assert.That(emitter.IsPlaying, Is.False);
+        }
+
+        [Test]
+        public void OneShotHonorsStopOnDisableAndStopOnDestroyFlagsAndSurvivesGonePlayer()
+        {
+            using MadeObjects made = new();
+            SfxCue oneShot = CreateCue(made, loop: false);
+            SfxPlayer player = CreatePlayer(made, 4, 2);
+            SfxEmitter emitter = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
+            emitter.Cue = oneShot;
+            emitter.StopOnDisable = false;
+            emitter.StopOnDestroy = false;
+
+            Assert.That(emitter.Trigger(), Is.True);
+            SfxVoiceHandle handle = emitter.ActiveHandle;
+            emitter.HandleDisable();
+            Assert.That(player.IsPlaying(handle), Is.True);
+
+            emitter.HandleDestroy();
+            Assert.That(player.IsPlaying(handle), Is.True);
+            player.Stop(handle);
+
+            // Destroying the player before the emitter must not throw during cleanup.
+            SfxEmitter orphan = CreateEmitter(made, player, SfxEmitterTrigger.Manual);
+            orphan.Cue = oneShot;
+            Assert.That(orphan.Trigger(), Is.True);
+            made.DestroyNow(player.gameObject);
+            Assert.DoesNotThrow(() =>
+            {
+                orphan.HandleDisable();
+                orphan.HandleDestroy();
+            });
+        }
+    }
+}

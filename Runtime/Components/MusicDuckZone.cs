@@ -1,0 +1,198 @@
+namespace WallstopStudios.DxAudio.Components
+{
+    using UnityEngine;
+    using Object = UnityEngine.Object;
+
+    /// <summary>Collider trigger zone that holds a <see cref="MusicDuckLease"/> on a <see cref="MusicPlayer"/> while matching objects stay inside.</summary>
+    /// <remarks>
+    /// Tracks each entering collider so multi-collider objects hold one duck lease until the last matching collider exits,
+    /// is disabled, or is destroyed. Disabling or destroying the zone immediately releases its duck lease.
+    /// </remarks>
+    [Icon("Packages/com.wallstop-studios.dxaudio/Editor/Icons/DxAudio.png")]
+    [AddComponentMenu("Wallstop Studios/DxAudio/Music Duck Zone")]
+    public sealed class MusicDuckZone : MonoBehaviour
+    {
+        /// <summary>The music player ducked while this zone is occupied.</summary>
+        public MusicPlayer Player
+        {
+            get => _player;
+            set => _player = value;
+        }
+
+        /// <summary>The duck asset held while matching objects stay inside this zone.</summary>
+        public MusicDuck Duck
+        {
+            get => _duck;
+            set => _duck = value;
+        }
+
+        /// <summary>Layers allowed to activate this zone.</summary>
+        public LayerMask LayerMask
+        {
+            get => _layerMask;
+            set => _layerMask = value;
+        }
+
+        /// <summary>Optional tag required on entering GameObjects. Empty matches any tag.</summary>
+        public string RequiredTag
+        {
+            get => _requiredTag;
+            set => _requiredTag = value ?? string.Empty;
+        }
+
+        /// <summary>Whether at least one matching occupant is currently tracked inside this zone.</summary>
+        public bool IsOccupied => _occupants.IsOccupied;
+
+        /// <summary>Number of matching occupants currently tracked inside this zone.</summary>
+        public int OccupantCount => _occupants.Count;
+
+        /// <summary>The duck lease currently held by this zone, or <see cref="MusicDuckLease.None"/>.</summary>
+        public MusicDuckLease ActiveLease => _duckLease;
+
+        /// <summary>Whether this zone's duck lease is currently live on its player.</summary>
+        public bool IsHoldingDuck => _duckOwner != null && _duckOwner.IsHeld(_duckLease);
+
+        [Header("Target")]
+        [SerializeField]
+        [Tooltip("MusicPlayer ducked while this zone is occupied.")]
+        private MusicPlayer _player;
+
+        [SerializeField]
+        [Tooltip("Duck asset held while a matching object is inside this zone.")]
+        private MusicDuck _duck;
+
+        [Header("Filter")]
+        [SerializeField]
+        [Tooltip("Layers allowed to trigger this zone.")]
+        private LayerMask _layerMask = ~0;
+
+        [SerializeField]
+        [Tooltip("Optional tag required on entering GameObjects. Empty matches any tag.")]
+        private string _requiredTag = string.Empty;
+
+        private readonly TriggerZoneState<Object> _occupants = new();
+        private MusicPlayer _duckOwner;
+        private MusicDuckLease _duckLease = MusicDuckLease.None;
+
+        /// <summary>Releases any active duck lease held by this zone.</summary>
+        public void ReleaseDuck()
+        {
+            if (!_duckLease.IsValid)
+            {
+                _duckOwner = null;
+                return;
+            }
+
+            if (_duckOwner != null)
+            {
+                _ = _duckOwner.Release(_duckLease);
+            }
+
+            _duckLease = MusicDuckLease.None;
+            _duckOwner = null;
+        }
+
+        internal void HandleTriggerEnter(Object occupant, GameObject other)
+        {
+            if (!isActiveAndEnabled || occupant == null || other == null || _player == null || _duck == null)
+            {
+                return;
+            }
+
+            if (!SceneTriggerFilter.Matches(other, _layerMask, _requiredTag))
+            {
+                return;
+            }
+
+            if (!_occupants.TryEnter(occupant, out bool becameOccupied) || !becameOccupied)
+            {
+                return;
+            }
+
+            ReleaseDuck();
+            MusicDuckLease lease = _player.Duck(_duck, this);
+            if (lease.IsValid)
+            {
+                _duckOwner = _player;
+                _duckLease = lease;
+            }
+        }
+
+        internal void HandleTriggerExit(Object occupant)
+        {
+            if (occupant == null)
+            {
+                return;
+            }
+
+            if (_occupants.TryExit(occupant, out bool becameEmpty) && becameEmpty)
+            {
+                ReleaseDuck();
+            }
+        }
+
+        internal void Tick()
+        {
+            if (!_occupants.IsOccupied)
+            {
+                return;
+            }
+
+            if (_occupants.PruneInactive(SceneTriggerFilter.IsOccupantActive, out bool becameEmpty) && becameEmpty)
+            {
+                ReleaseDuck();
+            }
+        }
+
+        internal void HandleDisable()
+        {
+            _ = _occupants.Clear();
+            ReleaseDuck();
+        }
+
+        internal void HandleDestroy()
+        {
+            _ = _occupants.Clear();
+            ReleaseDuck();
+        }
+
+        private void Update()
+        {
+            Tick();
+        }
+
+        private void OnDisable()
+        {
+            HandleDisable();
+        }
+
+        private void OnDestroy()
+        {
+            HandleDestroy();
+        }
+
+#if DXAUDIO_PHYSICS_3D
+        private void OnTriggerEnter(Collider other)
+        {
+            HandleTriggerEnter(other, other != null ? other.gameObject : null);
+        }
+
+        private void OnTriggerExit(Collider other)
+        {
+            HandleTriggerExit(other);
+        }
+#endif
+
+#if DXAUDIO_PHYSICS_2D
+        private void OnTriggerEnter2D(Collider2D other)
+        {
+            HandleTriggerEnter(other, other != null ? other.gameObject : null);
+        }
+
+        private void OnTriggerExit2D(Collider2D other)
+        {
+            HandleTriggerExit(other);
+        }
+#endif
+    }
+}

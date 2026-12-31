@@ -32,6 +32,7 @@ namespace WallstopStudios.DxAudio.Validation
             }
 
             AssertConsumerCompilerPolicy("WallstopStudios.DxAudio");
+            AssertConsumerCompilerPolicy("WallstopStudios.DxAudio.Components");
             AssertConsumerCompilerPolicy("WallstopStudios.DxAudio.Editor");
             AssertConsumerCompilerPolicy(runtimeExamples, expectIntegration);
             AssertConsumerCompilerPolicy(editorExamples);
@@ -43,9 +44,13 @@ namespace WallstopStudios.DxAudio.Validation
             string output = Path.Combine("Temp", "DxAudioPlayerScripts");
             ScriptCompilationSettings settings = new() { target = BuildTarget.StandaloneWindows64, group = BuildTargetGroup.Standalone };
             ScriptCompilationResult result = PlayerBuildInterface.CompilePlayerScripts(settings, output);
-            if (result.assemblies == null || !File.Exists(Path.Combine(output, "WallstopStudios.DxAudio.dll")))
+            if (
+                result.assemblies == null
+                || !File.Exists(Path.Combine(output, "WallstopStudios.DxAudio.dll"))
+                || !File.Exists(Path.Combine(output, "WallstopStudios.DxAudio.Components.dll"))
+            )
             {
-                throw new InvalidOperationException("The archive did not compile a standalone player runtime assembly.");
+                throw new InvalidOperationException("The archive did not compile standalone player runtime assemblies.");
             }
 
             FileInfo examples = new(Path.Combine(output, runtimeExamples + ".dll"));
