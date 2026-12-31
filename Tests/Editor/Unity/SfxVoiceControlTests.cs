@@ -1924,7 +1924,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         {
             using MadeObjects made = new();
             SfxCue shotCue = Cue(made, "tap", loop: false);
-            SfxPlayer player = Player(made, SfxLibrary.Create(new(shotCue) { VoiceCount = 2 }));
+            SfxCue loopCue = Cue(made, "hum", loop: true);
+            SfxPlayer player = Player(made, SfxLibrary.Create(new(shotCue, loopCue) { VoiceCount = 3, LoopingVoiceLimit = 1 }));
 
             List<SfxVoiceHandle> ended = new();
             player.VoiceStopped += (handle, _) => ended.Add(handle);
@@ -1951,7 +1952,30 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(player.IsPlaying(pausedShot), Is.False, "recovered paused one-shot finishes cleanly when resting at its resume sample");
             Assert.That(ended, Is.EqualTo(new[] { pausedShot }), "VoiceStopped fires once for the finished recovered one-shot");
 
-            // 2. Scheduled voice waiting while AudioListener.pause is true keeps its DSP-clock start time across reset.
+            // 2. Driven loop paused mid-pass keeps its TryGetPlaybackTime across reset, and reports between-pass rest once unpaused and finished.
+            Assert.That(player.TryPlayDrivenLoop(loopCue, out SfxVoiceHandle driven), Is.True);
+            AudioSource drivenSource = Voice(player, driven);
+            drivenSource.timeSamples = 16_000;
+            Assert.That(player.TrySetPaused(driven, true), Is.True);
+            Assert.That(player.TryGetPlaybackTime(driven, out float beforeDriven), Is.True);
+
+            drivenSource.Stop();
+            drivenSource.timeSamples = 0;
+            player.OnAudioConfigurationChanged(deviceChanged: false);
+            drivenSource.Stop();
+            drivenSource.timeSamples = 0;
+            player.OnAudioConfigurationChanged(deviceChanged: false);
+            Assert.That(drivenSource.isPlaying, Is.False);
+            Assert.That(drivenSource.timeSamples, Is.EqualTo(16_000));
+            Assert.That(player.TryGetPlaybackTime(driven, out float afterDriven), Is.True, "paused mid-pass driven loop keeps its playback time across repeated resets");
+            Assert.That(afterDriven, Is.EqualTo(beforeDriven).Within(1e-4f));
+
+            Assert.That(player.TrySetPaused(driven, false), Is.True);
+            drivenSource.Stop();
+            drivenSource.timeSamples = 16_000;
+            Assert.That(player.TryGetPlaybackTime(driven, out _), Is.False, "recovered driven loop reads as between passes after its pass finishes");
+
+            // 3. Scheduled voice waiting while AudioListener.pause is true keeps its DSP-clock start time across reset.
             bool savedPause = AudioListener.pause;
             try
             {

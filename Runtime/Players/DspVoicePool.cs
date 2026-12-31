@@ -534,7 +534,6 @@ namespace WallstopStudios.DxAudio
                 bool keepGraph = live && voiceGraphSlots != null && index < voiceGraphSlots.Length && voiceGraphSlots[index] != null;
                 if (!keepGraph && nextGraph != null)
                 {
-                    nextGraph.RestoreAuthoredParameters();
                     _graphs.Return(nextGraph);
                     nextGraph = null;
                 }
@@ -592,7 +591,6 @@ namespace WallstopStudios.DxAudio
             bool held = live && leases != null && index < leases.Length && leases[index] != null;
             if (!held && next != null)
             {
-                next.RestoreAuthoredParameters();
                 _chains.Return(next);
                 next = null;
             }

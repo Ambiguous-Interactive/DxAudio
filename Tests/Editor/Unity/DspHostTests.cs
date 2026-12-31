@@ -2739,14 +2739,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             SfxCue cue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(Clip(made)) }) { Loop = true, Chain = cueChain }));
             SfxPlayer player = made.Track(new GameObject("reentrant-copy-sfx")).AddComponent<SfxPlayer>();
             player.Library = made.Track(SfxLibrary.Create(new(cue) { VoiceCount = 2, LoopingVoiceLimit = 2 }));
+            AudioFilterHost firstHost = player.GetMonitorSource(0).GetComponent<AudioFilterHost>();
+            AudioFilterHost secondHost = player.GetMonitorSource(1).GetComponent<AudioFilterHost>();
+            firstHost.enabled = false;
+            secondHost.enabled = false;
 
             Assert.That(player.TryPlayLooping(cue, out SfxVoiceHandle first), Is.True);
             Assert.That(player.TryPlayLooping(cue, out SfxVoiceHandle second), Is.True);
             Assert.That(player.TrySetDspParameter(first, 0, "gain", 0.35f), Is.True);
             Assert.That(player.TrySetDspParameter(second, 0, "gain", 0.65f), Is.True);
 
-            AudioFilterHost firstHost = player.GetMonitorSource(first.voice).GetComponent<AudioFilterHost>();
-            AudioFilterHost secondHost = player.GetMonitorSource(second.voice).GetComponent<AudioFilterHost>();
+            firstHost = player.GetMonitorSource(first.voice).GetComponent<AudioFilterHost>();
+            secondHost = player.GetMonitorSource(second.voice).GetComponent<AudioFilterHost>();
             DspChain firstBefore = firstHost.LiveChain;
             DspChain secondBefore = secondHost.LiveChain;
 

@@ -558,7 +558,7 @@ namespace WallstopStudios.DxAudio
             {
                 ref VoicePlayback active = ref _plays[handle.voice];
                 AudioSource voice = _voices[handle.voice];
-                if (active.mode != PlaybackMode.Driven || voice.isPlaying || !IsAtRest(voice, active))
+                if (active.mode != PlaybackMode.Driven || voice.isPlaying || (active.paused && active.recoveredMidPass) || !IsAtRest(voice, active))
                 {
                     seconds = SfxVoiceSeek.ElapsedSeconds(voice.timeSamples, active.offset, voice.pitch, active.clip.frequency);
                     return true;
@@ -982,6 +982,7 @@ namespace WallstopStudios.DxAudio
             voice.time = active.offset;
             active.origin = voice.timeSamples;
             active.lastSamples = active.origin;
+            active.recoveredMidPass = false;
             active.startedAt = (float)Time.unscaledTimeAsDouble;
 #if UNITY_EDITOR
             _observedPlays[index].current = unchecked((int)NextLease());
@@ -1655,6 +1656,7 @@ namespace WallstopStudios.DxAudio
             voice.time = active.offset;
             active.origin = voice.timeSamples;
             active.lastSamples = active.origin;
+            active.recoveredMidPass = false;
             // Scale the limited take level, as TrySetVolume does, so a cue authored above one still gets quieter.
             float volumeScale = options.VolumeScale;
             float gain = AudioMath.Clamp01(play.Volume) * (float.IsNaN(volumeScale) ? 1f : AudioMath.Clamp01(volumeScale));
@@ -2256,6 +2258,7 @@ namespace WallstopStudios.DxAudio
                 {
                     voice.UnPause();
                     active.paused = false;
+                    active.recoveredMidPass = false;
                 }
 
                 return;
@@ -2341,12 +2344,14 @@ namespace WallstopStudios.DxAudio
                 }
 
                 int resumeSamples = ClampSamples(active.clip, active.lastSamples);
+                int previousOrigin = active.origin;
                 source.loop = continuous;
                 source.timeSamples = resumeSamples;
                 if (!continuous)
                 {
                     // Unity returns a finished one-shot to the last sample written to timeSamples, so IsAtRest checks against origin.
                     active.origin = resumeSamples;
+                    active.recoveredMidPass = active.mode == PlaybackMode.Driven && keepPaused && (active.recoveredMidPass || previousOrigin < resumeSamples);
                 }
 
                 if (waitingFuture)
@@ -2943,6 +2948,7 @@ namespace WallstopStudios.DxAudio
             // Lifecycle and placement flags. ending is set while a stopped play fades out.
             public bool paused;
             public bool pausedByCaller;
+            public bool recoveredMidPass;
             public bool ending;
             public bool centred;
             public bool placed;

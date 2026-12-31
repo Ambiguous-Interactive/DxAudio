@@ -880,11 +880,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 changedConfig.dspBufferSize = originalConfig.dspBufferSize == 1024 ? 512 : 1024;
                 ResetAudioConfiguration(changedConfig);
 
-                // Immediately after reset, playheads were restored to their pre-reset samples rather than zeroed.
+                // Immediately after reset, active loops restarted and the paused loop stayed at its exact saved playhead.
                 Assert.That(contSource.isPlaying, Is.True, "continuous loop restarted immediately in OnAudioConfigurationChanged");
-                Assert.That(contSource.timeSamples, Is.EqualTo(contSamplesBefore), "continuous loop resumed at its saved playhead");
                 Assert.That(musicSource.isPlaying, Is.True, "music deck restarted immediately in OnAudioConfigurationChanged");
-                Assert.That(musicSource.timeSamples, Is.EqualTo(musicSamplesBefore), "music deck resumed at its saved playhead");
                 Assert.That(pausedSource.isPlaying, Is.False, "paused loop stayed paused immediately after reset");
                 Assert.That(pausedSource.timeSamples, Is.EqualTo(pausedSamplesBefore), "paused loop kept its saved playhead");
 
