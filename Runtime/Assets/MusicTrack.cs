@@ -10,6 +10,9 @@ namespace WallstopStudios.DxAudio
 
         public AudioClip Clip => _clip;
 
+        /// <summary>Optional non-looping intro that plays once before <see cref="Clip" /> starts seamlessly via <c>PlayScheduled</c>.</summary>
+        public AudioClip IntroClip => _introClip;
+
         public bool Loop => _loop;
 
         public float VolumeScale => _volumeScale;
@@ -28,12 +31,16 @@ namespace WallstopStudios.DxAudio
         /// <summary>The load type this track's clip should use, from its preference and the clip's length.</summary>
         public MusicClipLoadType ResolvedClipLoadType => MusicLoadPolicy.Resolve(_clip == null ? 0f : _clip.length, _clipLoadType);
 
-        /// <summary>Where playback begins, clamped so it never starts at or past the clip's end.</summary>
-        public float StartTimeSeconds => AudioClipStart.Clamped(_clip, _startTimeSeconds);
+        /// <summary>Where playback begins, clamped so it never starts at or past the track's first pass.</summary>
+        public float StartTimeSeconds => _clip == null ? 0f : AudioClipStart.Clamped((_introClip != null ? _introClip.length : 0f) + _clip.length, _startTimeSeconds);
 
         [SerializeField]
         [Tooltip("The context this plays for (a screen, a level, an area) when looked up through a MusicLibrary. " + "Optional when the track is only played by reference.")]
         private string _context;
+
+        [SerializeField]
+        [Tooltip("Optional non-looping intro that plays once before Clip starts seamlessly via PlayScheduled.")]
+        private AudioClip _introClip;
 
         [SerializeField]
         [Tooltip("What plays. A track with no clip is refused rather than played as silence.")]
@@ -74,6 +81,7 @@ namespace WallstopStudios.DxAudio
         {
             MusicTrack track = CreateInstance<MusicTrack>();
             track._clip = options.Clip;
+            track._introClip = options.IntroClip;
             track._context = options.Context;
             track._loop = options.Loop;
             track._volumeScale = Mathf.Clamp01(options.VolumeScale);
@@ -86,9 +94,10 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Whether two tracks would sound the same, so switching between them is not a change.</summary>
         /// <remarks>
-        /// By value, not reference: two contexts that share a clip should keep it playing across the switch
-        /// rather than restart it. The context is not compared, for the same reason. The chain and the graph are
-        /// compared by asset, because a track that names a different one is heard differently even with the same clip.
+        /// By value, not reference: two contexts that share a clip and intro should keep playback going across the
+        /// switch rather than restart it. The context is not compared, for the same reason. The chain and the graph
+        /// are compared by asset, because a track that names a different one is heard differently even with the same
+        /// clips.
         /// </remarks>
         public static bool SameMusic(MusicTrack first, MusicTrack second)
         {
@@ -103,6 +112,7 @@ namespace WallstopStudios.DxAudio
             }
 
             return first._clip == second._clip
+                && first._introClip == second._introClip
                 && first._loop == second._loop
                 && Mathf.Approximately(first._volumeScale, second._volumeScale)
                 && Mathf.Approximately(first._startTimeSeconds, second._startTimeSeconds)

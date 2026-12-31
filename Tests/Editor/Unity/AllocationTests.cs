@@ -299,6 +299,61 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        [Category(BaseCategory)]
+        public void PlayingAndTickingTrackWithIntroClipAllocatesNothing()
+        {
+            using MadeObjects made = new();
+            AudioClip introA = Clip(made);
+            AudioClip loopA = Clip(made);
+            AudioClip introB = Clip(made);
+            AudioClip loopB = Clip(made);
+            MusicTrack trackA = made.Track(MusicTrack.Create(new MusicTrackOptions(loopA) { IntroClip = introA, Context = "a" }));
+            MusicTrack trackB = made.Track(MusicTrack.Create(new MusicTrackOptions(loopB) { IntroClip = introB, Context = "b" }));
+            MusicDuck duck = made.Track(
+                MusicDuck.Create(
+                    new(MusicDuckHolders.One)
+                    {
+                        VolumeScale = 0.5f,
+                        ApplySeconds = 0.1f,
+                        ReleaseSeconds = 0.1f,
+                    }
+                )
+            );
+            MusicPlayer player = made.Track(new GameObject("music-intro-alloc")).AddComponent<MusicPlayer>();
+            player.Library = made.Track(MusicLibrary.Create(new(trackA, trackB) { FadeInSeconds = 0.1f, FadeOutSeconds = 0.1f }));
+
+            player.Play(trackA);
+            double dsp = AudioSettings.dspTime;
+            MeasureMusic("intro Tick before hand-off", () => player.Tick(1f / 60f, dsp));
+            Assert.That(player.IsPlaying, Is.True);
+
+            int cycles = 0;
+            void ExerciseIntroTransitions()
+            {
+                player.Play(trackB);
+                MusicDuckLease lease = player.Duck(duck);
+                player.SetPitch(1.1f, 0.1f, MusicEase.Linear);
+                player.Tick(1f / 60f, dsp);
+                player.Muted = true;
+                player.Muted = false;
+                player.Paused = true;
+                player.Paused = false;
+                bool released = player.Release(lease);
+                player.Pitch = 1f;
+                player.Play(trackA);
+                player.Tick(0.1f, dsp);
+                if (released && player.IsPlaying)
+                {
+                    ++cycles;
+                }
+            }
+
+            MeasureMusic("intro crossfade, duck, pitch, mute, pause and tick", ExerciseIntroTransitions);
+            Assert.That(cycles, Is.EqualTo(WarmupCalls + MeasuredCalls));
+            player.Stop(0f);
+        }
+
+        [Test]
         public void AnExternalMixReusesTheVoicesAfterAPeak()
         {
             using MadeObjects made = new();
@@ -2214,6 +2269,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             };
             MusicTrackOptions expectedTrack = new(clip)
             {
+                IntroClip = clip,
                 Context = "boss",
                 Loop = false,
                 VolumeScale = 0f,
@@ -2255,6 +2311,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                 MusicTrackOptions trackOptions = MusicTrackOptions
                     .Default.WithClip(clip)
+                    .WithIntroClip(clip)
                     .WithContext("boss")
                     .WithLoop(false)
                     .WithVolumeScale(0f)

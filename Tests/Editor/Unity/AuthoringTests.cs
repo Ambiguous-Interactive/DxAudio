@@ -629,6 +629,48 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
+        public void AMusicTrackInspectorShowsIntroPreviewAndIntroImportStatus()
+        {
+            const string FixtureGuid = "5081b21fa3e1420dbfaac900a77b4b24";
+            AudioClip fixture = AssetDatabase.LoadAssetAtPath<AudioClip>(AssetDatabase.GUIDToAssetPath(FixtureGuid));
+            Assert.That(fixture != null, Is.True, "the fixture clip is missing");
+
+            using MadeObjects made = new();
+            AudioClip loopClip = Clip(made, 20f);
+            MusicTrack withIntro = made.Track(
+                MusicTrack.Create(
+                    new MusicTrackOptions(loopClip)
+                    {
+                        IntroClip = fixture,
+                        Context = "boss",
+                        ClipLoadType = MusicClipLoadType.Streaming,
+                    }
+                )
+            );
+            UnityEditor.Editor editor = null;
+            try
+            {
+                editor = UnityEditor.Editor.CreateEditor(withIntro, typeof(MusicTrackEditor));
+                VisualElement view = editor.CreateInspectorGUI();
+                Label introStatus = view.Q<Label>("DxAudioIntroClipImportStatus");
+                Button applyIntro = view.Q<Button>("DxAudioApplyIntroClipImport");
+
+                Assert.That(introStatus != null, Is.True);
+                Assert.That(introStatus.text, Does.Contain("intro clip"));
+                Assert.That(introStatus.text, Does.Contain("the track asks for Streaming"));
+                Assert.That(applyIntro != null, Is.True);
+                Assert.That(applyIntro.text, Does.Contain("Apply Streaming to the intro clip"));
+            }
+            finally
+            {
+                if (editor != null)
+                {
+                    Object.DestroyImmediate(editor);
+                }
+            }
+        }
+
+        [Test]
         public void ALibraryWindowReportNamesEveryProblem()
         {
             using MadeObjects made = new();

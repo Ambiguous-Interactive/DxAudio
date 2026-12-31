@@ -7,8 +7,8 @@ doc_type: explanation
 ## Context switches
 
 By default, asking for the music that already plays does nothing, so a door trigger or a reload does not restart the track. Two
-tracks with the same clip, loop flag, trim, start offset, chain and graph count as the same music, so switching between
-their contexts keeps the playhead. A different chain or graph changes the signal path and restarts the track.
+tracks with the same clip, intro clip, loop flag, trim, start offset, chain and graph count as the same music, so switching between
+their contexts keeps the playhead. A different intro clip, chain or graph changes what is heard and restarts the track.
 
 Returning to a track during its fade brings the same voice back up, even during a pause. The player uses a free
 voice before cutting the quietest outgoing track short. A completed one-shot starts again on the next request.
@@ -16,6 +16,13 @@ You can start a new track from `Stopped`. A later `Stop` reaches that track.
 
 [An external mix](music.md#drive-the-selected-track-from-a-game-mix) uses track instances for identity
 and keeps every overlapping fade. The caller sets the incoming gain.
+
+### Intro-to-loop hand-offs
+
+When a track sets `IntroClip`, `MusicPlayer` plays the intro once on a companion source and schedules `Clip` on the
+main source at the exact DSP sample where the intro ends. Both sources share fades, ducks, mute, mixer routing, pitch
+ramps, and DSP chains. Pausing during the intro stops the scheduled main source so advancing DSP time never triggers
+overlap; unpausing reschedules both from the saved intro playhead. Tracks without an intro clip create no extra sources.
 
 ### Changing effects during playback
 

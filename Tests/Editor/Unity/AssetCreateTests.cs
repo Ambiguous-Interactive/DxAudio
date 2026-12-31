@@ -230,8 +230,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             }
 
-            // Three for a cue, three for a track, three for a play, the template of a vibe, the graph of a recipe and the clip of a take.
-            Assert.That(objects, Is.EqualTo(12));
+            // Three for a cue, four for a track, three for a play, the template of a vibe, the graph of a recipe and the clip of a take.
+            Assert.That(objects, Is.EqualTo(13));
         }
 
         [Test]
