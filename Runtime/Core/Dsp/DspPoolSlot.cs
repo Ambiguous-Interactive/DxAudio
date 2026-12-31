@@ -39,6 +39,9 @@ namespace WallstopStudios.DxAudio
 
         internal int PoolGeneration { get; set; }
 
+        /// <summary>Monotonic counter incremented on the main thread whenever a live parameter change or restore completes.</summary>
+        internal int ChangeVersion => _changeVersion;
+
         // Keeps its capacity when cleared, so a warmed slot remembers the same parameters without allocating.
         private readonly List<ChangedParameter> _changed = new();
 
@@ -52,6 +55,7 @@ namespace WallstopStudios.DxAudio
         private int[] _authoredAddresses = Array.Empty<int>();
         private int _authoredStageCount;
         private int _shapeCount;
+        private int _changeVersion;
         private long _preparedStructure;
         private int _activeBlocks;
         private int _clearGeneration;
@@ -143,6 +147,10 @@ namespace WallstopStudios.DxAudio
             }
 
             ClearRecordedChanges();
+            if (0 < count)
+            {
+                _changeVersion = unchecked(_changeVersion + 1);
+            }
         }
 
         /// <summary>Replays every live parameter change recorded on this slot onto <paramref name="destination" />.</summary>
@@ -250,6 +258,7 @@ namespace WallstopStudios.DxAudio
 
             if (WriteEveryShape(node, effect, parameterKey, value))
             {
+                _changeVersion = unchecked(_changeVersion + 1);
                 return true;
             }
 

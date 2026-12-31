@@ -1988,7 +1988,9 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                 player.OnAudioConfigurationChanged(deviceChanged: false);
                 Assert.That(waitingSource.isPlaying, Is.True, "scheduled voice stays scheduled across reset while listener is paused");
-                Assert.That(player.IsPlaying(waiting), Is.True);
+                Assert.That(player.IsPlaying(waiting), Is.False, "a voice waiting on a future DSP start is not yet sounding");
+                Assert.That(player.TryGetPlaybackTime(waiting, out float waitingTime), Is.True, "scheduled voice remains live after reset");
+                Assert.That(waitingTime, Is.Zero);
             }
             finally
             {

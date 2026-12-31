@@ -2777,6 +2777,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(ChainValue(secondHost.LiveChain, 0, "gain"), Is.EqualTo(0.65f).Within(1e-3f), $"voice 1 keeps live gain across reentrant rebuild at {channels}ch");
             }
 
+            // A live parameter tweak made to voice 0 while CopyLiveChangesTo is running must also survive publication.
+            bool mutatedDuringCopy = false;
+            effectAsset.OnSetParameter = () =>
+            {
+                if (!mutatedDuringCopy)
+                {
+                    mutatedDuringCopy = true;
+                    Assert.That(player.TrySetDspParameter(first, 0, "gain", 0.85f), Is.True);
+                }
+            };
+
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(mutatedDuringCopy, Is.True);
+            foreach (int channels in Shapes(firstHost))
+            {
+                firstHost.ProcessBuffer(new float[64 * channels], channels);
+                Assert.That(ChainValue(firstHost.LiveChain, 0, "gain"), Is.EqualTo(0.85f).Within(1e-3f), $"mid-copy live tweak on voice 0 survives publication at {channels}ch");
+            }
+
             player.StopAll();
         }
 
