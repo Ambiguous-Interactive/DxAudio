@@ -497,14 +497,16 @@ namespace WallstopStudios.DxAudio.Components
         /// <returns>Whether an active voice was stopped.</returns>
         public bool TryStop(float fadeOutSeconds, MusicEase ease = MusicEase.OutSine)
         {
-            if (_activeOwner == null)
+            SfxPlayer owner = _activeOwner;
+            SfxVoiceHandle handle = _activeHandle;
+            if (owner == null)
             {
                 _activeHandle = SfxVoiceHandle.Invalid;
                 return false;
             }
 
-            bool stopped = _activeOwner.Stop(_activeHandle, fadeOutSeconds, ease);
-            if (!stopped || !_activeOwner.IsPlaying(_activeHandle))
+            bool stopped = owner.Stop(handle, fadeOutSeconds, ease);
+            if (ReferenceEquals(_activeOwner, owner) && _activeHandle.Equals(handle) && (!stopped || !owner.IsPlaying(handle)))
             {
                 _activeHandle = SfxVoiceHandle.Invalid;
                 _activeOwner = null;

@@ -55,9 +55,11 @@ public sealed class CampfireEmitterSetup : MonoBehaviour
 
 ## Switch or override music in a trigger zone
 
-Add `MusicTriggerZone` to a GameObject with a trigger collider. Use `MusicTriggerZoneMode.SwitchContext` to switch
-contexts on entry, or `MusicTriggerZoneMode.HoldOverride` to hold a `MusicOverrideLease` until the last matching
-collider exits, disables, or is destroyed. Filter entering objects by **Layer Mask** and **Required Tag**.
+Add `MusicTriggerZone` to a GameObject with a trigger collider (`isTrigger = true`). Unity requires a `Rigidbody`
+(3D) or `Rigidbody2D` (2D) on at least one of the two overlapping objects — typically the player or moving actor —
+for trigger callbacks to fire. Use `MusicTriggerZoneMode.SwitchContext` to switch contexts on entry, or
+`MusicTriggerZoneMode.HoldOverride` to hold a `MusicOverrideLease` until the last matching collider exits, disables,
+or is destroyed. Filter entering objects by **Layer Mask** and **Required Tag**.
 
 <!-- snippet: unity file -->
 
@@ -71,6 +73,7 @@ public sealed class BossRoomMusicSetup : MonoBehaviour
     public MusicPlayer musicPlayer;
     public MusicTrack bossTrack;
 
+    // Pair with a Rigidbody (3D) or Rigidbody2D (2D) on the entering actor so Unity delivers trigger events.
     public MusicTriggerZone ConfigureOverride(GameObject zoneObject)
     {
         MusicTriggerZone zone = zoneObject.AddComponent<MusicTriggerZone>();

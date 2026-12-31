@@ -69,23 +69,24 @@ namespace WallstopStudios.DxAudio.Components
             return activeTriggers.Count;
         }
 
-        public static bool OverlapsAnyTrigger3D(Object occupant, List<Collider> activeTriggers)
+        public static int CountOverlappingTriggers3D(Object occupant, List<Collider> activeTriggers)
         {
             if (occupant is not Collider actor || actor == null)
             {
-                return true;
+                return activeTriggers.Count;
             }
 
             Bounds actorBounds = actor.bounds;
+            int overlaps = 0;
             foreach (Collider trigger in activeTriggers)
             {
                 if (trigger != null && trigger.bounds.Intersects(actorBounds))
                 {
-                    return true;
+                    ++overlaps;
                 }
             }
 
-            return false;
+            return overlaps;
         }
 #endif
 
@@ -113,23 +114,24 @@ namespace WallstopStudios.DxAudio.Components
             return activeTriggers.Count;
         }
 
-        public static bool OverlapsAnyTrigger2D(Object occupant, List<Collider2D> activeTriggers)
+        public static int CountOverlappingTriggers2D(Object occupant, List<Collider2D> activeTriggers)
         {
             if (occupant is not Collider2D actor || actor == null)
             {
-                return true;
+                return activeTriggers.Count;
             }
 
             Bounds actorBounds = actor.bounds;
+            int overlaps = 0;
             foreach (Collider2D trigger in activeTriggers)
             {
                 if (trigger != null && trigger.bounds.Intersects(actorBounds))
                 {
-                    return true;
+                    ++overlaps;
                 }
             }
 
-            return false;
+            return overlaps;
         }
 #endif
 

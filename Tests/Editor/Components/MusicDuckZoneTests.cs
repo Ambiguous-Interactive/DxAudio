@@ -75,14 +75,26 @@ namespace WallstopStudios.DxAudio.Tests.Components
             zone.enabled = false;
             zone.HandleTriggerEnter(first, first);
             Assert.That(zone.IsHoldingDuck, Is.False);
+            Assert.That(zone.IsOccupied, Is.False);
 
+            // Re-enabling the zone component while first stayed inside restores the duck lease automatically.
             zone.enabled = true;
-            zone.HandleTriggerEnter(first, first);
+            zone.HandleEnable();
             Assert.That(zone.IsOccupied, Is.True);
             Assert.That(zone.OccupantCount, Is.EqualTo(1));
             Assert.That(zone.IsHoldingDuck, Is.True);
             Assert.That(player.IsDucked(duck), Is.True);
             Assert.That(player.TargetAttenuation.volumeScale, Is.EqualTo(0.35f).Within(0.001f));
+
+            // Disabling only the component releases the duck, and re-enabling restores it while occupied.
+            zone.enabled = false;
+            zone.HandleDisable();
+            Assert.That(zone.IsHoldingDuck, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+            zone.enabled = true;
+            zone.HandleEnable();
+            Assert.That(zone.IsHoldingDuck, Is.True);
+            Assert.That(player.IsDucked(duck), Is.True);
 
             MusicDuckLease lease = zone.ActiveLease;
             zone.HandleTriggerEnter(second, second);
@@ -247,11 +259,14 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.IsDucked(duck), Is.False);
 
-            // Compound trigger zone: disabling one of two overlapping triggers caps overlap count so leaving the second releases cleanly.
+            // Three triggers (A, B overlapping actor; C far away): disabling A caps actor to 1 overlap (B only) so exiting B releases.
             BoxCollider triggerA = zone.gameObject.AddComponent<BoxCollider>();
             triggerA.isTrigger = true;
             BoxCollider triggerB = zone.gameObject.AddComponent<BoxCollider>();
             triggerB.isTrigger = true;
+            BoxCollider triggerC = zone.gameObject.AddComponent<BoxCollider>();
+            triggerC.isTrigger = true;
+            triggerC.center = new Vector3(100f, 0f, 0f);
             zone.HandleTriggerEnter(actorCollider, actor);
             zone.HandleTriggerEnter(actorCollider, actor);
             Assert.That(player.IsDucked(duck), Is.True);

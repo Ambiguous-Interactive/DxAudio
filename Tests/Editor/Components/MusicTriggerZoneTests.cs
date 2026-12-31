@@ -112,14 +112,26 @@ namespace WallstopStudios.DxAudio.Tests.Components
             zone.enabled = false;
             zone.HandleTriggerEnter(heroBody, heroBody);
             Assert.That(zone.IsHoldingOverride, Is.False);
+            Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.IsOverridden, Is.False);
 
+            // Re-enabling the zone component while heroBody stayed inside restores the override lease without needing a new enter event.
             zone.enabled = true;
-            zone.HandleTriggerEnter(heroBody, heroBody);
+            zone.HandleEnable();
             Assert.That(zone.IsHoldingOverride, Is.True);
             Assert.That(zone.OccupantCount, Is.EqualTo(1));
             Assert.That(player.IsOverridden, Is.True);
             Assert.That(player.Current == boss, Is.True);
+
+            // Disabling only the component releases the lease, and re-enabling restores it while the occupant remains inside.
+            zone.enabled = false;
+            zone.HandleDisable();
+            Assert.That(zone.IsHoldingOverride, Is.False);
+            Assert.That(player.IsOverridden, Is.False);
+            zone.enabled = true;
+            zone.HandleEnable();
+            Assert.That(zone.IsHoldingOverride, Is.True);
+            Assert.That(player.IsOverridden, Is.True);
 
             MusicOverrideLease firstLease = zone.ActiveLease;
             zone.HandleTriggerEnter(heroSensor, heroSensor);
@@ -367,6 +379,25 @@ namespace WallstopStudios.DxAudio.Tests.Components
             made.Track(zoneTrigger);
             made.DestroyNow(zoneTrigger);
             zone.Tick();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(player.IsOverridden, Is.False);
+
+            // Three triggers (A, B overlapping actor; C far away): disabling A caps actor to 1 overlap (B only) so exiting B releases.
+            BoxCollider triggerA = zone.gameObject.AddComponent<BoxCollider>();
+            triggerA.isTrigger = true;
+            BoxCollider triggerB = zone.gameObject.AddComponent<BoxCollider>();
+            triggerB.isTrigger = true;
+            BoxCollider triggerC = zone.gameObject.AddComponent<BoxCollider>();
+            triggerC.isTrigger = true;
+            triggerC.center = new Vector3(100f, 0f, 0f);
+
+            zone.HandleTriggerEnter(collider, actor);
+            zone.HandleTriggerEnter(collider, actor);
+            Assert.That(player.IsOverridden, Is.True);
+            triggerA.enabled = false;
+            zone.Tick();
+            Assert.That(player.IsOverridden, Is.True);
+            zone.HandleTriggerExit(collider);
             Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.IsOverridden, Is.False);
         }

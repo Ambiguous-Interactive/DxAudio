@@ -152,11 +152,11 @@ namespace WallstopStudios.DxAudio.Components
             }
         }
 
-        /// <summary>Whether at least one matching occupant is currently tracked inside this zone.</summary>
-        public bool IsOccupied => _occupants.IsOccupied;
+        /// <summary>Whether at least one matching occupant is currently active inside this enabled zone.</summary>
+        public bool IsOccupied => isActiveAndEnabled && _occupants.IsOccupied;
 
-        /// <summary>Number of matching occupants currently tracked inside this zone.</summary>
-        public int OccupantCount => _occupants.Count;
+        /// <summary>Number of matching occupants currently active inside this enabled zone.</summary>
+        public int OccupantCount => isActiveAndEnabled ? _occupants.Count : 0;
 
         /// <summary>The override lease currently held by this zone, or <see cref="MusicOverrideLease.None"/>.</summary>
         public MusicOverrideLease ActiveLease => _overrideLease;
@@ -232,7 +232,7 @@ namespace WallstopStudios.DxAudio.Components
         private readonly List<Collider2D> _zoneColliders2D = new(2);
 #endif
 #if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
-        private Func<Object, bool> _overlapCheck;
+        private Func<Object, int> _overlapCounter;
 #endif
         private MusicPlayer _overrideOwner;
         private MusicOverrideLease _overrideLease = MusicOverrideLease.None;
@@ -272,10 +272,45 @@ namespace WallstopStudios.DxAudio.Components
             _overrideOwner = null;
         }
 
+        internal void HandleEnable()
+        {
+            if (!isActiveAndEnabled || !_occupants.IsOccupied)
+            {
+                return;
+            }
+
+            if (_hadZoneTriggerCollider)
+            {
+                int activeTriggers = CountActiveZoneTriggerColliders();
+                if (activeTriggers == 0)
+                {
+                    _hadZoneTriggerCollider = false;
+                    _activeZoneTriggerCount = 0;
+                    _ = _occupants.Clear();
+                    return;
+                }
+
+                _activeZoneTriggerCount = activeTriggers;
+#if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
+                _overlapCounter ??= CountOverlappingActiveZoneTriggers;
+                _ = _occupants.ReconcileOverlaps(_overlapCounter, out _);
+#endif
+            }
+            else
+            {
+                _ = _occupants.PruneInactive(SceneTriggerFilter.IsOccupantActive, out _);
+            }
+
+            MusicPlayer player = _player;
+            if (_occupants.IsOccupied && player != null)
+            {
+                ApplyEntry(player, becameOccupied: true, isNewOccupant: true);
+            }
+        }
+
         internal void HandleTriggerEnter(Object occupant, GameObject other)
         {
-            MusicPlayer player = _player;
-            if (!isActiveAndEnabled || occupant == null || other == null || player == null)
+            if (occupant == null || other == null || !gameObject.activeInHierarchy)
             {
                 return;
             }
@@ -302,6 +337,12 @@ namespace WallstopStudios.DxAudio.Components
                 {
                     _activeZoneTriggerCount = currentTriggers;
                 }
+            }
+
+            MusicPlayer player = _player;
+            if (!isActiveAndEnabled || player == null)
+            {
+                return;
             }
 
             ApplyEntry(player, becameOccupied, isNewOccupant);
@@ -339,10 +380,9 @@ namespace WallstopStudios.DxAudio.Components
                 if (activeTriggers < _activeZoneTriggerCount)
                 {
                     _activeZoneTriggerCount = activeTriggers;
-                    _occupants.ClampOverlapCounts(activeTriggers);
 #if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
-                    _overlapCheck ??= IsStillOverlappingActiveZoneTrigger;
-                    if (_occupants.PruneInactive(_overlapCheck, out bool becameEmptyAfterShrink) && becameEmptyAfterShrink)
+                    _overlapCounter ??= CountOverlappingActiveZoneTriggers;
+                    if (_occupants.ReconcileOverlaps(_overlapCounter, out bool becameEmptyAfterShrink) && becameEmptyAfterShrink)
                     {
                         _hadZoneTriggerCollider = false;
                         _activeZoneTriggerCount = 0;
@@ -368,9 +408,13 @@ namespace WallstopStudios.DxAudio.Components
         internal void HandleDisable()
         {
             ++_lifecycleGeneration;
-            _hadZoneTriggerCollider = false;
-            _activeZoneTriggerCount = 0;
-            _ = _occupants.Clear();
+            if (!gameObject.activeInHierarchy || enabled)
+            {
+                _hadZoneTriggerCollider = false;
+                _activeZoneTriggerCount = 0;
+                _ = _occupants.Clear();
+            }
+
             ReleaseOverride();
         }
 
@@ -463,32 +507,42 @@ namespace WallstopStudios.DxAudio.Components
         }
 
 #if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
-        private bool IsStillOverlappingActiveZoneTrigger(Object occupant)
+        private int CountOverlappingActiveZoneTriggers(Object occupant)
         {
             if (!SceneTriggerFilter.IsOccupantActive(occupant))
             {
-                return false;
+                return 0;
             }
 
+            int overlaps = 0;
 #if DXAUDIO_PHYSICS_3D
-            if (!SceneTriggerFilter.OverlapsAnyTrigger3D(occupant, _zoneColliders3D))
+            if (occupant is Collider)
             {
-                return false;
+                return SceneTriggerFilter.CountOverlappingTriggers3D(occupant, _zoneColliders3D);
             }
+
+            overlaps += _zoneColliders3D.Count;
 #endif
 #if DXAUDIO_PHYSICS_2D
-            if (!SceneTriggerFilter.OverlapsAnyTrigger2D(occupant, _zoneColliders2D))
+            if (occupant is Collider2D)
             {
-                return false;
+                return SceneTriggerFilter.CountOverlappingTriggers2D(occupant, _zoneColliders2D);
             }
+
+            overlaps += _zoneColliders2D.Count;
 #endif
-            return true;
+            return overlaps;
         }
 #endif
 
         private void OnValidate()
         {
             _invalidTagCache = null;
+        }
+
+        private void OnEnable()
+        {
+            HandleEnable();
         }
 
         private void Update()

@@ -48,11 +48,11 @@ namespace WallstopStudios.DxAudio.Components
             }
         }
 
-        /// <summary>Whether at least one matching occupant is currently tracked inside this zone.</summary>
-        public bool IsOccupied => _occupants.IsOccupied;
+        /// <summary>Whether at least one matching occupant is currently active inside this enabled zone.</summary>
+        public bool IsOccupied => isActiveAndEnabled && _occupants.IsOccupied;
 
-        /// <summary>Number of matching occupants currently tracked inside this zone.</summary>
-        public int OccupantCount => _occupants.Count;
+        /// <summary>Number of matching occupants currently active inside this enabled zone.</summary>
+        public int OccupantCount => isActiveAndEnabled ? _occupants.Count : 0;
 
         /// <summary>The duck lease currently held by this zone, or <see cref="MusicDuckLease.None"/>.</summary>
         public MusicDuckLease ActiveLease => _duckLease;
@@ -86,7 +86,7 @@ namespace WallstopStudios.DxAudio.Components
         private readonly List<Collider2D> _zoneColliders2D = new(2);
 #endif
 #if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
-        private Func<Object, bool> _overlapCheck;
+        private Func<Object, int> _overlapCounter;
 #endif
         private MusicPlayer _duckOwner;
         private MusicDuckLease _duckLease = MusicDuckLease.None;
@@ -113,11 +113,46 @@ namespace WallstopStudios.DxAudio.Components
             _duckOwner = null;
         }
 
-        internal void HandleTriggerEnter(Object occupant, GameObject other)
+        internal void HandleEnable()
         {
+            if (!isActiveAndEnabled || !_occupants.IsOccupied)
+            {
+                return;
+            }
+
+            if (_hadZoneTriggerCollider)
+            {
+                int activeTriggers = CountActiveZoneTriggerColliders();
+                if (activeTriggers == 0)
+                {
+                    _hadZoneTriggerCollider = false;
+                    _activeZoneTriggerCount = 0;
+                    _ = _occupants.Clear();
+                    return;
+                }
+
+                _activeZoneTriggerCount = activeTriggers;
+#if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
+                _overlapCounter ??= CountOverlappingActiveZoneTriggers;
+                _ = _occupants.ReconcileOverlaps(_overlapCounter, out _);
+#endif
+            }
+            else
+            {
+                _ = _occupants.PruneInactive(SceneTriggerFilter.IsOccupantActive, out _);
+            }
+
             MusicPlayer player = _player;
             MusicDuck duck = _duck;
-            if (!isActiveAndEnabled || occupant == null || other == null || player == null || duck == null)
+            if (_occupants.IsOccupied && player != null && duck != null)
+            {
+                AcquireDuck(player, duck);
+            }
+        }
+
+        internal void HandleTriggerEnter(Object occupant, GameObject other)
+        {
+            if (occupant == null || other == null || !gameObject.activeInHierarchy)
             {
                 return;
             }
@@ -132,42 +167,28 @@ namespace WallstopStudios.DxAudio.Components
                 return;
             }
 
-            if (!becameOccupied)
+            if (becameOccupied)
             {
-                if (_hadZoneTriggerCollider)
+                _activeZoneTriggerCount = CountActiveZoneTriggerColliders();
+                _hadZoneTriggerCollider = 0 < _activeZoneTriggerCount;
+            }
+            else if (_hadZoneTriggerCollider)
+            {
+                int currentTriggers = CountActiveZoneTriggerColliders();
+                if (_activeZoneTriggerCount < currentTriggers)
                 {
-                    int currentTriggers = CountActiveZoneTriggerColliders();
-                    if (_activeZoneTriggerCount < currentTriggers)
-                    {
-                        _activeZoneTriggerCount = currentTriggers;
-                    }
+                    _activeZoneTriggerCount = currentTriggers;
                 }
-
-                return;
             }
 
-            _activeZoneTriggerCount = CountActiveZoneTriggerColliders();
-            _hadZoneTriggerCollider = 0 < _activeZoneTriggerCount;
-            ReleaseDuck();
-            int generation = _lifecycleGeneration;
-            MusicDuckLease lease = player.Duck(duck, this);
-            if (!lease.IsValid)
+            MusicPlayer player = _player;
+            MusicDuck duck = _duck;
+            if (!becameOccupied || !isActiveAndEnabled || player == null || duck == null)
             {
                 return;
             }
 
-            if (_lifecycleGeneration != generation || !_occupants.IsOccupied || !isActiveAndEnabled)
-            {
-                if (player != null)
-                {
-                    _ = player.Release(lease);
-                }
-
-                return;
-            }
-
-            _duckOwner = player;
-            _duckLease = lease;
+            AcquireDuck(player, duck);
         }
 
         internal void HandleTriggerExit(Object occupant)
@@ -202,10 +223,9 @@ namespace WallstopStudios.DxAudio.Components
                 if (activeTriggers < _activeZoneTriggerCount)
                 {
                     _activeZoneTriggerCount = activeTriggers;
-                    _occupants.ClampOverlapCounts(activeTriggers);
 #if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
-                    _overlapCheck ??= IsStillOverlappingActiveZoneTrigger;
-                    if (_occupants.PruneInactive(_overlapCheck, out bool becameEmptyAfterShrink) && becameEmptyAfterShrink)
+                    _overlapCounter ??= CountOverlappingActiveZoneTriggers;
+                    if (_occupants.ReconcileOverlaps(_overlapCounter, out bool becameEmptyAfterShrink) && becameEmptyAfterShrink)
                     {
                         _hadZoneTriggerCollider = false;
                         _activeZoneTriggerCount = 0;
@@ -231,9 +251,13 @@ namespace WallstopStudios.DxAudio.Components
         internal void HandleDisable()
         {
             ++_lifecycleGeneration;
-            _hadZoneTriggerCollider = false;
-            _activeZoneTriggerCount = 0;
-            _ = _occupants.Clear();
+            if (!gameObject.activeInHierarchy || enabled)
+            {
+                _hadZoneTriggerCollider = false;
+                _activeZoneTriggerCount = 0;
+                _ = _occupants.Clear();
+            }
+
             ReleaseDuck();
         }
 
@@ -244,6 +268,30 @@ namespace WallstopStudios.DxAudio.Components
             _activeZoneTriggerCount = 0;
             _ = _occupants.Clear();
             ReleaseDuck();
+        }
+
+        private void AcquireDuck(MusicPlayer player, MusicDuck duck)
+        {
+            ReleaseDuck();
+            int generation = _lifecycleGeneration;
+            MusicDuckLease lease = player.Duck(duck, this);
+            if (!lease.IsValid)
+            {
+                return;
+            }
+
+            if (_lifecycleGeneration != generation || !_occupants.IsOccupied || !isActiveAndEnabled)
+            {
+                if (player != null)
+                {
+                    _ = player.Release(lease);
+                }
+
+                return;
+            }
+
+            _duckOwner = player;
+            _duckLease = lease;
         }
 
         private int CountActiveZoneTriggerColliders()
@@ -259,32 +307,42 @@ namespace WallstopStudios.DxAudio.Components
         }
 
 #if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
-        private bool IsStillOverlappingActiveZoneTrigger(Object occupant)
+        private int CountOverlappingActiveZoneTriggers(Object occupant)
         {
             if (!SceneTriggerFilter.IsOccupantActive(occupant))
             {
-                return false;
+                return 0;
             }
 
+            int overlaps = 0;
 #if DXAUDIO_PHYSICS_3D
-            if (!SceneTriggerFilter.OverlapsAnyTrigger3D(occupant, _zoneColliders3D))
+            if (occupant is Collider)
             {
-                return false;
+                return SceneTriggerFilter.CountOverlappingTriggers3D(occupant, _zoneColliders3D);
             }
+
+            overlaps += _zoneColliders3D.Count;
 #endif
 #if DXAUDIO_PHYSICS_2D
-            if (!SceneTriggerFilter.OverlapsAnyTrigger2D(occupant, _zoneColliders2D))
+            if (occupant is Collider2D)
             {
-                return false;
+                return SceneTriggerFilter.CountOverlappingTriggers2D(occupant, _zoneColliders2D);
             }
+
+            overlaps += _zoneColliders2D.Count;
 #endif
-            return true;
+            return overlaps;
         }
 #endif
 
         private void OnValidate()
         {
             _invalidTagCache = null;
+        }
+
+        private void OnEnable()
+        {
+            HandleEnable();
         }
 
         private void Update()

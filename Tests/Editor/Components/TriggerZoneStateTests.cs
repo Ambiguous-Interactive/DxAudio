@@ -174,20 +174,28 @@ namespace WallstopStudios.DxAudio.Tests.Components
         }
 
         [Test]
-        public void ClampOverlapCountsCapsCompoundOverlapsAndClearsAtZero()
+        public void ReconcileOverlapsCapsPerOccupantAndPrunesZero()
         {
             TriggerZoneState<FakeOccupant> state = new();
-            FakeOccupant occupant = new();
+            FakeOccupant staying = new();
+            FakeOccupant leaving = new();
 
-            state.TryEnter(occupant, out _, out _);
-            state.TryEnter(occupant, out _, out _);
-            state.ClampOverlapCounts(1);
-            Assert.That(state.TryExit(occupant, out bool becameEmpty), Is.True);
+            state.TryEnter(staying, out _, out _);
+            state.TryEnter(staying, out _, out _);
+            state.TryEnter(leaving, out _, out _);
+
+            Assert.That(state.ReconcileOverlaps(occ => ReferenceEquals(occ, staying) ? 1 : 0, out bool becameEmpty), Is.True);
+            Assert.That(becameEmpty, Is.False);
+            Assert.That(state.Count, Is.EqualTo(1));
+
+            // Staying occupant was capped from 2 overlaps to 1, so one exit empties the state.
+            Assert.That(state.TryExit(staying, out becameEmpty), Is.True);
             Assert.That(becameEmpty, Is.True);
             Assert.That(state.Count, Is.Zero);
 
-            state.TryEnter(occupant, out _, out _);
-            state.ClampOverlapCounts(0);
+            state.TryEnter(staying, out _, out _);
+            Assert.That(state.ReconcileOverlaps(_ => 0, out becameEmpty), Is.True);
+            Assert.That(becameEmpty, Is.True);
             Assert.That(state.Count, Is.Zero);
         }
 
