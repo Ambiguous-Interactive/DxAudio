@@ -438,6 +438,19 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(playerB.HeldVoiceCount, Is.Zero);
             Assert.That(swappingEmitter.TryStop(0f), Is.True);
             Assert.That(playerA.HeldVoiceCount, Is.Zero);
+
+            // Already-disabled emitter with StopOnDisable=true rejects TryTrigger without stealing a voice on a full pool.
+            SfxPlayer singleVoicePlayer = CreatePlayer(made, voiceCount: 1, loopingVoiceLimit: 0);
+            SfxCue lowCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(CreateClip(made)) }) { Priority = SfxPriority.Low, MinimumIntervalSeconds = 0f }));
+            SfxCue highCue = made.Track(SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(CreateClip(made)) }) { Priority = SfxPriority.High, MinimumIntervalSeconds = 0f }));
+            Assert.That(singleVoicePlayer.TryPlay(lowCue, out SfxVoiceHandle existingOneShot), Is.True);
+            SfxEmitter disabledHigh = CreateEmitter(made, singleVoicePlayer, SfxEmitterTrigger.Manual);
+            disabledHigh.Cue = highCue;
+            disabledHigh.StopOnDisable = true;
+            disabledHigh.enabled = false;
+            Assert.That(disabledHigh.TryTrigger(), Is.False);
+            Assert.That(singleVoicePlayer.IsPlaying(existingOneShot), Is.True);
+            singleVoicePlayer.Stop(existingOneShot);
         }
 
         private sealed class CallbackRandom : ISfxRandom

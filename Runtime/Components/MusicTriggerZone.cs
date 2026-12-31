@@ -148,7 +148,8 @@ namespace WallstopStudios.DxAudio.Components
             set
             {
                 _requiredTag = value ?? string.Empty;
-                _invalidTagCache = null;
+                _checkedTag = null;
+                _checkedTagValid = false;
             }
         }
 
@@ -227,18 +228,20 @@ namespace WallstopStudios.DxAudio.Components
         private readonly TriggerZoneState<Object> _occupants = new();
 #if DXAUDIO_PHYSICS_3D
         private readonly List<Collider> _zoneColliders3D = new(2);
+        private readonly List<Collider> _trackedZoneColliders3D = new(2);
 #endif
 #if DXAUDIO_PHYSICS_2D
         private readonly List<Collider2D> _zoneColliders2D = new(2);
+        private readonly List<Collider2D> _trackedZoneColliders2D = new(2);
 #endif
 #if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
         private Func<Object, int> _overlapCounter;
 #endif
         private MusicPlayer _overrideOwner;
         private MusicOverrideLease _overrideLease = MusicOverrideLease.None;
-        private string _invalidTagCache;
+        private string _checkedTag;
         private int _lifecycleGeneration;
-        private int _activeZoneTriggerCount;
+        private bool _checkedTagValid;
         private bool _hadZoneTriggerCollider;
 
         /// <summary>Builds <see cref="MusicPlayOptions"/> from this zone's configured transition overrides without allocating.</summary>
@@ -257,19 +260,16 @@ namespace WallstopStudios.DxAudio.Components
         /// <summary>Releases any active override lease held by this zone.</summary>
         public void ReleaseOverride()
         {
-            if (!_overrideLease.IsValid)
+            MusicPlayer owner = _overrideOwner;
+            MusicOverrideLease lease = _overrideLease;
+            _overrideLease = MusicOverrideLease.None;
+            _overrideOwner = null;
+            if (!lease.IsValid || owner == null)
             {
-                _overrideOwner = null;
                 return;
             }
 
-            if (_overrideOwner != null)
-            {
-                _ = _overrideOwner.ReleaseOverride(_overrideLease);
-            }
-
-            _overrideLease = MusicOverrideLease.None;
-            _overrideOwner = null;
+            _ = owner.ReleaseOverride(lease);
         }
 
         internal void HandleEnable()
@@ -281,16 +281,15 @@ namespace WallstopStudios.DxAudio.Components
 
             if (_hadZoneTriggerCollider)
             {
-                int activeTriggers = CountActiveZoneTriggerColliders();
+                int activeTriggers = CollectActiveZoneTriggerColliders();
                 if (activeTriggers == 0)
                 {
-                    _hadZoneTriggerCollider = false;
-                    _activeZoneTriggerCount = 0;
+                    ClearZoneTriggerTracking();
                     _ = _occupants.Clear();
                     return;
                 }
 
-                _activeZoneTriggerCount = activeTriggers;
+                SnapshotZoneTriggerColliders();
 #if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
                 _overlapCounter ??= CountOverlappingActiveZoneTriggers;
                 _ = _occupants.ReconcileOverlaps(_overlapCounter, out _);
@@ -315,7 +314,7 @@ namespace WallstopStudios.DxAudio.Components
                 return;
             }
 
-            if (!SceneTriggerFilter.Matches(other, _layerMask, _requiredTag, ref _invalidTagCache))
+            if (!SceneTriggerFilter.Matches(other, _layerMask, _requiredTag, ref _checkedTag, ref _checkedTagValid))
             {
                 return;
             }
@@ -327,16 +326,17 @@ namespace WallstopStudios.DxAudio.Components
 
             if (becameOccupied)
             {
-                _activeZoneTriggerCount = CountActiveZoneTriggerColliders();
-                _hadZoneTriggerCollider = 0 < _activeZoneTriggerCount;
+                int activeTriggers = CollectActiveZoneTriggerColliders();
+                _hadZoneTriggerCollider = 0 < activeTriggers;
+                if (_hadZoneTriggerCollider)
+                {
+                    SnapshotZoneTriggerColliders();
+                }
             }
             else if (_hadZoneTriggerCollider)
             {
-                int currentTriggers = CountActiveZoneTriggerColliders();
-                if (_activeZoneTriggerCount < currentTriggers)
-                {
-                    _activeZoneTriggerCount = currentTriggers;
-                }
+                _ = CollectActiveZoneTriggerColliders();
+                SnapshotZoneTriggerColliders();
             }
 
             MusicPlayer player = _player;
@@ -352,8 +352,7 @@ namespace WallstopStudios.DxAudio.Components
         {
             if (_occupants.TryExit(occupant, out bool becameEmpty) && becameEmpty)
             {
-                _hadZoneTriggerCollider = false;
-                _activeZoneTriggerCount = 0;
+                ClearZoneTriggerTracking();
                 ReleaseOverride();
             }
         }
@@ -367,40 +366,34 @@ namespace WallstopStudios.DxAudio.Components
 
             if (_hadZoneTriggerCollider)
             {
-                int activeTriggers = CountActiveZoneTriggerColliders();
+                int activeTriggers = CollectActiveZoneTriggerColliders();
                 if (activeTriggers == 0)
                 {
-                    _hadZoneTriggerCollider = false;
-                    _activeZoneTriggerCount = 0;
+                    ClearZoneTriggerTracking();
                     _ = _occupants.Clear();
                     ReleaseOverride();
                     return;
                 }
 
-                if (activeTriggers < _activeZoneTriggerCount)
+                bool lostTrigger = HasLostTrackedZoneTrigger();
+                SnapshotZoneTriggerColliders();
+                if (lostTrigger)
                 {
-                    _activeZoneTriggerCount = activeTriggers;
 #if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
                     _overlapCounter ??= CountOverlappingActiveZoneTriggers;
                     if (_occupants.ReconcileOverlaps(_overlapCounter, out bool becameEmptyAfterShrink) && becameEmptyAfterShrink)
                     {
-                        _hadZoneTriggerCollider = false;
-                        _activeZoneTriggerCount = 0;
+                        ClearZoneTriggerTracking();
                         ReleaseOverride();
                         return;
                     }
 #endif
                 }
-                else
-                {
-                    _activeZoneTriggerCount = activeTriggers;
-                }
             }
 
             if (_occupants.PruneInactive(SceneTriggerFilter.IsOccupantActive, out bool becameEmpty) && becameEmpty)
             {
-                _hadZoneTriggerCollider = false;
-                _activeZoneTriggerCount = 0;
+                ClearZoneTriggerTracking();
                 ReleaseOverride();
             }
         }
@@ -410,8 +403,7 @@ namespace WallstopStudios.DxAudio.Components
             ++_lifecycleGeneration;
             if (!gameObject.activeInHierarchy || enabled)
             {
-                _hadZoneTriggerCollider = false;
-                _activeZoneTriggerCount = 0;
+                ClearZoneTriggerTracking();
                 _ = _occupants.Clear();
             }
 
@@ -421,8 +413,7 @@ namespace WallstopStudios.DxAudio.Components
         internal void HandleDestroy()
         {
             ++_lifecycleGeneration;
-            _hadZoneTriggerCollider = false;
-            _activeZoneTriggerCount = 0;
+            ClearZoneTriggerTracking();
             _ = _occupants.Clear();
             ReleaseOverride();
         }
@@ -494,7 +485,7 @@ namespace WallstopStudios.DxAudio.Components
             return null;
         }
 
-        private int CountActiveZoneTriggerColliders()
+        private int CollectActiveZoneTriggerColliders()
         {
             int total = 0;
 #if DXAUDIO_PHYSICS_3D
@@ -504,6 +495,46 @@ namespace WallstopStudios.DxAudio.Components
             total += SceneTriggerFilter.CollectActiveTriggerColliders2D(gameObject, _zoneColliders2D);
 #endif
             return total;
+        }
+
+        private void SnapshotZoneTriggerColliders()
+        {
+#if DXAUDIO_PHYSICS_3D
+            SceneTriggerFilter.CopyColliders(_zoneColliders3D, _trackedZoneColliders3D);
+#endif
+#if DXAUDIO_PHYSICS_2D
+            SceneTriggerFilter.CopyColliders(_zoneColliders2D, _trackedZoneColliders2D);
+#endif
+        }
+
+        private bool HasLostTrackedZoneTrigger()
+        {
+#if DXAUDIO_PHYSICS_3D
+            if (SceneTriggerFilter.HasLostAnyTrigger(_trackedZoneColliders3D, _zoneColliders3D))
+            {
+                return true;
+            }
+#endif
+#if DXAUDIO_PHYSICS_2D
+            if (SceneTriggerFilter.HasLostAnyTrigger(_trackedZoneColliders2D, _zoneColliders2D))
+            {
+                return true;
+            }
+#endif
+            return false;
+        }
+
+        private void ClearZoneTriggerTracking()
+        {
+            _hadZoneTriggerCollider = false;
+#if DXAUDIO_PHYSICS_3D
+            _zoneColliders3D.Clear();
+            _trackedZoneColliders3D.Clear();
+#endif
+#if DXAUDIO_PHYSICS_2D
+            _zoneColliders2D.Clear();
+            _trackedZoneColliders2D.Clear();
+#endif
         }
 
 #if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
@@ -537,7 +568,8 @@ namespace WallstopStudios.DxAudio.Components
 
         private void OnValidate()
         {
-            _invalidTagCache = null;
+            _checkedTag = null;
+            _checkedTagValid = false;
         }
 
         private void OnEnable()

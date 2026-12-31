@@ -201,7 +201,8 @@ namespace WallstopStudios.DxAudio.Components
             set
             {
                 _requiredTag = value ?? string.Empty;
-                _invalidTagCache = null;
+                _checkedTag = null;
+                _checkedTagValid = false;
             }
         }
 
@@ -354,8 +355,9 @@ namespace WallstopStudios.DxAudio.Components
 
         private SfxPlayer _activeOwner;
         private SfxVoiceHandle _activeHandle = SfxVoiceHandle.Invalid;
-        private string _invalidTagCache;
+        private string _checkedTag;
         private int _lifecycleGeneration;
+        private bool _checkedTagValid;
         private bool _destroyed;
         private bool _triggering;
 
@@ -411,7 +413,7 @@ namespace WallstopStudios.DxAudio.Components
         /// <returns>Whether a voice started.</returns>
         public bool TryTrigger(in SfxPlayOptions options)
         {
-            if (_triggering || _destroyed)
+            if (_triggering || _destroyed || (_stopOnDisable && !isActiveAndEnabled))
             {
                 return false;
             }
@@ -538,7 +540,7 @@ namespace WallstopStudios.DxAudio.Components
                 return;
             }
 
-            if (SceneTriggerFilter.Matches(other, _layerMask, _requiredTag, ref _invalidTagCache))
+            if (SceneTriggerFilter.Matches(other, _layerMask, _requiredTag, ref _checkedTag, ref _checkedTagValid))
             {
                 _ = TryTrigger();
             }
@@ -551,7 +553,7 @@ namespace WallstopStudios.DxAudio.Components
                 return;
             }
 
-            if (SceneTriggerFilter.Matches(other, _layerMask, _requiredTag, ref _invalidTagCache))
+            if (SceneTriggerFilter.Matches(other, _layerMask, _requiredTag, ref _checkedTag, ref _checkedTagValid))
             {
                 _ = TryTrigger();
             }
@@ -610,7 +612,8 @@ namespace WallstopStudios.DxAudio.Components
 
         private void OnValidate()
         {
-            _invalidTagCache = null;
+            _checkedTag = null;
+            _checkedTagValid = false;
         }
 
         private void OnEnable()

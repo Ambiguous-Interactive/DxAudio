@@ -12,7 +12,7 @@ namespace WallstopStudios.DxAudio.Components
     {
         public static readonly Func<Object, bool> IsOccupantActive = CheckOccupantActive;
 
-        public static bool Matches(GameObject other, LayerMask layerMask, string requiredTag, ref string invalidTagCache)
+        public static bool Matches(GameObject other, LayerMask layerMask, string requiredTag, ref string checkedTag, ref bool checkedTagValid)
         {
             if (other == null)
             {
@@ -29,7 +29,17 @@ namespace WallstopStudios.DxAudio.Components
                 return true;
             }
 
-            if (string.Equals(requiredTag, invalidTagCache, StringComparison.Ordinal))
+            if (!string.Equals(requiredTag, checkedTag, StringComparison.Ordinal))
+            {
+                checkedTag = requiredTag;
+#if UNITY_EDITOR
+                checkedTagValid = IsDefinedEditorTag(requiredTag);
+#else
+                checkedTagValid = true;
+#endif
+            }
+
+            if (!checkedTagValid)
             {
                 return false;
             }
@@ -40,10 +50,51 @@ namespace WallstopStudios.DxAudio.Components
             }
             catch (UnityException)
             {
-                invalidTagCache = requiredTag;
+                checkedTagValid = false;
                 return false;
             }
         }
+
+#if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
+        public static bool HasLostAnyTrigger<TCollider>(List<TCollider> previous, List<TCollider> current)
+            where TCollider : Object
+        {
+            foreach (TCollider prior in previous)
+            {
+                if (prior == null)
+                {
+                    return true;
+                }
+
+                bool stillPresent = false;
+                foreach (TCollider active in current)
+                {
+                    if (ReferenceEquals(prior, active))
+                    {
+                        stillPresent = true;
+                        break;
+                    }
+                }
+
+                if (!stillPresent)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public static void CopyColliders<TCollider>(List<TCollider> source, List<TCollider> destination)
+            where TCollider : Object
+        {
+            destination.Clear();
+            foreach (TCollider collider in source)
+            {
+                destination.Add(collider);
+            }
+        }
+#endif
 
 #if DXAUDIO_PHYSICS_3D
         public static int CollectActiveTriggerColliders3D(GameObject host, List<Collider> activeTriggers)
@@ -125,13 +176,45 @@ namespace WallstopStudios.DxAudio.Components
             int overlaps = 0;
             foreach (Collider2D trigger in activeTriggers)
             {
-                if (trigger != null && trigger.bounds.Intersects(actorBounds))
+                if (trigger == null)
+                {
+                    continue;
+                }
+
+                Bounds triggerBounds = trigger.bounds;
+                if (
+                    triggerBounds.min.x <= actorBounds.max.x
+                    && actorBounds.min.x <= triggerBounds.max.x
+                    && triggerBounds.min.y <= actorBounds.max.y
+                    && actorBounds.min.y <= triggerBounds.max.y
+                )
                 {
                     ++overlaps;
                 }
             }
 
             return overlaps;
+        }
+#endif
+
+#if UNITY_EDITOR
+        private static bool IsDefinedEditorTag(string tag)
+        {
+            string[] tags = UnityEditorInternal.InternalEditorUtility.tags;
+            if (tags == null)
+            {
+                return false;
+            }
+
+            foreach (string defined in tags)
+            {
+                if (string.Equals(defined, tag, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 #endif
 

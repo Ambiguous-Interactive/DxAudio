@@ -276,6 +276,17 @@ namespace WallstopStudios.DxAudio.Tests.Components
             zone.HandleTriggerExit(actorCollider);
             Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.IsDucked(duck), Is.False);
+
+            // Replacing the only overlapping trigger with a distant enabled trigger (count stays 1) still reconciles and releases on Tick.
+            triggerB.enabled = true;
+            triggerC.enabled = false;
+            zone.HandleTriggerEnter(actorCollider, actor);
+            Assert.That(player.IsDucked(duck), Is.True);
+            triggerB.enabled = false;
+            triggerC.enabled = true;
+            zone.Tick();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
         }
 #endif
     }

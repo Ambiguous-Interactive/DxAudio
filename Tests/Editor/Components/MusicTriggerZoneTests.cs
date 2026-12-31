@@ -335,6 +335,29 @@ namespace WallstopStudios.DxAudio.Tests.Components
             zone.HandleTriggerExit(hero);
             Assert.That(playerA.IsOverridden, Is.False);
             Assert.That(zone.IsHoldingOverride, Is.False);
+
+            // Re-entrant disable + re-enable inside TrackChanged during ReleaseOverride preserves the newly acquired lease.
+            zone.Player = playerA;
+            zone.HandleTriggerEnter(hero, hero);
+            Assert.That(zone.IsHoldingOverride, Is.True);
+            bool reenableOnRelease = true;
+            playerA.TrackChanged += _ =>
+            {
+                if (reenableOnRelease)
+                {
+                    reenableOnRelease = false;
+                    zone.enabled = false;
+                    zone.HandleDisable();
+                    zone.enabled = true;
+                    zone.HandleEnable();
+                }
+            };
+            zone.ReleaseOverride();
+            Assert.That(zone.IsHoldingOverride, Is.True);
+            Assert.That(playerA.IsOverridden, Is.True);
+            zone.HandleTriggerExit(hero);
+            Assert.That(zone.IsHoldingOverride, Is.False);
+            Assert.That(playerA.IsOverridden, Is.False);
         }
 
 #if DXAUDIO_PHYSICS_3D
@@ -400,6 +423,17 @@ namespace WallstopStudios.DxAudio.Tests.Components
             zone.HandleTriggerExit(collider);
             Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.IsOverridden, Is.False);
+
+            // Replacing the only overlapping trigger with a distant enabled trigger (count stays 1) still reconciles and releases on Tick.
+            triggerB.enabled = true;
+            triggerC.enabled = false;
+            zone.HandleTriggerEnter(collider, actor);
+            Assert.That(player.IsOverridden, Is.True);
+            triggerB.enabled = false;
+            triggerC.enabled = true;
+            zone.Tick();
+            Assert.That(zone.IsOccupied, Is.False);
+            Assert.That(player.IsOverridden, Is.False);
         }
 #endif
 
@@ -419,9 +453,19 @@ namespace WallstopStudios.DxAudio.Tests.Components
             zoneTrigger.isTrigger = true;
 
             GameObject actor = made.Track(new GameObject("actor-2d"));
+            actor.transform.position = new Vector3(0f, 0f, 5f);
             BoxCollider2D collider = actor.AddComponent<BoxCollider2D>();
 
             zone.HandleTriggerEnter(collider, actor);
+            Assert.That(player.IsOverridden, Is.True);
+
+            // 2D actor overlapping in XY at a different Z keeps its lease across component disable and re-enable.
+            zone.enabled = false;
+            zone.HandleDisable();
+            Assert.That(player.IsOverridden, Is.False);
+            zone.enabled = true;
+            zone.HandleEnable();
+            Assert.That(zone.IsOccupied, Is.True);
             Assert.That(player.IsOverridden, Is.True);
 
             collider.enabled = false;
