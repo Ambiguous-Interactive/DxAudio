@@ -229,22 +229,22 @@ prints its scopes in the `X-OAuth-Scopes` header.
 
 ### User-Facing Copy
 
-All human-readable text uses Simplified Technical English: short, direct, active. PR titles are at most 50 characters;
-PR bodies carry `**Why:**`, up to five `**What:**` bullets, and `Fixes #N`. Start each new CHANGELOG entry with a verb.
-Use one sentence of at most 300 rendered characters. Prettier joins soft wraps in `CHANGELOG.md`, and
-`scripts/lint_changelog_length.py` rejects wrapped entries in every release. Source files use the 180-character line length in
-`.editorconfig`, which `.prettierrc.json` and `.csharpierrc` carry. See [simple-writing](./skills/simple-writing/SKILL.md).
+Use Simplified Technical English: short, direct, active. PR titles stay at most 50 characters; bodies carry `**Why:**`,
+2-5 `**What:**` bullets, a before/after table, a runtime/allocation table, and `Fixes #N` (or `Refs #N`). Start each
+CHANGELOG entry with a verb in one sentence (<= 300 rendered characters; `scripts/lint_changelog_length.py` rejects
+wraps). Source files use `.editorconfig`'s 180-char line length. See [simple-writing](./skills/simple-writing/SKILL.md).
 
 `CHANGELOG.md` describes the package since the last release, not since the last commit. An `[Unreleased]` `Changed`,
 `Fixed`, or `Security` entry must name behavior a release actually shipped; fold a fix or change to an unreleased
 feature into that feature's `Added` entry. Decide with git against the newest release tag, never memory. See
 [changelog](./references/changelog.md).
 
-### Visual evidence
+### Before/after and performance evidence
 
-For every visual change, attach before-and-after comparisons to the pull request description. Use PNGs for stills and animated WebP or GIF files at 45 frames per second or higher
-for animations. Use the same view and conditions for both captures. If the environment makes capture or attachment impossible, state the specific limitation in the pull request
-description and include any comparisons that are available.
+Every PR description carries a before/after table (PNG stills, 45+ fps WebP/GIF for motion, or short phrases) and a
+before/after performance table (runtime and allocated bytes, plus runtime/Unity version and sample count; N/A for
+prose/config-only PRs). Match conditions on both sides, include regressions, and note any capture limit in the row. See
+[ship-changes](./skills/ship-changes/SKILL.md#pull-requests).
 
 ### Merging
 

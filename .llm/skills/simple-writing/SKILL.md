@@ -24,7 +24,7 @@ All human-readable text uses Simplified Technical English. Short. Direct. No flu
 | Artifact        | Structure                                                                                                     | Budget        |
 | --------------- | ------------------------------------------------------------------------------------------------------------- | ------------- |
 | PR title        | Imperative, at most 50 characters. "Add X", "Fix Y".                                                          | 1 line        |
-| PR body         | `**Why:**` one sentence, up to five `**What:**` one-line bullets, `Fixes #N`.                                  | about 10 lines|
+| PR body         | `**Why:**` one sentence, 2-5 `**What:**` bullets, before/after table, performance table (runtime + allocations), `Fixes #N` / `Refs #N`. | short + tables|
 | CHANGELOG entry | Verb first (`Add`, `Fix`, `Change`), user effect, issue reference. No root cause or mechanism tour.           | 1-2 sentences |
 | Commit subject  | Imperative, at most 72 characters, no trailing period.                                                        | 1 line        |
 | Commit body     | Why, then what, then one evidence line. Wrap near 72 characters.                                               | about 8 lines |

@@ -59,14 +59,32 @@ DISCLOSURE: LLM-GENERATED TEXT
 - <one change, one line, up to 12 words>
 - <two to five bullets>
 
+|                          | Before          | After          |
+| ------------------------ | --------------- | -------------- |
+| <noticeable change, 1-5> | <still/clip/words> | <still/clip/words> |
+
+| Case               | Runtime before | Runtime after | Allocated before | Allocated after |
+| ------------------ | -------------: | ------------: | ---------------: | --------------: |
+| <hot/changed path> | <time>         | <time>        | <bytes>          | <bytes>         |
+
+<Unity/.NET version, editor or player, and runs/calls per measurement.>
+
 Fixes #N
 ```
 
-Title at most 50 characters, naming the user-visible effect. No validation transcripts, file tours, or review narration in the body. Never request a review from a person, team,
+Title at most 50 characters, naming the user-visible effect. Use `Refs #N` instead of `Fixes #N` when part of an issue
+remains open. Every PR description MUST include both tables:
+
+- **Before/after table (1 to 5 rows):** One row per noticeable change, named after the situation (not a class name).
+  Use PNG stills for visual changes, WebP or GIF at 45 fps or more for motion, and a few words for behavioral, doc, or
+  tooling changes. If a visual capture is unavailable in the environment, state the specific limitation in the row.
+- **Performance table (runtime + allocated bytes):** Compare before and after on the affected paths (common case,
+  new path, and any case that got slower) with one setup line underneath. For prose- or config-only changes, state
+  `N/A (no runtime code changed)` in the table.
+
+No validation transcripts, file tours, or review narration in the body. Never request a review from a person, team,
 bot, or automation that has not reviewed the pull request. Asking an existing reviewer to re-review after its threads are
 resolved is allowed, and is the way out of a stale blocking review.
-
-For any visual change, follow the [visual evidence rule](../../context.md#visual-evidence) and attach the comparison in the description.
 
 ## Tooling
 

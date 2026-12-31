@@ -8,7 +8,7 @@ doc_type: reference
 
 - **Cue.** One sound effect with interchangeable takes, volume, pitch jitter, a rate limit, a priority and 3D falloff.
 - **SFX library.** The cues a player looks up by key and the number of voices it owns.
-- **Track.** One piece of music with a clip, a loop flag, a trim and a start offset under a context name.
+- **Track.** One piece of music with a clip, an optional intro clip, a loop flag, a trim and a start offset under a context name.
 - **Music library.** The tracks a player looks up by context and the fade times.
 - **Duck.** A reason to lower and filter the music, with `One` or `Many` holders.
 - **Voice.** One `AudioSource` the player owns and reuses. Playing a cue claims a voice.

@@ -68,8 +68,13 @@ namespace WallstopStudios.DxAudio
         internal static bool IsAtRest(AudioSource source, int originSamples)
         {
             AudioClip clip = source.clip;
+            if (clip == null)
+            {
+                return true;
+            }
+
             int playhead = source.timeSamples;
-            return clip == null || playhead <= originSamples || clip.samples <= playhead;
+            return playhead <= originSamples || clip.samples <= playhead;
         }
     }
 }

@@ -29,6 +29,7 @@ namespace WallstopStudios.DxAudio
         internal const int VoiceCount = 3;
         private const float SweptReleaseSeconds = 0.5f;
         private const float VolumeRampSeconds = 0.01f;
+        private const double HandOffCleanupMarginSeconds = 0.15d;
 
         /// <summary>Raised when the music that should sound changes to <c>track</c>. Additive.</summary>
         /// <remarks>
@@ -77,9 +78,19 @@ namespace WallstopStudios.DxAudio
                 _muted = value;
                 foreach (Voice voice in _voices)
                 {
-                    if (voice != null && voice.source != null)
+                    if (voice == null)
+                    {
+                        continue;
+                    }
+
+                    if (voice.source != null)
                     {
                         voice.source.mute = value;
+                    }
+
+                    if (voice.introSource != null)
+                    {
+                        voice.introSource.mute = value;
                     }
                 }
             }
@@ -128,7 +139,7 @@ namespace WallstopStudios.DxAudio
 
                 float pitch = AudioPitchMath.ClampPitchScale(value);
                 _pitchRamp = MusicRamp.At(pitch);
-                ApplyPitch(pitch);
+                ApplyPitch(pitch, AudioSettings.dspTime);
             }
         }
 
@@ -148,16 +159,85 @@ namespace WallstopStudios.DxAudio
                 }
 
                 _paused = value;
+                double dspNow = AudioSettings.dspTime;
                 Voice lost = null;
                 foreach (Voice voice in _voices)
                 {
-                    if (voice == null || voice.source == null)
+                    if (voice == null || voice.source == null || !InUse(voice))
                     {
                         continue;
                     }
 
                     // The listener pause may have ended since the request, before Tick could check it.
                     bool replay = voice == _current && _checkOnResume;
+                    if (voice.hasPendingIntro)
+                    {
+                        if (!value)
+                        {
+                            if (InUse(voice))
+                            {
+                                if (HasLostSound(voice))
+                                {
+                                    if (voice == _current)
+                                    {
+                                        lost = voice;
+                                    }
+                                    else
+                                    {
+                                        Silence(voice);
+                                    }
+                                    continue;
+                                }
+
+                                if (WaitingForPlayback(voice))
+                                {
+                                    voice.introSuspended = true;
+                                    voice.waitingToPlay = true;
+                                }
+                                else
+                                {
+                                    voice.introSuspended = false;
+                                    ResumePendingIntro(voice, _pitchRamp.Value, dspNow);
+                                    if (replay && (voice.source.isPlaying || (voice.introSource != null && voice.introSource.isPlaying)))
+                                    {
+                                        _checkOnResume = false;
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+
+                        if (HasHandedOffToMain(voice, dspNow))
+                        {
+                            CompleteIntroHandOff(voice);
+                        }
+                        else if (InUse(voice) && (HasLostSound(voice) || (!replay && Finished(voice, out _) && AreClipsLoaded(voice))))
+                        {
+                            if (voice == _current)
+                            {
+                                lost = voice;
+                            }
+                            else
+                            {
+                                Silence(voice);
+                            }
+                            continue;
+                        }
+                        else if (IsIntroHandOffComplete(voice, dspNow))
+                        {
+                            CompleteIntroHandOff(voice);
+                        }
+                        else
+                        {
+                            PausePendingIntro(voice);
+                            if (replay)
+                            {
+                                _checkOnResume = false;
+                            }
+                            continue;
+                        }
+                    }
+
                     if (!value)
                     {
                         voice.source.UnPause();
@@ -188,7 +268,11 @@ namespace WallstopStudios.DxAudio
                     }
                     if (value)
                     {
-                        voice.lastSamples = voice.source.timeSamples;
+                        if (voice.source.clip != null)
+                        {
+                            voice.lastSamples = voice.source.timeSamples;
+                        }
+
                         voice.source.Pause();
                     }
                 }
@@ -213,7 +297,10 @@ namespace WallstopStudios.DxAudio
         public MusicAttenuation TargetAttenuation => _ducks.Current;
 
         /// <summary>Whether the current music is audible, rather than stopped or on its way out.</summary>
-        public bool IsPlaying => _current != null && VoiceClip.IsSounding(_current.source);
+        public bool IsPlaying =>
+            _current != null
+            && !HasLostSound(_current, requireData: true)
+            && (_current.source.isPlaying || (_current.hasPendingIntro && _current.introSource != null && _current.introSource.isPlaying));
 
         /// <summary>The gain of the externally mixed voice before track trim, player volume, mute and audition.</summary>
         /// <remarks>
@@ -237,8 +324,7 @@ namespace WallstopStudios.DxAudio
         internal int DeckCount => _voices.Length;
 
         // A factory can run after selection changes and before the new voice starts.
-        private bool CanMixCurrent =>
-            _externalMix && _current != null && _current.track != null && ReferenceEquals(_current.track, Current) && !VoiceClip.HasLostSound(_current.source);
+        private bool CanMixCurrent => _externalMix && _current != null && _current.track != null && ReferenceEquals(_current.track, Current) && !HasLostSound(_current);
 
         // A chain factory can destroy the active bus and throw before any of the voices switch.
         private bool BusNeedsUpdate => _busPending || (!ReferenceEquals(_busChain, null) && _busChain == null);
@@ -268,7 +354,7 @@ namespace WallstopStudios.DxAudio
         private readonly MusicDuckStack _ducks = new();
         private bool _paused;
         private Voice[] _voices = new Voice[VoiceCount];
-        private AudioFilterHost[] _hosts = new AudioFilterHost[VoiceCount];
+        private AudioFilterHost[] _hosts = new AudioFilterHost[VoiceCount * 2];
         private MusicOverride<MusicTrack> _selection;
         private bool _preparing;
         private bool _checkOnResume;
@@ -289,6 +375,51 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
         private float _auditionGain = 1f;
 #endif
+
+        private static int MainHostIndex(int voiceIndex)
+        {
+            return voiceIndex * 2;
+        }
+
+        private static int IntroHostIndex(int voiceIndex)
+        {
+            return (voiceIndex * 2) + 1;
+        }
+
+        private static bool CanStartTrack(MusicTrack track)
+        {
+            return track != null && VoiceClip.CanStart(track.Clip) && (track.IntroClip == null || VoiceClip.CanStart(track.IntroClip));
+        }
+
+        private static bool HasLostSound(Voice voice, bool requireData = false)
+        {
+            if (voice == null || VoiceClip.HasLostSound(voice.source, requireData))
+            {
+                return true;
+            }
+
+            return voice.hasPendingIntro && VoiceClip.HasLostSound(voice.introSource, requireData);
+        }
+
+        private static bool HoldsSound(Voice voice)
+        {
+            return !HasLostSound(voice, requireData: true);
+        }
+
+        private static bool AreClipsLoaded(Voice voice)
+        {
+            if (voice == null || voice.source == null || voice.source.clip == null || voice.source.clip.loadState != AudioDataLoadState.Loaded)
+            {
+                return false;
+            }
+
+            if (!voice.hasPendingIntro)
+            {
+                return true;
+            }
+
+            return voice.introSource != null && voice.introSource.clip != null && voice.introSource.clip.loadState == AudioDataLoadState.Loaded;
+        }
 
         private static int ClampSamples(AudioClip clip, int samples)
         {
@@ -313,9 +444,205 @@ namespace WallstopStudios.DxAudio
             return (!source.ignoreListenerPause && AudioListener.pause) || (clip != null && clip.loadState == AudioDataLoadState.Loading);
         }
 
+        private static bool WaitingForPlayback(Voice voice)
+        {
+            if (WaitingForPlayback(voice.source))
+            {
+                return true;
+            }
+
+            return voice.hasPendingIntro && voice.introSource != null && WaitingForPlayback(voice.introSource);
+        }
+
+        private static bool HasHandedOffToMain(Voice voice, double dspTime)
+        {
+            if (voice == null || !voice.hasPendingIntro || voice.introSuspended || WaitingForPlayback(voice.source) || !VoiceClip.IsSounding(voice.source))
+            {
+                return false;
+            }
+
+            AudioSource intro = voice.introSource;
+            if (intro != null && (intro.isPlaying || !VoiceClip.IsAtRest(intro, voice.introOriginSamples)))
+            {
+                return false;
+            }
+
+            return (voice.source.clip != null && 0 < voice.source.timeSamples) || (0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspTime);
+        }
+
+        private static bool IsIntroHandOffComplete(Voice voice, double dspTime)
+        {
+            if (voice.introSuspended || WaitingForPlayback(voice) || !voice.source.isPlaying)
+            {
+                return false;
+            }
+
+            AudioSource intro = voice.introSource;
+            if (intro != null && !intro.isPlaying && !VoiceClip.IsAtRest(intro, voice.introOriginSamples))
+            {
+                return false;
+            }
+
+            bool introAtRest = intro == null || (!intro.isPlaying && VoiceClip.IsAtRest(intro, voice.introOriginSamples));
+            if (introAtRest && ((0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspTime) || (voice.source.clip != null && 0 < voice.source.timeSamples)))
+            {
+                return true;
+            }
+
+            return 0d < voice.mainStartDspTime && voice.mainStartDspTime + HandOffCleanupMarginSeconds <= dspTime;
+        }
+
+        private static void CompleteIntroHandOff(Voice voice)
+        {
+            voice.hasPendingIntro = false;
+            voice.introSuspended = false;
+            voice.introStartDspTime = 0d;
+            voice.mainStartDspTime = 0d;
+            voice.introOriginSamples = 0;
+            voice.introLastSamples = 0;
+            if (voice.introSource != null)
+            {
+                voice.introSource.Stop();
+                voice.introSource.clip = null;
+            }
+        }
+
+        private static void PausePendingIntro(Voice voice)
+        {
+            AudioSource intro = voice.introSource;
+            if (intro != null)
+            {
+                if (intro.clip != null)
+                {
+                    if (intro.isPlaying || !VoiceClip.IsAtRest(intro, voice.introOriginSamples))
+                    {
+                        voice.introLastSamples = ClampSamples(intro.clip, intro.timeSamples);
+                    }
+
+                    intro.Stop();
+                    intro.timeSamples = voice.introLastSamples;
+                }
+                else
+                {
+                    intro.Stop();
+                }
+            }
+
+            voice.source.Stop();
+            if (voice.source.clip != null)
+            {
+                voice.source.timeSamples = 0;
+            }
+
+            voice.introStartDspTime = 0d;
+            voice.mainStartDspTime = 0d;
+            voice.waitingToPlay = true;
+        }
+
+        private static void ConfigureHost(AudioFilterHost host, MusicTrack track)
+        {
+            if (host != null)
+            {
+                host.Chain = track.Chain;
+                host.Graph = track.Graph;
+                host.PlayChain = null;
+                host.RestartEffects();
+            }
+        }
+
+        private static void DestroyChildObject(GameObject child)
+        {
+            if (Application.isPlaying)
+            {
+                Destroy(child);
+            }
+            else
+            {
+                DestroyImmediate(child);
+            }
+        }
+
+        private static void ReschedulePendingIntroForPitch(Voice voice, float pitch, double dspNow)
+        {
+            AudioSource intro = voice.introSource;
+            AudioClip introClip = intro != null ? intro.clip : null;
+            if (intro == null || introClip == null || (0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspNow))
+            {
+                voice.scheduledPitch = pitch;
+                return;
+            }
+
+            // Do not stamp scheduledPitch on transient pauses or waiting states so playback reschedules once it resumes.
+            if (voice.introSuspended || WaitingForPlayback(voice) || !intro.isPlaying)
+            {
+                return;
+            }
+
+            if (
+                MusicIntroSchedule.TryRescheduleMainStart(
+                    introClip.samples,
+                    introClip.frequency,
+                    voice.introOriginSamples,
+                    intro.timeSamples,
+                    voice.introStartDspTime,
+                    pitch,
+                    dspNow,
+                    out double newMainStartDsp
+                )
+            )
+            {
+                voice.mainStartDspTime = newMainStartDsp;
+                intro.SetScheduledEndTime(newMainStartDsp);
+                voice.source.Stop();
+                if (voice.source.clip != null)
+                {
+                    voice.source.timeSamples = 0;
+                    voice.source.PlayScheduled(newMainStartDsp);
+                }
+            }
+
+            voice.scheduledPitch = pitch;
+        }
+
         private static bool Finished(Voice voice, out bool checkOnResume, bool paused = false)
         {
             AudioSource source = voice.source;
+            if (voice.hasPendingIntro)
+            {
+                if (paused)
+                {
+                    checkOnResume = !voice.waitingToPlay;
+                    return false;
+                }
+
+                AudioSource intro = voice.introSource;
+                bool introPlaying = intro != null && intro.isPlaying;
+                bool mainPlaying = source.isPlaying;
+                if (introPlaying || mainPlaying)
+                {
+                    voice.waitingToPlay = false;
+                    checkOnResume = false;
+                    return false;
+                }
+
+                if (voice.introSuspended || WaitingForPlayback(source) || (intro != null && WaitingForPlayback(intro)))
+                {
+                    checkOnResume = !voice.waitingToPlay;
+                    return false;
+                }
+
+                voice.waitingToPlay = false;
+                if ((intro != null && intro.isPlaying) || source.isPlaying)
+                {
+                    checkOnResume = false;
+                    return false;
+                }
+
+                bool atRest = (intro == null || VoiceClip.IsAtRest(intro, voice.introOriginSamples)) && VoiceClip.IsAtRest(source, voice.originSamples);
+                checkOnResume = false;
+                return atRest;
+            }
+
             bool playing = source.isPlaying;
             if (!playing && (paused || WaitingForPlayback(source)))
             {
@@ -362,17 +689,18 @@ namespace WallstopStudios.DxAudio
 
             float bounded = AudioPitchMath.ClampPitchScale(pitch);
             float duration = MusicRamp.ClampDuration(rampSeconds);
+            double dspNow = AudioSettings.dspTime;
             if (duration <= 0f)
             {
                 _pitchRamp = MusicRamp.At(bounded);
-                ApplyPitch(bounded);
+                ApplyPitch(bounded, dspNow);
                 return;
             }
 
             if (_pitchRamp.Value == bounded && _pitchRamp.to == bounded)
             {
                 _pitchRamp = MusicRamp.At(bounded);
-                ApplyPitch(bounded);
+                ApplyPitch(bounded, dspNow);
                 return;
             }
 
@@ -383,7 +711,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _pitchRamp = _pitchRamp.Retarget(bounded, duration, sanitizedEase);
-            ApplyPitch(_pitchRamp.Value);
+            ApplyPitch(_pitchRamp.Value, dspNow);
         }
 
         /// <summary>Plays the track the library lists for <paramref name="context"/>.</summary>
@@ -623,7 +951,7 @@ namespace WallstopStudios.DxAudio
             if (0 <= index && index < _voices.Length)
             {
                 Voice voice = _voices[index];
-                if (voice != null && voice.track != null && VoiceClip.HoldsSound(voice.source))
+                if (voice != null && voice.track != null && HoldsSound(voice))
                 {
                     track = voice.track;
                     fade = voice.fade.Value;
@@ -639,7 +967,41 @@ namespace WallstopStudios.DxAudio
 #if UNITY_EDITOR
         internal AudioSource GetMonitorSource(int index)
         {
+            Voice voice = _voices[index];
+            if (voice == null)
+            {
+                return null;
+            }
+
+            return voice.hasPendingIntro && voice.introSource != null ? voice.introSource : voice.source;
+        }
+
+        internal AudioSource GetMainMonitorSource(int index)
+        {
             return _voices[index]?.source;
+        }
+
+        internal AudioSource GetIntroMonitorSource(int index)
+        {
+            return _voices[index]?.introSource;
+        }
+
+        internal bool TryGetIntroSchedule(int index, out double introStartDspTime, out double mainStartDspTime)
+        {
+            if (0 <= index && index < _voices.Length)
+            {
+                Voice voice = _voices[index];
+                if (voice != null && voice.hasPendingIntro)
+                {
+                    introStartDspTime = voice.introStartDspTime;
+                    mainStartDspTime = voice.mainStartDspTime;
+                    return true;
+                }
+            }
+
+            introStartDspTime = 0d;
+            mainStartDspTime = 0d;
+            return false;
         }
 
         internal void SetAuditionGain(float gain)
@@ -664,6 +1026,12 @@ namespace WallstopStudios.DxAudio
         /// <summary>Moves fades, ducks, and player volume on by <paramref name="deltaSeconds"/>. Called each frame.</summary>
         internal void Tick(float deltaSeconds)
         {
+            Tick(deltaSeconds, AudioSettings.dspTime);
+        }
+
+        /// <summary>Moves fades, ducks, pitch, and intro-to-loop hand-offs using <paramref name="dspTime"/>.</summary>
+        internal void Tick(float deltaSeconds, double dspTime)
+        {
             float step = MusicRamp.ClampDuration(deltaSeconds);
             if (_ducks.SweepAbandoned(out _))
             {
@@ -685,7 +1053,12 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                if (VoiceClip.HasLostSound(voice.source))
+                if (!_paused && HasHandedOffToMain(voice, dspTime))
+                {
+                    CompleteIntroHandOff(voice);
+                }
+
+                if (HasLostSound(voice))
                 {
                     if (voice == _current)
                     {
@@ -698,24 +1071,61 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                if (voice.source.isPlaying || !VoiceClip.IsAtRest(voice.source, voice.originSamples))
+                if (voice.hasPendingIntro)
+                {
+                    AudioSource intro = voice.introSource;
+                    if (!voice.introSuspended && intro != null && intro.clip != null && (intro.isPlaying || !VoiceClip.IsAtRest(intro, voice.introOriginSamples)))
+                    {
+                        voice.introLastSamples = intro.timeSamples;
+                    }
+
+                    if (!_paused)
+                    {
+                        bool mainAlreadyAdvanced =
+                            !voice.introSuspended
+                            && intro != null
+                            && !intro.isPlaying
+                            && VoiceClip.IsAtRest(intro, voice.introOriginSamples)
+                            && voice.source.clip != null
+                            && 0 < voice.source.timeSamples;
+                        if (mainAlreadyAdvanced)
+                        {
+                            CompleteIntroHandOff(voice);
+                        }
+                        else if (WaitingForPlayback(voice))
+                        {
+                            if (!voice.introSuspended)
+                            {
+                                PausePendingIntro(voice);
+                                voice.introSuspended = true;
+                            }
+                        }
+                        else if (voice.introSuspended)
+                        {
+                            voice.introSuspended = false;
+                            ResumePendingIntro(voice, pitch, dspTime);
+                        }
+                        else if (IsIntroHandOffComplete(voice, dspTime))
+                        {
+                            CompleteIntroHandOff(voice);
+                        }
+                    }
+                }
+
+                if (!voice.hasPendingIntro && voice.source.clip != null && (voice.source.isPlaying || !VoiceClip.IsAtRest(voice.source, voice.originSamples)))
                 {
                     voice.lastSamples = voice.source.timeSamples;
                 }
 
-                if (voice.waitingToPlay && !_paused && !WaitingForPlayback(voice.source))
+                if (voice.waitingToPlay && !_paused && !WaitingForPlayback(voice))
                 {
                     voice.waitingToPlay = false;
                 }
-                if (voice == _current && !_paused && (_checkOnResume || !voice.source.loop))
+                if (voice == _current && !_paused && (_checkOnResume || voice.hasPendingIntro || !voice.source.loop))
                 {
                     // A pause or background load can hide the end of a one-shot.
                     ended = Finished(voice, out bool waiting);
-                    replay =
-                        ended
-                        && _checkOnResume
-                        && (_externalMix ? ReferenceEquals(voice.track, Current) : MusicTrack.SameMusic(voice.track, Current))
-                        && VoiceClip.HoldsSound(voice.source);
+                    replay = ended && _checkOnResume && (_externalMix ? ReferenceEquals(voice.track, Current) : MusicTrack.SameMusic(voice.track, Current)) && HoldsSound(voice);
                     _checkOnResume = _checkOnResume && waiting;
                     if (ended)
                     {
@@ -731,6 +1141,10 @@ namespace WallstopStudios.DxAudio
                 }
 
                 Apply(voice, fade, volume, pitch);
+                if (voice.hasPendingIntro && !_paused && !voice.introSuspended && voice.scheduledPitch != pitch)
+                {
+                    ReschedulePendingIntroForPitch(voice, pitch, dspTime);
+                }
             }
 
             // Finish every fade before a listener can throw or replace a voice.
@@ -747,6 +1161,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Recovers active and paused music decks that Unity stopped during an audio configuration reset.</summary>
         internal void OnAudioConfigurationChanged(bool deviceChanged)
         {
+            double dspNow = AudioSettings.dspTime;
             Voice lostCurrent = null;
             foreach (Voice voice in _voices)
             {
@@ -756,6 +1171,65 @@ namespace WallstopStudios.DxAudio
                 }
 
                 AudioSource source = voice.source;
+                if (voice.hasPendingIntro)
+                {
+                    AudioSource intro = voice.introSource;
+                    bool alreadyHandedOff =
+                        IsIntroHandOffComplete(voice, dspNow)
+                        || (
+                            !_paused
+                            && !voice.introSuspended
+                            && !WaitingForPlayback(voice)
+                            && (intro == null || !intro.isPlaying)
+                            && ((0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspNow) || (source.clip != null && 0 < source.timeSamples))
+                        );
+                    if (alreadyHandedOff)
+                    {
+                        CompleteIntroHandOff(voice);
+                    }
+                    else
+                    {
+                        if (intro != null && intro.isPlaying && source.isPlaying)
+                        {
+                            continue;
+                        }
+
+                        if (!HoldsSound(voice) || !source.isActiveAndEnabled || intro == null || !intro.isActiveAndEnabled)
+                        {
+                            if (voice == _current)
+                            {
+                                lostCurrent = voice;
+                            }
+                            else
+                            {
+                                Silence(voice);
+                            }
+
+                            continue;
+                        }
+
+                        int resumeIntroSamples = ClampSamples(intro.clip, voice.introLastSamples);
+                        voice.introLastSamples = resumeIntroSamples;
+                        if (_paused || voice.introSuspended || WaitingForPlayback(voice))
+                        {
+                            intro.Stop();
+                            intro.timeSamples = resumeIntroSamples;
+                            source.Stop();
+                            source.timeSamples = 0;
+                            voice.introStartDspTime = 0d;
+                            voice.mainStartDspTime = 0d;
+                            voice.introSuspended = !_paused;
+                            voice.waitingToPlay = true;
+                        }
+                        else
+                        {
+                            ResumePendingIntro(voice, _pitchRamp.Value, dspNow);
+                        }
+
+                        continue;
+                    }
+                }
+
                 if (source.isPlaying)
                 {
                     continue;
@@ -819,7 +1293,12 @@ namespace WallstopStudios.DxAudio
             SetDeviceSubscription(false);
             foreach (Voice voice in _voices)
             {
-                if (voice != null && voice.source != null)
+                if (voice == null)
+                {
+                    continue;
+                }
+
+                if (voice.source != null)
                 {
                     /*
                         OnDestroy runs only in Play mode for this component, and Destroy is deferred, so a voice
@@ -827,12 +1306,17 @@ namespace WallstopStudios.DxAudio
                     */
                     Destroy(voice.source.gameObject);
                 }
+
+                if (voice.introSource != null)
+                {
+                    Destroy(voice.introSource.gameObject);
+                }
             }
         }
 
         private bool IsPlayable(MusicTrack track)
         {
-            return track.IsPlayable && (!_externalMix || VoiceClip.CanStart(track.Clip));
+            return track.IsPlayable && (!_externalMix || CanStartTrack(track));
         }
 
         private bool MatchesTrack(Voice voice, MusicTrack track)
@@ -973,9 +1457,11 @@ namespace WallstopStudios.DxAudio
             _selectionPending = false;
             Voice voice = null;
             AudioFilterHost host = null;
+            AudioFilterHost introHost = null;
             int configuration = 0;
+            int introConfiguration = 0;
             MusicTrack requested = Current;
-            if (requested != null && (!_externalMix || VoiceClip.CanStart(requested.Clip)))
+            if (requested != null && (!_externalMix || CanStartTrack(requested)))
             {
                 EnsureVoices();
                 if (!ReferenceEquals(requested, Current))
@@ -984,23 +1470,51 @@ namespace WallstopStudios.DxAudio
                 }
                 // Keep the same voice through preparation and playback. A fade can end inside a factory.
                 voice = CanContinue(_current, requested, out _) ? _current : FindFadingOut(requested) ?? FreeVoice();
-                if (VoiceCount <= voice.index && !BusNeedsUpdate)
+                if (requested.IntroClip != null)
                 {
-                    // Adding a deck must not reset live parameters or clear delay lines on the other decks.
-                    AudioFilterHost added = _hosts[voice.index];
-                    if (added != null && !ReferenceEquals(added.BusChain, _busChain))
+                    introHost = EnsureIntroVoice(voice);
+                    if (!ReferenceEquals(requested, Current))
                     {
-                        added.BusChain = _busChain;
+                        return null;
+                    }
+                }
+                else
+                {
+                    introHost = _hosts[IntroHostIndex(voice.index)];
+                }
+
+                if (!BusNeedsUpdate)
+                {
+                    if (VoiceCount <= voice.index)
+                    {
+                        // Adding a deck must not reset live parameters or clear delay lines on the other decks.
+                        AudioFilterHost added = _hosts[MainHostIndex(voice.index)];
+                        if (added != null && !ReferenceEquals(added.BusChain, _busChain))
+                        {
+                            added.BusChain = _busChain;
+                        }
+                    }
+
+                    if (introHost != null && !ReferenceEquals(introHost.BusChain, _busChain))
+                    {
+                        introHost.BusChain = _busChain;
                     }
                 }
                 if (requested.Chain != null || requested.Graph != null)
                 {
-                    host = _hosts[voice.index];
+                    host = _hosts[MainHostIndex(voice.index)];
                     if (host != null)
                     {
                         configuration = host.ConfigurationVersion;
                         host.Warm(requested.Chain);
                         host.Warm(requested.Graph);
+                    }
+
+                    if (requested.IntroClip != null && introHost != null)
+                    {
+                        introConfiguration = introHost.ConfigurationVersion;
+                        introHost.Warm(requested.Chain);
+                        introHost.Warm(requested.Graph);
                     }
                 }
             }
@@ -1009,7 +1523,14 @@ namespace WallstopStudios.DxAudio
                 AudioFilterHost.ApplyBus(_hosts, ref _busChain, ref _busPending);
             }
             // A graph or bus factory can refresh the device and discard this voice's prepared effects.
-            return ReferenceEquals(requested, Current) && (host == null || configuration == host.ConfigurationVersion) ? voice : null;
+            bool hostValid = host == null || configuration == host.ConfigurationVersion;
+            bool introHostValid =
+                requested == null
+                || requested.IntroClip == null
+                || (requested.Chain == null && requested.Graph == null)
+                || introHost == null
+                || introConfiguration == introHost.ConfigurationVersion;
+            return ReferenceEquals(requested, Current) && hostValid && introHostValid ? voice : null;
         }
 
         private void StartSelection(MusicTrack next, Voice voice)
@@ -1032,7 +1553,7 @@ namespace WallstopStudios.DxAudio
             }
             bool sameAsSounding = reuse && voice == _current;
             bool reclaim = reuse && voice.fadingOut;
-            if (next == null || !VoiceClip.CanStart(next.Clip))
+            if (!CanStartTrack(next))
             {
                 if (shortenOutgoing)
                 {
@@ -1078,8 +1599,8 @@ namespace WallstopStudios.DxAudio
                     break;
                 default:
                     FadeOut(_current, fadeOut, fadeOutEase);
-                    float startTime = AudioClipStart.Clamped(next.Clip, options.ResolveStartTimeSeconds(next.StartTimeSeconds));
-                    StartVoice(voice, next, fadeIn, fadeInEase, startTime);
+                    float requestedStart = options.ResolveStartTimeSeconds(next.StartTimeSeconds);
+                    StartVoice(voice, next, fadeIn, fadeInEase, requestedStart);
                     break;
             }
             _current = voice;
@@ -1118,40 +1639,203 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private void StartVoice(Voice voice, MusicTrack track, float fadeIn, MusicEase fadeInEase, float startTimeSeconds)
+        private void StartVoice(Voice voice, MusicTrack track, float fadeIn, MusicEase fadeInEase, float requestedStartSeconds)
         {
             AudioSource source = voice.source;
             source.Stop();
+            if (voice.introSource != null)
+            {
+                voice.introSource.Stop();
+                voice.introSource.clip = null;
+            }
+
+            float pitch = _pitchRamp.Value;
+            UnityEngine.Audio.AudioMixerGroup mixerGroup = _library != null ? _library.MixerGroup : null;
+            AudioClip introClip = track.IntroClip;
+            AudioFilterHost mainHost = _hosts[MainHostIndex(voice.index)];
+
+            if (introClip != null)
+            {
+                double dspNow = AudioSettings.dspTime;
+                MusicIntroSchedule.Plan plan = MusicIntroSchedule.PlanStart(
+                    introClip.samples,
+                    introClip.frequency,
+                    track.Clip.samples,
+                    track.Clip.frequency,
+                    requestedStartSeconds,
+                    pitch,
+                    dspNow
+                );
+                if (plan.playsIntro)
+                {
+                    AudioFilterHost introHost = EnsureIntroVoice(voice);
+                    AudioSource introSource = voice.introSource;
+                    introSource.Stop();
+                    introSource.clip = introClip;
+                    introSource.loop = false;
+                    introSource.timeSamples = plan.introStartSamples;
+                    introSource.mute = _muted;
+                    introSource.pitch = pitch;
+                    introSource.ignoreListenerPause = _playsWhilePaused;
+                    introSource.outputAudioMixerGroup = mixerGroup;
+
+                    source.clip = track.Clip;
+                    source.loop = track.Loop;
+                    source.timeSamples = 0;
+                    source.mute = _muted;
+                    source.pitch = pitch;
+                    source.ignoreListenerPause = _playsWhilePaused;
+                    source.outputAudioMixerGroup = mixerGroup;
+
+                    ConfigureHost(mainHost, track);
+                    ConfigureHost(introHost, track);
+
+                    voice.track = track;
+                    voice.identity = PlaybackIdentity.From(track);
+                    voice.originSamples = 0;
+                    voice.lastSamples = 0;
+                    voice.introOriginSamples = plan.introStartSamples;
+                    voice.introLastSamples = plan.introStartSamples;
+                    voice.hasPendingIntro = true;
+                    voice.introSuspended = false;
+                    voice.scheduledPitch = pitch;
+                    voice.fadingOut = false;
+                    voice.fade = _externalMix ? MusicRamp.At(0f) : new MusicRamp(0f, 1f, fadeIn, fadeInEase);
+                    Apply(voice, voice.fade.Value, _volumeRamp.Value, pitch);
+
+                    if (_paused || WaitingForPlayback(introSource) || WaitingForPlayback(source))
+                    {
+                        voice.introStartDspTime = 0d;
+                        voice.mainStartDspTime = 0d;
+                        voice.introSuspended = !_paused;
+                        voice.waitingToPlay = true;
+                    }
+                    else
+                    {
+                        voice.introStartDspTime = plan.introStartDspTime;
+                        voice.mainStartDspTime = plan.mainStartDspTime;
+                        introSource.PlayScheduled(plan.introStartDspTime);
+                        introSource.SetScheduledEndTime(plan.mainStartDspTime);
+                        source.PlayScheduled(plan.mainStartDspTime);
+                        voice.waitingToPlay = false;
+                    }
+
+                    return;
+                }
+
+                // Start offset landed at or past the end of the intro clip: begin directly in the main clip.
+                source.clip = track.Clip;
+                source.loop = track.Loop;
+                source.timeSamples = plan.mainStartSamples;
+                int skippedStartSamples = source.timeSamples;
+                StartMainOnlyVoice(voice, track, mainHost, mixerGroup, fadeIn, fadeInEase, pitch, skippedStartSamples);
+                return;
+            }
+
+            float startTimeSeconds = AudioClipStart.Clamped(track.Clip, requestedStartSeconds);
             source.clip = track.Clip;
             source.loop = track.Loop;
             source.time = startTimeSeconds;
             int startSamples = source.timeSamples;
+            StartMainOnlyVoice(voice, track, mainHost, mixerGroup, fadeIn, fadeInEase, pitch, startSamples);
+        }
+
+        private void StartMainOnlyVoice(
+            Voice voice,
+            MusicTrack track,
+            AudioFilterHost host,
+            UnityEngine.Audio.AudioMixerGroup mixerGroup,
+            float fadeIn,
+            MusicEase fadeInEase,
+            float pitch,
+            int startSamples
+        )
+        {
+            AudioSource source = voice.source;
+            voice.hasPendingIntro = false;
+            voice.introSuspended = false;
+            voice.introStartDspTime = 0d;
+            voice.mainStartDspTime = 0d;
+            voice.introOriginSamples = 0;
+            voice.introLastSamples = 0;
+            voice.scheduledPitch = pitch;
             voice.originSamples = track.Loop ? 0 : startSamples;
             voice.lastSamples = startSamples;
             source.mute = _muted;
-            source.pitch = _pitchRamp.Value;
+            source.pitch = pitch;
             source.ignoreListenerPause = _playsWhilePaused;
-            source.outputAudioMixerGroup = _library != null ? _library.MixerGroup : null;
-            AudioFilterHost host = _hosts[voice.index];
-            if (host != null)
-            {
-                host.Chain = track.Chain;
-                host.Graph = track.Graph;
-                host.PlayChain = null;
-                host.RestartEffects();
-            }
+            source.outputAudioMixerGroup = mixerGroup;
+            ConfigureHost(host, track);
 
             voice.track = track;
             voice.identity = PlaybackIdentity.From(track);
             voice.fadingOut = false;
             voice.fade = _externalMix ? MusicRamp.At(0f) : new MusicRamp(0f, 1f, fadeIn, fadeInEase);
-            Apply(voice, voice.fade.Value, _volumeRamp.Value, _pitchRamp.Value);
+            Apply(voice, voice.fade.Value, _volumeRamp.Value, pitch);
             source.Play();
             voice.waitingToPlay = _paused || WaitingForPlayback(source);
             if (_paused)
             {
                 source.Pause();
             }
+        }
+
+        private void ResumePendingIntro(Voice voice, float pitch, double dspNow)
+        {
+            AudioSource intro = voice.introSource;
+            AudioClip introClip = intro != null ? intro.clip : null;
+            if (
+                intro == null
+                || introClip == null
+                || !MusicIntroSchedule.TryPlanResume(
+                    introClip.samples,
+                    introClip.frequency,
+                    voice.introLastSamples,
+                    pitch,
+                    dspNow,
+                    MusicIntroSchedule.DefaultLeadInSeconds,
+                    out double introStartDsp,
+                    out double mainStartDsp
+                )
+            )
+            {
+                CompleteIntroHandOff(voice);
+                if (voice.source.clip != null)
+                {
+                    voice.source.timeSamples = 0;
+                }
+
+                voice.originSamples = 0;
+                voice.lastSamples = 0;
+                voice.source.mute = _muted;
+                Apply(voice, voice.fade.Value, _volumeRamp.Value, pitch);
+                voice.source.Play();
+                voice.waitingToPlay = WaitingForPlayback(voice.source);
+                return;
+            }
+
+            int resumeSample = ClampSamples(introClip, voice.introLastSamples);
+            intro.Stop();
+            intro.timeSamples = resumeSample;
+            intro.pitch = pitch;
+            intro.mute = _muted;
+            voice.source.Stop();
+            if (voice.source.clip != null)
+            {
+                voice.source.timeSamples = 0;
+            }
+            voice.source.pitch = pitch;
+            voice.source.mute = _muted;
+            voice.introOriginSamples = resumeSample;
+            voice.introLastSamples = resumeSample;
+            voice.introStartDspTime = introStartDsp;
+            voice.mainStartDspTime = mainStartDsp;
+            voice.scheduledPitch = pitch;
+            Apply(voice, voice.fade.Value, _volumeRamp.Value, pitch);
+            intro.PlayScheduled(introStartDsp);
+            intro.SetScheduledEndTime(mainStartDsp);
+            voice.source.PlayScheduled(mainStartDsp);
+            voice.waitingToPlay = WaitingForPlayback(intro) || WaitingForPlayback(voice.source);
         }
 
         private void FadeOut(Voice voice, float fadeOutSeconds, MusicEase fadeOutEase)
@@ -1223,6 +1907,12 @@ namespace WallstopStudios.DxAudio
         {
             voice.source.Stop();
             voice.source.volume = 0f;
+            if (voice.introSource != null)
+            {
+                voice.introSource.Stop();
+                voice.introSource.volume = 0f;
+                voice.introSource.clip = null;
+            }
             if (_externalMix)
             {
                 voice.source.clip = null;
@@ -1235,6 +1925,13 @@ namespace WallstopStudios.DxAudio
             voice.identity = new();
             voice.originSamples = 0;
             voice.lastSamples = 0;
+            voice.hasPendingIntro = false;
+            voice.introSuspended = false;
+            voice.introStartDspTime = 0d;
+            voice.mainStartDspTime = 0d;
+            voice.introOriginSamples = 0;
+            voice.introLastSamples = 0;
+            voice.scheduledPitch = 1f;
             voice.waitingToPlay = false;
             voice.fadingOut = false;
             voice.fade = MusicRamp.At(0f);
@@ -1265,7 +1962,7 @@ namespace WallstopStudios.DxAudio
         private bool HasPlayback(Voice voice, out bool checkOnResume)
         {
             checkOnResume = false;
-            return VoiceClip.HoldsSound(voice.source) && !Finished(voice, out checkOnResume, _paused);
+            return HoldsSound(voice) && !Finished(voice, out checkOnResume, _paused);
         }
 
         private Voice FindFadingOut(MusicTrack track)
@@ -1309,7 +2006,7 @@ namespace WallstopStudios.DxAudio
             }
             int next = _voices.Length;
             Array.Resize(ref _voices, next + 1);
-            Array.Resize(ref _hosts, next + 1);
+            Array.Resize(ref _hosts, (next + 1) * 2);
             EnsureVoices();
             return _voices[next];
         }
@@ -1338,19 +2035,49 @@ namespace WallstopStudios.DxAudio
             MusicAttenuation attenuation = Attenuation;
             ApplyVolume(voice, fade, volume);
             voice.source.pitch = pitch;
+            bool lowPassEnabled = attenuation.lowPassCutoffHz < MusicAttenuation.OpenLowPassCutoffHz;
+            bool highPassEnabled = MusicAttenuation.OpenHighPassCutoffHz < attenuation.highPassCutoffHz;
             voice.lowPass.cutoffFrequency = attenuation.lowPassCutoffHz;
-            voice.lowPass.enabled = attenuation.lowPassCutoffHz < MusicAttenuation.OpenLowPassCutoffHz;
+            voice.lowPass.enabled = lowPassEnabled;
             voice.highPass.cutoffFrequency = attenuation.highPassCutoffHz;
-            voice.highPass.enabled = MusicAttenuation.OpenHighPassCutoffHz < attenuation.highPassCutoffHz;
+            voice.highPass.enabled = highPassEnabled;
+            if (voice.hasPendingIntro && voice.introSource != null)
+            {
+                voice.introSource.pitch = pitch;
+                voice.introLowPass.cutoffFrequency = attenuation.lowPassCutoffHz;
+                voice.introLowPass.enabled = lowPassEnabled;
+                voice.introHighPass.cutoffFrequency = attenuation.highPassCutoffHz;
+                voice.introHighPass.enabled = highPassEnabled;
+            }
         }
 
-        private void ApplyPitch(float pitch)
+        private void ApplyPitch(float pitch, double dspNow)
         {
             foreach (Voice voice in _voices)
             {
-                if (voice != null && voice.source != null)
+                if (voice == null)
+                {
+                    continue;
+                }
+
+                if (voice.source != null)
                 {
                     voice.source.pitch = pitch;
+                }
+
+                if (voice.hasPendingIntro && voice.introSource != null)
+                {
+                    if (!_paused && IsIntroHandOffComplete(voice, dspNow))
+                    {
+                        CompleteIntroHandOff(voice);
+                        continue;
+                    }
+
+                    voice.introSource.pitch = pitch;
+                    if (!_paused && !voice.introSuspended && voice.scheduledPitch != pitch)
+                    {
+                        ReschedulePendingIntroForPitch(voice, pitch, dspNow);
+                    }
                 }
             }
         }
@@ -1367,15 +2094,24 @@ namespace WallstopStudios.DxAudio
             gain *= _auditionGain;
 #endif
             voice.source.volume = gain;
+            if (voice.hasPendingIntro && voice.introSource != null)
+            {
+                voice.introSource.volume = gain;
+            }
         }
 
         private void EnsureVoices()
         {
             SetDeviceSubscription(true);
+            bool prewarmIntro = LibraryHasIntroClip();
             for (int index = 0; index < _voices.Length; ++index)
             {
                 if (_voices[index] != null && _voices[index].source != null)
                 {
+                    if (prewarmIntro)
+                    {
+                        _ = EnsureIntroVoice(_voices[index]);
+                    }
                     continue;
                 }
 
@@ -1397,10 +2133,76 @@ namespace WallstopStudios.DxAudio
                     child behind and make the next attempt create another.
                 */
                 _voices[index] = voice;
-                _hosts[index] = host;
+                _hosts[MainHostIndex(index)] = host;
                 _busPending = _busPending || index < VoiceCount;
                 WarmChains(host);
+                if (prewarmIntro)
+                {
+                    _ = EnsureIntroVoice(voice);
+                }
             }
+        }
+
+        private AudioFilterHost EnsureIntroVoice(Voice voice)
+        {
+            int slot = IntroHostIndex(voice.index);
+            if (voice.introSource != null && _hosts[slot] != null)
+            {
+                return _hosts[slot];
+            }
+
+            if (voice.introSource != null)
+            {
+                DestroyChildObject(voice.introSource.gameObject);
+            }
+            else if (_hosts[slot] != null)
+            {
+                DestroyChildObject(_hosts[slot].gameObject);
+            }
+
+            GameObject child = new($"Music Voice {voice.index} Intro") { hideFlags = Application.isPlaying ? HideFlags.None : HideFlags.DontSave };
+            child.transform.SetParent(transform, worldPositionStays: false);
+            AudioSource source = child.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.spatialBlend = 0f;
+            source.loop = false;
+            source.mute = _muted;
+            source.pitch = _pitchRamp.Value;
+            AudioFilterHost host = child.AddComponent<AudioFilterHost>();
+            AudioLowPassFilter lowPass = child.AddComponent<AudioLowPassFilter>();
+            AudioHighPassFilter highPass = child.AddComponent<AudioHighPassFilter>();
+            lowPass.enabled = false;
+            highPass.enabled = false;
+            voice.introSource = source;
+            voice.introLowPass = lowPass;
+            voice.introHighPass = highPass;
+            _hosts[slot] = host;
+            WarmChains(host);
+            if (!BusNeedsUpdate && _busChain != null && !ReferenceEquals(host.BusChain, _busChain))
+            {
+                host.BusChain = _busChain;
+            }
+            return host;
+        }
+
+        private bool LibraryHasIntroClip()
+        {
+            if (_library == null)
+            {
+                return false;
+            }
+
+            IReadOnlyList<MusicTrack> tracks = _library.Tracks;
+            for (int index = 0; index < tracks.Count; ++index)
+            {
+                MusicTrack track = tracks[index];
+                if (track != null && track.IntroClip != null)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Prepares every listed track's chain and graph on <paramref name="host" />, so a play of them allocates nothing.</summary>
@@ -1449,11 +2251,21 @@ namespace WallstopStudios.DxAudio
             public readonly AudioLowPassFilter lowPass;
             public readonly AudioHighPassFilter highPass;
             public readonly int index;
+            public AudioSource introSource;
+            public AudioLowPassFilter introLowPass;
+            public AudioHighPassFilter introHighPass;
             public MusicTrack track;
             public PlaybackIdentity identity;
             public float trim;
             public int originSamples;
             public int lastSamples;
+            public bool hasPendingIntro;
+            public bool introSuspended;
+            public double introStartDspTime;
+            public double mainStartDspTime;
+            public int introOriginSamples;
+            public int introLastSamples;
+            public float scheduledPitch = 1f;
             public MusicRamp fade = MusicRamp.At(0f);
             public bool fadingOut;
 
@@ -1474,6 +2286,7 @@ namespace WallstopStudios.DxAudio
         private readonly struct PlaybackIdentity
         {
             private readonly AudioClip _clip;
+            private readonly AudioClip _introClip;
             private readonly bool _loop;
             private readonly float _volumeScale;
             private readonly float _startTimeSeconds;
@@ -1481,9 +2294,10 @@ namespace WallstopStudios.DxAudio
             private readonly DspGraphAsset _graph;
             private readonly bool _hasIdentity;
 
-            private PlaybackIdentity(AudioClip clip, bool loop, float volumeScale, float startTimeSeconds, DspChainAsset chain, DspGraphAsset graph)
+            private PlaybackIdentity(AudioClip clip, AudioClip introClip, bool loop, float volumeScale, float startTimeSeconds, DspChainAsset chain, DspGraphAsset graph)
             {
                 _clip = clip;
+                _introClip = introClip;
                 _loop = loop;
                 _volumeScale = volumeScale;
                 _startTimeSeconds = startTimeSeconds;
@@ -1494,7 +2308,7 @@ namespace WallstopStudios.DxAudio
 
             public static PlaybackIdentity From(MusicTrack track)
             {
-                return track == null ? new() : new PlaybackIdentity(track.Clip, track.Loop, track.VolumeScale, track.StartTimeSeconds, track.Chain, track.Graph);
+                return track == null ? new() : new PlaybackIdentity(track.Clip, track.IntroClip, track.Loop, track.VolumeScale, track.StartTimeSeconds, track.Chain, track.Graph);
             }
 
             public bool Matches(MusicTrack other)
@@ -1502,6 +2316,7 @@ namespace WallstopStudios.DxAudio
                 return _hasIdentity
                     && other != null
                     && _clip == other.Clip
+                    && _introClip == other.IntroClip
                     && _loop == other.Loop
                     && Mathf.Approximately(_volumeScale, other.VolumeScale)
                     && Mathf.Approximately(_startTimeSeconds, other.StartTimeSeconds)
@@ -1538,6 +2353,7 @@ namespace WallstopStudios.DxAudio
             {
                 DxAudioHashCode hash = new();
                 hash.Add(track == null ? null : track.Clip);
+                hash.Add(track == null ? null : track.IntroClip);
                 return hash.ToHashCode();
             }
         }

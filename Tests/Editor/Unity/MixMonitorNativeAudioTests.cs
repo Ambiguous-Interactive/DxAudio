@@ -294,6 +294,136 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(scheduled, Is.EqualTo(expected).Within(tolerance), "PlayScheduled must start the voice at the DSP time.");
         }
 
+        private static IEnumerator CheckMusicIntroHandOff(MadeObjects made)
+        {
+            int rate = AudioSettings.outputSampleRate;
+            const int Period = 8;
+            int introFrames = (rate / 4) - ((rate / 4) % Period);
+            int loopFrames = introFrames;
+            float[] introPcm = new float[introFrames * 2];
+            float[] loopPcm = new float[loopFrames * 2];
+            for (int index = 0; index < introFrames; ++index)
+            {
+                float sample = 0.6f * (float)Math.Sin(2d * Math.PI * index / Period);
+                introPcm[index * 2] = sample;
+                introPcm[(index * 2) + 1] = sample;
+            }
+            for (int index = 0; index < loopFrames; ++index)
+            {
+                float sample = 0.3f * (float)Math.Sin(2d * Math.PI * index / Period);
+                loopPcm[index * 2] = sample;
+                loopPcm[(index * 2) + 1] = sample;
+            }
+
+            AudioClip introClip = made.Track(AudioClip.Create("Intro tone", introFrames, 2, rate, stream: false));
+            AudioClip loopClip = made.Track(AudioClip.Create("Loop tone", loopFrames, 2, rate, stream: false));
+            Assert.That(introClip.SetData(introPcm, 0), Is.True);
+            Assert.That(loopClip.SetData(loopPcm, 0), Is.True);
+
+            MusicTrack track = made.Track(MusicTrack.Create(new MusicTrackOptions(loopClip) { IntroClip = introClip, Loop = true }));
+            MusicPlayer music = made.Track(new GameObject("Intro music")).AddComponent<MusicPlayer>();
+            music.Library = made.Track(MusicLibrary.Create(new(track) { FadeInSeconds = 0f, FadeOutSeconds = 0f }));
+            AudioLayout layout = new();
+            layout.Refresh();
+
+            // Drain two frames so previous checks cannot contaminate this capture.
+            for (int drain = 0; drain < 2; ++drain)
+            {
+                yield return null;
+                _ = RenderPeak(layout.Channels, out _);
+            }
+
+            System.Collections.Generic.List<float> captured = new(rate);
+            int targetSamples = (int)(rate * 0.85d);
+            music.Play(track);
+            try
+            {
+                for (int frame = 0; frame < 120 && captured.Count < targetSamples; ++frame)
+                {
+                    yield return null;
+                    int count = AudioRenderer.GetSampleCountForCaptureFrame();
+                    using NativeArray<float> output = new(count * layout.Channels, Allocator.Temp);
+                    bool done = AudioRenderer.Render(output);
+                    if (0 < count)
+                    {
+                        Assert.That(done, Is.True);
+                        for (int sample = 0; sample < count; ++sample)
+                        {
+                            captured.Add(output[sample * layout.Channels]);
+                        }
+                    }
+                }
+
+                // Tick once after capturing past the hand-off so MusicPlayer clears the finished intro state.
+                music.Tick(0.05f);
+                Assert.That(music.IsPlaying, Is.True, "music keeps playing after intro hand-off");
+                Assert.That(music.TryGetIntroSchedule(0, out _, out _), Is.False, "pending intro completed after hand-off");
+            }
+            finally
+            {
+                music.Stop(0f);
+            }
+
+            int firstAudible = -1;
+            for (int index = 0; index < captured.Count; ++index)
+            {
+                if (0.05f < Math.Abs(captured[index]))
+                {
+                    firstAudible = index;
+                    break;
+                }
+            }
+
+            Assert.That(firstAudible, Is.GreaterThanOrEqualTo(0), "intro clip must become audible");
+            int analysisEnd = firstAudible + introFrames + loopFrames - Period;
+            Assert.That(analysisEnd, Is.LessThan(captured.Count), "capture must cover full intro plus one full loop");
+
+            float minWindowPeak = float.MaxValue;
+            float maxWindowPeak = 0f;
+            float introBodyMin = float.MaxValue;
+            float loopBodyMax = 0f;
+            int introBodyStart = firstAudible + Period;
+            int introBodyEnd = firstAudible + introFrames - (2 * Period);
+            int loopBodyStart = firstAudible + introFrames + (2 * Period);
+            for (int window = firstAudible; window <= analysisEnd; window += Period)
+            {
+                float peak = 0f;
+                for (int offset = 0; offset < Period; ++offset)
+                {
+                    float magnitude = Math.Abs(captured[window + offset]);
+                    if (peak < magnitude)
+                    {
+                        peak = magnitude;
+                    }
+                }
+
+                if (peak < minWindowPeak)
+                {
+                    minWindowPeak = peak;
+                }
+                if (maxWindowPeak < peak)
+                {
+                    maxWindowPeak = peak;
+                }
+                if (introBodyStart <= window && window < introBodyEnd && peak < introBodyMin)
+                {
+                    introBodyMin = peak;
+                }
+                if (loopBodyStart <= window && loopBodyMax < peak)
+                {
+                    loopBodyMax = peak;
+                }
+            }
+
+            TestContext.Out.WriteLine(
+                $"Music intro->loop hand-off at {rate} Hz: firstAudible={firstAudible}, minWindowPeak={minWindowPeak:F4}, maxWindowPeak={maxWindowPeak:F4}, introMin={introBodyMin:F4}, loopMax={loopBodyMax:F4}."
+            );
+            Assert.That(minWindowPeak, Is.GreaterThan(0.15f), "no silent gap across intro->loop hand-off");
+            Assert.That(maxWindowPeak, Is.LessThan(0.72f), "no summed overlap across intro->loop hand-off");
+            Assert.That(introBodyMin, Is.GreaterThan(0.45f), "intro clip played at expected 0.6 amplitude");
+            Assert.That(loopBodyMax, Is.LessThan(0.42f), "loop clip took over at expected 0.3 amplitude");
+        }
+
         private static IEnumerator CheckVoiceEnds(MadeObjects made)
         {
             int rate = AudioSettings.outputSampleRate;
@@ -737,6 +867,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     yield return CheckSfxPan(made);
                     yield return CheckStudioPeak(made);
                     yield return CheckTimedStarts(made);
+                    yield return CheckMusicIntroHandOff(made);
                     yield return CheckVoiceEnds(made);
                 }
                 finally

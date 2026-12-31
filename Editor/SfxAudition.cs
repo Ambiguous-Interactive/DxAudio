@@ -124,7 +124,32 @@ namespace WallstopStudios.DxAudio.Editor
 
             AudioClip previousSynthetic = _previewSyntheticClip;
             _previewSyntheticClip = null;
-            AudioSource source = PlayClip(owner, track.Clip, track.VolumeScale, track.StartTimeSeconds, output);
+            AudioClip clipToPlay = track.Clip;
+            float startSeconds = track.StartTimeSeconds;
+            if (track.IntroClip != null)
+            {
+                MusicIntroSchedule.Plan plan = MusicIntroSchedule.PlanStart(
+                    track.IntroClip.samples,
+                    track.IntroClip.frequency,
+                    track.Clip.samples,
+                    track.Clip.frequency,
+                    startSeconds,
+                    1f,
+                    0d,
+                    0d
+                );
+                if (plan.playsIntro)
+                {
+                    clipToPlay = track.IntroClip;
+                    startSeconds = AudioClipStart.Clamped(track.IntroClip, (float)((double)plan.introStartSamples / track.IntroClip.frequency));
+                }
+                else
+                {
+                    startSeconds = AudioClipStart.Clamped(track.Clip, (float)((double)plan.mainStartSamples / track.Clip.frequency));
+                }
+            }
+
+            AudioSource source = PlayClip(owner, clipToPlay, track.VolumeScale, startSeconds, output);
             if (previousSynthetic != null)
             {
                 Object.DestroyImmediate(previousSynthetic);

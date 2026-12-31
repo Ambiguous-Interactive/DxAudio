@@ -8,8 +8,9 @@ doc_type: how-to
 
 ## Set up
 
-1. Choose **Create > Wallstop Studios > DxAudio > Music Track**. Set **Context**, assign the clip, and set **Loop**, **Volume Scale** (the
-   track's trim) and **Start Time Seconds**.
+1. Choose **Create > Wallstop Studios > DxAudio > Music Track**. Set **Context**, assign **Clip** (and an optional
+   **Intro Clip** that plays once before **Clip**), and set **Loop**, **Volume Scale** (the track's trim) and **Start
+   Time Seconds**.
 2. Choose **Create > Wallstop Studios > DxAudio > Music Library**, add the tracks, and set **Fade In Seconds** and **Fade Out Seconds**
    with their ease curves.
 3. Add a **Music Player** component and assign the library.
@@ -43,6 +44,26 @@ authored start offset. Pass `0f` for a hard cut. `Stop(float, MusicEase)` fades 
 shortens any longer outgoing fade.
 
 See [context switches](music-concepts.md#context-switches) for when playback restarts.
+
+## Intro into a loop
+
+Assign **Intro Clip** on a `MusicTrack` (or pass `WithIntroClip` when creating one in code) to play a non-looping
+intro that hands off seamlessly into the looping main clip:
+
+<!-- snippet: unity statements MusicPlayer _music, AudioClip introClip, AudioClip loopClip -->
+
+```csharp
+MusicTrack boss = MusicTrack.Create(
+    new MusicTrackOptions(loopClip)
+        .WithIntroClip(introClip)
+        .WithContext("boss")
+);
+_music.Play(boss);
+```
+
+`MusicPlayer` schedules both clips on the DSP clock with `PlayScheduled` so the hand-off has no gap or overlap.
+Crossfades, ducks, mute, pause, pitch ramps, DSP chains, and `Stop` apply continuously across the hand-off.
+A `StartTimeSeconds` value past the intro's length skips the intro and begins at the remaining offset inside `Clip`.
 
 ## Drive the selected track from a game mix
 

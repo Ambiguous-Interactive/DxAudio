@@ -5,9 +5,9 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>What <see cref="MusicTrack.Create(in MusicTrackOptions)"/> builds a track from.</summary>
     /// <remarks>
-    /// <see cref="Default"/> and <c>new MusicTrackOptions()</c> are the same value: no clip or context, looping,
-    /// a volume scale of one, a start at zero, the Auto load type, and no chain or graph. Assign any property or
-    /// chain a fluent <c>With*</c> method, including false or zero, to change it. Every <c>With*</c> method
+    /// <see cref="Default"/> and <c>new MusicTrackOptions()</c> are the same value: no clip, intro clip, or context,
+    /// looping, a volume scale of one, a start at zero, the Auto load type, and no chain or graph. Assign any property
+    /// or chain a fluent <c>With*</c> method, including false or zero, to change it. Every <c>With*</c> method
     /// returns a modified copy without mutating the source value.
     /// </remarks>
     public struct MusicTrackOptions : IEquatable<MusicTrackOptions>
@@ -16,6 +16,9 @@ namespace WallstopStudios.DxAudio
         public static MusicTrackOptions Default => new();
 
         public AudioClip Clip { readonly get; set; }
+
+        /// <summary>Optional non-looping intro clip that plays once before <see cref="Clip"/> begins seamlessly.</summary>
+        public AudioClip IntroClip { readonly get; set; }
 
         public string Context { readonly get; set; }
 
@@ -58,6 +61,13 @@ namespace WallstopStudios.DxAudio
         {
             MusicTrackOptions copy = this;
             copy.Clip = clip;
+            return copy;
+        }
+
+        public readonly MusicTrackOptions WithIntroClip(AudioClip introClip)
+        {
+            MusicTrackOptions copy = this;
+            copy.IntroClip = introClip;
             return copy;
         }
 
@@ -113,6 +123,7 @@ namespace WallstopStudios.DxAudio
         public readonly bool Equals(MusicTrackOptions other)
         {
             return Clip == other.Clip
+                && IntroClip == other.IntroClip
                 && string.Equals(Context, other.Context, StringComparison.Ordinal)
                 && Loop == other.Loop
                 && VolumeScale.Equals(other.VolumeScale)
@@ -131,6 +142,7 @@ namespace WallstopStudios.DxAudio
         {
             DxAudioHashCode hash = new();
             hash.Add(Clip);
+            hash.Add(IntroClip);
             hash.Add(Context);
             hash.Add(Loop);
             hash.Add(VolumeScale);
