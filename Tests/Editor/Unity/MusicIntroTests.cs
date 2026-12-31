@@ -181,6 +181,22 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(stops, Is.EqualTo(1));
             Assert.That(player.IsPlaying, Is.False);
             Assert.That(player.GetMainMonitorSource(0).isPlaying, Is.False);
+
+            // Destroying IntroClip AFTER main has already started advancing (before Tick clears hasPendingIntro) keeps the loop playing.
+            AudioClip intro2 = Clip(made, "intro-2", samples: 16_000, frequency: 8_000);
+            MusicTrack track2 = IntroTrack(made, "level-2", intro2, loop);
+            player.Play(track2);
+            AudioSource intro2Source = player.GetIntroMonitorSource(0);
+            AudioSource main2Source = player.GetMainMonitorSource(0);
+            intro2Source.Stop();
+            main2Source.timeSamples = 4_000;
+            made.DestroyNow(intro2);
+            player.Tick(0.05f);
+            Assert.That(stops, Is.EqualTo(1), "destroying intro after main began advancing must not fire Stopped");
+            Assert.That(player.IsPlaying, Is.True);
+            Assert.That(main2Source.isPlaying, Is.True);
+            Assert.That(player.TryGetIntroSchedule(0, out _, out _), Is.False);
+            player.Stop(0f);
         }
 
         [Test]
@@ -298,8 +314,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(reclaimedIntroDsp, Is.EqualTo(aIntroDsp));
             Assert.That(reclaimedMainDsp, Is.EqualTo(aMainDsp));
 
-            // Crossfade B out across A's hand-off boundary: A reaches full volume on main while B retires cleanly.
-            player.Tick(0.5f, aMainDsp + 0.25d);
+            // Crossfade B out across A's hand-off boundary: A finishes its 1 s reclaim fade-in on main while B retires cleanly.
+            player.Tick(1f, aMainDsp + 0.25d);
             Assert.That(player.TryGetIntroSchedule(0, out _, out _), Is.False);
             Assert.That(aMain.volume, Is.EqualTo(1f).Within(0.001f));
             Assert.That(aMain.isPlaying, Is.True);
@@ -743,6 +759,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(introSource.clip == intro, Is.True);
             Assert.That(introSource.timeSamples, Is.EqualTo(4_000));
             player.Stop(0f);
+            stops = 0;
 
             // AudioListener.pause with _playsWhilePaused == false suspends intro and reschedules cleanly on resume.
             bool originalListenerPause = AudioListener.pause;

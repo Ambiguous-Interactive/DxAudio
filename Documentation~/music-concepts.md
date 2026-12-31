@@ -22,7 +22,9 @@ and keeps every overlapping fade. The caller sets the incoming gain.
 When a track sets `IntroClip`, `MusicPlayer` plays the intro once on a companion source and schedules `Clip` on the
 main source at the exact DSP sample where the intro ends. Both sources share fades, ducks, mute, mixer routing, pitch
 ramps, and DSP chains. Pausing during the intro stops the scheduled main source so advancing DSP time never triggers
-overlap; unpausing reschedules both from the saved intro playhead. Tracks without an intro clip create no extra sources.
+overlap; unpausing reschedules both from the saved intro playhead. A player whose library has no intro clips creates
+no extra sources; when a library includes any track with an intro, companion sources are prewarmed across its decks so
+switches allocate nothing.
 
 ### Changing effects during playback
 
