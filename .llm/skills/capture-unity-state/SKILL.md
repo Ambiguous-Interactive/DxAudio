@@ -49,7 +49,7 @@ tail before it rotates, because Unity keeps one `Logs/Editor-prev.log` and overw
 ## Artifacts
 
 - Write captures to `.artifacts/` (gitignored). Never commit captures or generated config.
-- For a visual change, follow the [visual evidence rule](../../context.md#visual-evidence). Capture the base and candidate with matching Unity skin, window size, asset, and state.
+- For a visual change, follow the [before/after and performance evidence rule](../../context.md#beforeafter-and-performance-evidence). Capture the base and candidate with matching Unity skin, window size, asset, and state.
   Keep other state captures local and link the relevant issue.
 
 ## Related

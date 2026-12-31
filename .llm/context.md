@@ -230,7 +230,9 @@ prints its scopes in the `X-OAuth-Scopes` header.
 ### User-Facing Copy
 
 All human-readable text uses Simplified Technical English: short, direct, active. PR titles are at most 50 characters;
-PR bodies carry `**Why:**`, up to five `**What:**` bullets, and `Fixes #N`. Start each new CHANGELOG entry with a verb.
+PR bodies carry `**Why:**`, up to five `**What:**` bullets, a before/after changes table, a performance table with
+before/after runtime and allocated bytes (plus one setup line), and `Fixes #N` (or `Refs #N` for partial work). Start
+each new CHANGELOG entry with a verb.
 Use one sentence of at most 300 rendered characters. Prettier joins soft wraps in `CHANGELOG.md`, and
 `scripts/lint_changelog_length.py` rejects wrapped entries in every release. Source files use the 180-character line length in
 `.editorconfig`, which `.prettierrc.json` and `.csharpierrc` carry. See [simple-writing](./skills/simple-writing/SKILL.md).
@@ -240,11 +242,15 @@ Use one sentence of at most 300 rendered characters. Prettier joins soft wraps i
 feature into that feature's `Added` entry. Decide with git against the newest release tag, never memory. See
 [changelog](./references/changelog.md).
 
-### Visual evidence
+### Before/after and performance evidence
 
-For every visual change, attach before-and-after comparisons to the pull request description. Use PNGs for stills and animated WebP or GIF files at 45 frames per second or higher
-for animations. Use the same view and conditions for both captures. If the environment makes capture or attachment impossible, state the specific limitation in the pull request
-description and include any comparisons that are available.
+Every pull request description includes both a before/after changes table and a performance table (runtime and allocated
+bytes, before and after, plus one line naming the Unity or .NET runtime, editor or player, and sample count). In the
+before/after table, use PNGs for visual stills, animated WebP or GIF files at 45 frames per second or higher for
+animations, and short phrases for behavioral, doc, or tooling changes. Use the same view and conditions on both sides,
+include any case that got slower, and for prose- or config-only changes mark the performance row N/A. If the
+environment makes a capture or measurement impossible, state the specific limitation in the row and include every
+comparison that is available. See [ship-changes](./skills/ship-changes/SKILL.md#pull-requests).
 
 ### Merging
 
