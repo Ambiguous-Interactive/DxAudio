@@ -319,5 +319,24 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             AllocationCounter.AssertNoAllocations(cycle, 1_000, "Nested MusicOverride push, buried release, and unwind");
             Assert.That(completed, Is.EqualTo(1_032));
         }
+
+        [Test]
+        public void OnSelectionReleasedFiresOnlyWhenAReleaseChangesTheWantedTrack()
+        {
+            int releasedSelections = 0;
+            MusicOverride<string> selection = new() { OnSelectionReleased = () => ++releasedSelections };
+            _ = selection.SetContextTrack("town");
+            MusicOverrideLease boss = selection.Take("boss");
+            MusicOverrideLease victory = selection.Take("victory");
+
+            Assert.That(selection.Release(boss), Is.False);
+            Assert.That(releasedSelections, Is.Zero, "releasing a buried lease does not change selection");
+
+            Assert.That(selection.Release(victory), Is.True);
+            Assert.That(releasedSelections, Is.EqualTo(1), "releasing the top lease invokes OnSelectionReleased");
+
+            Assert.That(selection.Release(victory), Is.False);
+            Assert.That(releasedSelections, Is.EqualTo(1));
+        }
     }
 }

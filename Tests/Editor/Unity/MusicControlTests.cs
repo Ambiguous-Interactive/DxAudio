@@ -458,6 +458,194 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             player.Stop(0f);
         }
 
+        [Test]
+        public void ReentrantScopedOverrideAndRejectedOverridePreserveExpectedOptions()
+        {
+            using MadeObjects made = new();
+            MusicTrack town = Track(made, "town");
+            MusicTrack flash = Track(made, "flash");
+            MusicPlayer player = Player(made, fadeIn: 2f, fadeOut: 2f, town, flash);
+            player.Play(town, MusicPlayOptions.Default.WithFadeInSeconds(0f));
+
+            // Finding 1: a scoped Override(..., custom) created and disposed inside CreateEffect must not leak onto triggered.
+            DspChainAsset scopedChain = Chain(made, 1f, out _, () =>
+            {
+                using (player.Override(flash, MusicPlayOptions.Default.WithFadeInSeconds(0f).WithFadeOutSeconds(0f).WithStartTimeSeconds(3f))) { }
+            });
+            MusicTrack triggered = Track(made, "triggered", startTimeSeconds: 0.5f, chain: scopedChain);
+            player.Play(triggered);
+            AudioSource triggeredSource = player.GetMonitorSource(1);
+            Assert.That(player.Current, Is.SameAs(triggered));
+            Assert.That(triggeredSource.timeSamples, Is.EqualTo(4_000), "disposed scoped override did not leak StartTimeSeconds");
+            Assert.That(triggeredSource.volume, Is.Zero, "disposed scoped override did not leak FadeInSeconds");
+            Assert.That(player.GetMonitorSource(0).isPlaying, Is.True, "disposed scoped override did not leak FadeOutSeconds");
+            player.Stop(0f);
+
+            // Finding 2: a rejected Override(null/unplayable, ...) during PrepareVoices must not clobber outer Play options.
+            player.Play(town, MusicPlayOptions.Default.WithFadeInSeconds(0f));
+            DspChainAsset rejectChain = Chain(made, 1f, out _, () => _ = player.Override(null, MusicPlayOptions.Default));
+            MusicTrack customTrack = Track(made, "custom", startTimeSeconds: 0.25f, chain: rejectChain);
+            player.Play(customTrack, MusicPlayOptions.Default.WithFadeInSeconds(0f).WithFadeOutSeconds(0f).WithStartTimeSeconds(1.5f));
+            AudioSource customSource = player.GetMonitorSource(1);
+            Assert.That(player.Current, Is.SameAs(customTrack));
+            Assert.That(customSource.timeSamples, Is.EqualTo(12_000), "rejected override did not clobber StartTimeSeconds");
+            Assert.That(customSource.volume, Is.EqualTo(1f).Within(0.0001f), "rejected override did not clobber FadeInSeconds");
+            Assert.That(player.GetMonitorSource(0).isPlaying, Is.False, "rejected override did not clobber FadeOutSeconds");
+            player.Stop(0f);
+        }
+
+        [Test]
+        public void ReentrantStopWithFadeShortensExistingOutgoingFades()
+        {
+            using MadeObjects made = new();
+            MusicTrack town = Track(made, "town");
+            MusicTrack boss = Track(made, "boss");
+            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 2f, town, boss);
+
+            player.Play(town);
+            player.Play(boss);
+            AudioSource outgoingTown = player.GetMonitorSource(0);
+            AudioSource activeBoss = player.GetMonitorSource(1);
+            Assert.That(outgoingTown.isPlaying, Is.True);
+            Assert.That(activeBoss.isPlaying, Is.True);
+
+            MusicTrack stopper = Track(made, "stopper", chain: Chain(made, 1f, out _, () => player.Stop(0f)));
+            player.Play(stopper);
+
+            Assert.That(player.Current == null, Is.True);
+            Assert.That(activeBoss.isPlaying, Is.False);
+            Assert.That(outgoingTown.isPlaying, Is.False, "re-entrant Stop(0f) also shortens already-fading outgoing voices");
+        }
+
+        [Test]
+        public void DeferredBusRetryInPlayPreservesCallerOptions()
+        {
+            using MadeObjects made = new();
+            MusicTrack town = Track(made, "town");
+            MusicPlayer player = Player(made, fadeIn: 2f, fadeOut: 2f, town);
+            player.Play(town, MusicPlayOptions.Default.WithFadeInSeconds(0f));
+
+            DspChainAsset bus3 = Chain(made, 0.25f, out _);
+            DspChainAsset bus2 = Chain(made, 0.5f, out _, () => player.BusChain = bus3);
+            DspChainAsset bus1 = Chain(made, 0.75f, out _, () => player.BusChain = bus2);
+            MusicTrack boss = Track(made, "boss", startTimeSeconds: 0.25f, chain: Chain(made, 1f, out _, () => player.BusChain = bus1));
+
+            player.Play(boss, MusicPlayOptions.Default.WithFadeInSeconds(0f).WithStartTimeSeconds(1.25f));
+
+            Assert.That(player.Current, Is.SameAs(boss));
+            AudioSource bossSource = player.GetMonitorSource(1);
+            Assert.That(bossSource.clip, Is.SameAs(boss.Clip));
+            Assert.That(bossSource.volume, Is.EqualTo(1f).Within(0.0001f), "deferred Resume kept FadeInSeconds=0");
+            Assert.That(bossSource.timeSamples, Is.EqualTo(10_000), "deferred Resume kept StartTimeSeconds=1.25");
+            player.Stop(0f);
+        }
+
+        [Test]
+        public void RepeatedIdenticalSetPitchDoesNotRestartActiveRampAndInitialPitchReachesFirstVoice()
+        {
+            using MadeObjects made = new();
+            MusicTrack town = Track(made, "town");
+            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 0f, town);
+
+            // Setting Pitch before first Play applies when voices are created.
+            player.Pitch = float.PositiveInfinity;
+            Assert.That(player.Pitch, Is.EqualTo(AudioPitchMath.MaximumPitchScale));
+            player.Pitch = float.NegativeInfinity;
+            Assert.That(player.Pitch, Is.EqualTo(AudioPitchMath.MinimumPitchScale));
+            player.Pitch = 1.5f;
+            player.Play(town);
+            AudioSource deck0 = player.GetMonitorSource(0);
+            Assert.That(deck0.pitch, Is.EqualTo(1.5f));
+
+            // Non-finite durations apply immediately; repeated identical SetPitch calls advance smoothly to completion.
+            player.SetPitch(1f, float.NaN, MusicEase.Linear);
+            Assert.That(deck0.pitch, Is.EqualTo(1f));
+            player.SetPitch(0.5f, float.PositiveInfinity, MusicEase.Linear);
+            Assert.That(deck0.pitch, Is.EqualTo(0.5f));
+            player.Pitch = 1f;
+
+            for (int step = 0; step < 10; ++step)
+            {
+                player.SetPitch(0.5f, 1f, MusicEase.InQuad);
+                player.Tick(0.1f);
+            }
+
+            Assert.That(deck0.pitch, Is.EqualTo(0.5f).Within(0.0005f), "calling SetPitch with the same target each frame must not stall the ramp");
+            player.Stop(0f);
+        }
+
+        [Test]
+        public void ExternallyPausedLoopingTrackAfterWrapAroundStaysAliveAcrossPauseAndReplay()
+        {
+            using MadeObjects made = new();
+            MusicTrack theme = Track(made, "theme", loop: true, startTimeSeconds: 2f);
+            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 0f, theme);
+            int stops = 0;
+            player.Stopped += () => ++stops;
+
+            player.Play(theme);
+            AudioSource source = player.GetMonitorSource(0);
+            Assert.That(source.timeSamples, Is.EqualTo(16_000));
+
+            // Simulate loop wrapping around past clip end to sample 4_000 (< 16_000), then game calling source.Pause().
+            source.timeSamples = 4_000;
+            source.Pause();
+            player.Tick(0.1f);
+            player.Paused = true;
+            player.Paused = false;
+            player.Play(theme);
+
+            Assert.That(stops, Is.Zero, "externally paused looping track after wrap-around must not fire Stopped");
+            Assert.That(source.timeSamples, Is.EqualTo(4_000), "Play(sameTrack) must keep the wrapped playhead");
+            source.UnPause();
+            Assert.That(source.isPlaying, Is.True);
+            player.Stop(0f);
+        }
+
+        [Test]
+        public void StopWithFadeInExternalMixShortensStoppingDeckAndNonLoopingResetRecoveryDetectsRunOut()
+        {
+            using MadeObjects made = new();
+            MusicTrack theme = Track(made, "theme");
+            MusicPlayer external = Player(made, fadeIn: 0f, fadeOut: 2f, theme);
+            Assert.That(external.TryUseExternalMix(), Is.True);
+            external.Pitch = 0.8f;
+            external.Play(theme);
+            external.CurrentVoiceGain = 0.8f;
+            AudioSource extSource = external.GetMonitorSource(0);
+            Assert.That(extSource.pitch, Is.EqualTo(0.8f));
+            external.Stop();
+            external.Tick(0.5f);
+            Assert.That(extSource.isPlaying, Is.True);
+            external.Stop(0f);
+            Assert.That(extSource.isPlaying, Is.False);
+            Assert.That(extSource.clip == null, Is.True);
+
+            // Non-looping track started with per-call StartTimeSeconds survives config reset and still ends on run-out.
+            MusicTrack sting = Track(made, "sting", loop: false, startTimeSeconds: 0f);
+            MusicPlayer player = Player(made, fadeIn: 0f, fadeOut: 0f, sting);
+            int stops = 0;
+            player.Stopped += () => ++stops;
+            player.Play(sting, MusicPlayOptions.Default.WithStartTimeSeconds(1f));
+            AudioSource source = player.GetMonitorSource(0);
+            Assert.That(source.timeSamples, Is.EqualTo(8_000));
+
+            source.timeSamples = 14_000;
+            player.Tick(0.05f);
+            source.Stop();
+            source.timeSamples = 0;
+            player.OnAudioConfigurationChanged(deviceChanged: true);
+            Assert.That(source.isPlaying, Is.True);
+            Assert.That(source.timeSamples, Is.EqualTo(14_000));
+
+            // Natural run-out after recovery returns playhead to recovered origin (14_000).
+            source.Stop();
+            source.timeSamples = 14_000;
+            player.Tick(0.05f);
+            Assert.That(stops, Is.EqualTo(1));
+            Assert.That(player.IsPlaying, Is.False);
+        }
+
         private sealed class Stage : DspEffectAsset
         {
             internal Action create;

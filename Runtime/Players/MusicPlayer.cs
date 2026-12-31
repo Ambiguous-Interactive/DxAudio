@@ -244,7 +244,11 @@ namespace WallstopStudios.DxAudio
         private bool BusNeedsUpdate => _busPending || (!ReferenceEquals(_busChain, null) && _busChain == null);
 
         private MusicOverride<MusicTrack> Selection =>
-            _selection ??= new MusicOverride<MusicTrack>(OnSelectionChanged, new SameMusicComparer(this), IsPlayable) { OnEquivalentTrack = KeepVoice };
+            _selection ??= new MusicOverride<MusicTrack>(OnSelectionChanged, new SameMusicComparer(this), IsPlayable)
+            {
+                OnEquivalentTrack = KeepVoice,
+                OnSelectionReleased = ClearTransitionOptions,
+            };
 
         [SerializeField]
         private MusicLibrary _library;
@@ -279,6 +283,7 @@ namespace WallstopStudios.DxAudio
         private MusicRamp _volumeRamp = MusicRamp.At(1f);
         private MusicRamp _pitchRamp = MusicRamp.At(1f);
         private MusicPlayOptions _transitionOptions = new();
+        private bool _shortenOutgoingFades;
         private AudioSettings.AudioConfigurationChangeHandler _deviceChangedHandler;
         private bool _observesDeviceChanges;
 #if UNITY_EDITOR
@@ -371,7 +376,13 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            _pitchRamp = _pitchRamp.Retarget(bounded, duration, MusicPlayOptions.SanitizeEase(ease));
+            MusicEase sanitizedEase = MusicPlayOptions.SanitizeEase(ease);
+            if (!_pitchRamp.IsFinished && _pitchRamp.to == bounded && _pitchRamp.seconds == duration && _pitchRamp.ease == sanitizedEase)
+            {
+                return;
+            }
+
+            _pitchRamp = _pitchRamp.Retarget(bounded, duration, sanitizedEase);
             ApplyPitch(_pitchRamp.Value);
         }
 
@@ -404,11 +415,18 @@ namespace WallstopStudios.DxAudio
         /// <summary>Sets the context's music with per-call transition options, clearing any override. Null fades to silence.</summary>
         public void Play(MusicTrack track, in MusicPlayOptions options)
         {
+            MusicTrack requested = track != null && IsPlayable(track) ? track : null;
             _transitionOptions = options;
+            _shortenOutgoingFades = false;
             try
             {
-                if (!Selection.SetContextTrack(track != null && IsPlayable(track) ? track : null) || BusNeedsUpdate || _selectionPending)
+                if (!Selection.SetContextTrack(requested) || BusNeedsUpdate || _selectionPending)
                 {
+                    if (!_preparing && ReferenceEquals(Selection.Current, requested))
+                    {
+                        _transitionOptions = options;
+                    }
+
                     Resume();
                 }
             }
@@ -416,7 +434,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (!_preparing)
                 {
-                    _transitionOptions = new();
+                    ClearTransitionOptions();
                 }
             }
         }
@@ -424,7 +442,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Fades the music out and clears any override.</summary>
         public void Stop()
         {
-            _transitionOptions = new();
+            ClearTransitionOptions();
             try
             {
                 _ = Selection.SetContextTrack(null);
@@ -433,7 +451,7 @@ namespace WallstopStudios.DxAudio
             {
                 if (!_preparing)
                 {
-                    _transitionOptions = new();
+                    ClearTransitionOptions();
                 }
             }
         }
@@ -449,20 +467,19 @@ namespace WallstopStudios.DxAudio
             float clamped = MusicRamp.ClampDuration(fadeOutSeconds);
             MusicEase sanitized = MusicPlayOptions.SanitizeEase(ease);
             _transitionOptions = new MusicPlayOptions { FadeOutSeconds = clamped, FadeOutEase = sanitized };
+            _shortenOutgoingFades = true;
             try
             {
-                if (!_preparing)
+                if (!Selection.SetContextTrack(null) && !_preparing)
                 {
                     ShortenOutgoingFades(clamped, sanitized);
                 }
-
-                _ = Selection.SetContextTrack(null);
             }
             finally
             {
                 if (!_preparing)
                 {
-                    _transitionOptions = new();
+                    ClearTransitionOptions();
                 }
             }
         }
@@ -476,7 +493,13 @@ namespace WallstopStudios.DxAudio
         /// <summary>Plays <paramref name="track"/> over the context's music and earlier overrides with per-call transition options.</summary>
         public MusicOverrideLease Override(MusicTrack track, in MusicPlayOptions options)
         {
+            if (track == null || !IsPlayable(track))
+            {
+                return MusicOverrideLease.None;
+            }
+
             _transitionOptions = options;
+            _shortenOutgoingFades = false;
             try
             {
                 MusicOverrideLease lease = Selection.Take(track, out bool changed);
@@ -484,6 +507,11 @@ namespace WallstopStudios.DxAudio
                 {
                     try
                     {
+                        if (!_preparing && ReferenceEquals(Selection.Current, track))
+                        {
+                            _transitionOptions = options;
+                        }
+
                         Resume();
                     }
                     catch
@@ -500,18 +528,13 @@ namespace WallstopStudios.DxAudio
             {
                 if (!_preparing)
                 {
-                    _transitionOptions = new();
+                    ClearTransitionOptions();
                 }
             }
         }
 
         public bool ReleaseOverride(in MusicOverrideLease lease)
         {
-            if (!_preparing)
-            {
-                _transitionOptions = new();
-            }
-
             return Selection.Release(lease);
         }
 
@@ -747,7 +770,7 @@ namespace WallstopStudios.DxAudio
 
                 int resumeSamples = ClampSamples(source.clip, voice.lastSamples);
                 source.timeSamples = resumeSamples;
-                voice.originSamples = resumeSamples;
+                voice.originSamples = source.loop ? 0 : resumeSamples;
                 source.pitch = _pitchRamp.Value;
                 source.Play();
                 if (_paused)
@@ -916,7 +939,7 @@ namespace WallstopStudios.DxAudio
             }
             else
             {
-                _transitionOptions = new();
+                ClearTransitionOptions();
             }
             firstError?.Throw();
         }
@@ -977,7 +1000,8 @@ namespace WallstopStudios.DxAudio
         private void StartSelection(MusicTrack next, Voice voice)
         {
             MusicPlayOptions options = _transitionOptions;
-            _transitionOptions = new();
+            bool shortenOutgoing = _shortenOutgoingFades;
+            ClearTransitionOptions();
 
             float libraryFadeOut = _library != null ? _library.FadeOutSeconds : 0f;
             MusicEase libraryFadeOutEase = _library != null ? _library.FadeOutEase : MusicEase.Linear;
@@ -995,6 +1019,11 @@ namespace WallstopStudios.DxAudio
             bool reclaim = reuse && voice.fadingOut;
             if (next == null || !VoiceClip.CanStart(next.Clip))
             {
+                if (shortenOutgoing)
+                {
+                    ShortenOutgoingFades(fadeOut, fadeOutEase);
+                }
+
                 if (_current != null)
                 {
                     FadeOut(_current, fadeOut, fadeOutEase);
@@ -1034,7 +1063,7 @@ namespace WallstopStudios.DxAudio
                     break;
                 default:
                     FadeOut(_current, fadeOut, fadeOutEase);
-                    float startTime = options.StartTimeSeconds.HasValue ? AudioClipStart.Clamped(next.Clip, options.StartTimeSeconds.GetValueOrDefault()) : next.StartTimeSeconds;
+                    float startTime = AudioClipStart.Clamped(next.Clip, options.ResolveStartTimeSeconds(next.StartTimeSeconds));
                     StartVoice(voice, next, fadeIn, fadeInEase, startTime);
                     break;
             }
@@ -1082,7 +1111,7 @@ namespace WallstopStudios.DxAudio
             source.loop = track.Loop;
             source.time = startTimeSeconds;
             int startSamples = source.timeSamples;
-            voice.originSamples = startSamples;
+            voice.originSamples = track.Loop ? 0 : startSamples;
             voice.lastSamples = startSamples;
             source.mute = _muted;
             source.pitch = _pitchRamp.Value;
@@ -1124,6 +1153,12 @@ namespace WallstopStudios.DxAudio
             {
                 Retire(voice);
             }
+        }
+
+        private void ClearTransitionOptions()
+        {
+            _transitionOptions = new();
+            _shortenOutgoingFades = false;
         }
 
         private void ShortenOutgoingFades(float fadeOutSeconds, MusicEase ease)
