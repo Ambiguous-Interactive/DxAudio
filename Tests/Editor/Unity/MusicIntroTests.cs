@@ -197,6 +197,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(main2Source.isPlaying, Is.True);
             Assert.That(player.TryGetIntroSchedule(0, out _, out _), Is.False);
             player.Stop(0f);
+
+            // Destroying the companion intro AudioSource BEFORE hand-off must retire the voice via HasLostSound instead of clearing hasPendingIntro early.
+            AudioClip intro3 = Clip(made, "intro-3", samples: 16_000, frequency: 8_000);
+            MusicTrack track3 = IntroTrack(made, "level-3", intro3, loop);
+            stops = 0;
+            player.Play(track3);
+            AudioSource intro3Source = player.GetIntroMonitorSource(0);
+            AudioSource main3Source = player.GetMainMonitorSource(0);
+            Assert.That(intro3Source != null, Is.True);
+            UnityEngine.Object.DestroyImmediate(intro3Source);
+            player.Tick(0.05f);
+            Assert.That(stops, Is.EqualTo(1), "destroying intro source before hand-off must retire the voice");
+            Assert.That(player.IsPlaying, Is.False);
+            Assert.That(main3Source.isPlaying, Is.False);
         }
 
         [Test]

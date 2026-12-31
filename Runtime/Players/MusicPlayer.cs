@@ -462,12 +462,7 @@ namespace WallstopStudios.DxAudio
             }
 
             AudioSource intro = voice.introSource;
-            if (intro == null)
-            {
-                return true;
-            }
-
-            if (intro.isPlaying || !VoiceClip.IsAtRest(intro, voice.introOriginSamples))
+            if (intro != null && (intro.isPlaying || !VoiceClip.IsAtRest(intro, voice.introOriginSamples)))
             {
                 return false;
             }
@@ -477,24 +472,19 @@ namespace WallstopStudios.DxAudio
 
         private static bool IsIntroHandOffComplete(Voice voice, double dspTime)
         {
-            AudioSource intro = voice.introSource;
-            if (intro == null)
-            {
-                return true;
-            }
-
             if (voice.introSuspended || WaitingForPlayback(voice) || !voice.source.isPlaying)
             {
                 return false;
             }
 
-            if (!intro.isPlaying && !VoiceClip.IsAtRest(intro, voice.introOriginSamples))
+            AudioSource intro = voice.introSource;
+            if (intro != null && !intro.isPlaying && !VoiceClip.IsAtRest(intro, voice.introOriginSamples))
             {
                 return false;
             }
 
-            bool introAtRest = !intro.isPlaying && VoiceClip.IsAtRest(intro, voice.introOriginSamples);
-            if (introAtRest && (voice.mainStartDspTime <= dspTime || (voice.source.clip != null && 0 < voice.source.timeSamples)))
+            bool introAtRest = intro == null || (!intro.isPlaying && VoiceClip.IsAtRest(intro, voice.introOriginSamples));
+            if (introAtRest && ((0d < voice.mainStartDspTime && voice.mainStartDspTime <= dspTime) || (voice.source.clip != null && 0 < voice.source.timeSamples)))
             {
                 return true;
             }
