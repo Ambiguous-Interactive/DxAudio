@@ -400,6 +400,7 @@ const tests = {
             assert.equal(voice.last().isActive, true, "the first block decides");
             worklet.render([voice]);
             assert.equal(voice.last().isActive, document === note);
+            voice.send(["start"]);
             voice.send(["stop", 1]);
             assert.equal(voice.last().isActive, false);
         }

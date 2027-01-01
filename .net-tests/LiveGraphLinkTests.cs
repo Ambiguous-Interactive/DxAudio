@@ -496,6 +496,18 @@ namespace WallstopStudios.DxAudio.Tests
                 voice.Schedule(gain, 200L, 0.7f);
                 voice.Render(BlockFrames);
                 Assert.That(Capture(voice.Producer), Has.Some.EqualTo(("osc", -1, "gain", 0.7f, false)), "The same frame again: the last call stays.");
+
+                long future = voice.Frame + (4 * BlockFrames);
+                voice.Schedule(gain, future, 0.3f);
+                voice.Schedule(gain, voice.Frame, 0.4f);
+                for (int block = 0; block < 8; ++block)
+                {
+                    voice.Render(BlockFrames);
+                }
+
+                voice.Schedule(gain, future - 1L, 0.6f);
+                voice.Render(BlockFrames);
+                Assert.That(Capture(voice.Producer), Has.Some.EqualTo(("osc", -1, "gain", 0.3f, false)), "A later frame has sounded.");
             }
         }
 
