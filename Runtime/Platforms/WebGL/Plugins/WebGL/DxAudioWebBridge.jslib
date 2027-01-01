@@ -6,6 +6,8 @@ var DxAudioWebBridgeLibrary = {
         visibilityInstalled: false,
         gestureInstalled: false,
         isHidden: false,
+        hasRun: false,
+        lastResumeMilliseconds: 0.0,
         visibilityFadeSeconds: 0.05,
 
         // The audio thread can be some milliseconds past currentTime, so a change starts after that.
@@ -18,7 +20,18 @@ var DxAudioWebBridgeLibrary = {
         // While the page is hidden or its clock stands still, each queued chunk would be lost or late.
         isPaused: function () {
             var ctx = DxAudioWebBridge.context;
-            return !ctx || ctx.state !== "running" || DxAudioWebBridge.isHidden || DxAudioWebBridge.readHidden();
+            if (!ctx) {
+                return true;
+            }
+            if (ctx.state === "running") {
+                DxAudioWebBridge.hasRun = true;
+                return DxAudioWebBridge.isHidden || DxAudioWebBridge.readHidden();
+            }
+            // A browser can refuse the resume() after an interruption. Before the first gesture it refuses each one.
+            if (DxAudioWebBridge.hasRun && Date.now() - DxAudioWebBridge.lastResumeMilliseconds >= 250.0) {
+                DxAudioWebBridge.resumeContext();
+            }
+            return true;
         },
 
         ensureContext: function (sampleRate) {
@@ -52,6 +65,7 @@ var DxAudioWebBridgeLibrary = {
             if (!ctx || ctx.state === "running" || ctx.state === "closed" || DxAudioWebBridge.isHidden || DxAudioWebBridge.readHidden()) {
                 return;
             }
+            DxAudioWebBridge.lastResumeMilliseconds = Date.now();
             try {
                 var resumed = ctx.resume();
                 if (resumed && typeof resumed.catch === "function") {
@@ -318,11 +332,9 @@ var DxAudioWebBridgeLibrary = {
         }
         var initialLead = Math.min(stream.leadSeconds * 0.4, 0.03);
         var nextTime = stream.lastEnd;
-        if (!stream.started) {
+        if (!stream.started || stream.lastEnd < now) {
+            stream.underruns += stream.started ? 1 : 0;
             nextTime = DxAudioWebBridge.startQueue(stream, ctx, now, initialLead);
-        } else if (stream.lastEnd < now) {
-            stream.underruns += 1;
-            nextTime = DxAudioWebBridge.onSample(ctx, now + initialLead);
         }
         var source = ctx.createBufferSource();
         source.buffer = buffer;

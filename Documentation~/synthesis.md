@@ -645,9 +645,9 @@ fades back in and goes on. It drops the audio that waited in the queue, up to th
 
 The voice plays through Web Audio, beside Unity's mixer:
 
-- It follows the volume and mute of its `AudioSource`, `AudioListener.volume` and `AudioListener.pause`. A pause
-  makes the voice silent, but its graph goes on.
-- Mixer groups, audio filters and 3D settings have no effect. Use `TrySetVolume` and `TrySetPan`.
+- It follows `AudioListener.volume` and `AudioListener.pause`. A pause makes the voice silent, but its graph goes on.
+- Mixer groups, audio filters and the other `AudioSource` settings, such as 3D sound, have no effect. Use
+  `TrySetVolume` and `TrySetPan`.
 - Keep the render chunk at 1024 frames or less. A parameter change waits for the chunk that plays.
 
 The voice renders on the main thread, so a long frame beyond the render lead (100 ms by default)

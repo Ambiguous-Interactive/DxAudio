@@ -377,6 +377,24 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(LiveAudioSinks.HasFactory, Is.False);
         }
 
+        [Test]
+        public void APausedSinkStopsTheProducer()
+        {
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(48_000, 1, chunkFrames: 512, targetLeadSeconds: 0.100d), Is.True);
+            StubSink sink = new(48_000, 1) { IsPaused = true };
+            RampProducer producer = new(gain: 0.25f);
+
+            Assert.That(pump.Pump(producer, sink), Is.EqualTo(0));
+            Assert.That(pump.TryNotifyParameterChanged(producer, sink), Is.False);
+            Assert.That(producer.RenderStarts, Is.Empty);
+            Assert.That(pump.FlushCount, Is.EqualTo(0));
+
+            sink.IsPaused = false;
+            Assert.That(0 < pump.Pump(producer, sink), Is.True);
+            Assert.That(producer.RenderStarts[0], Is.EqualTo(0L));
+        }
+
         private sealed class DisposableStubSink : ILiveAudioSink, IDisposable
         {
             public bool IsOpen { get; }
@@ -447,8 +465,10 @@ namespace WallstopStudios.DxAudio.Tests
             }
         }
 
-        private sealed class StubSink : ILiveAudioSink
+        private sealed class StubSink : ILiveAudioSink, IPausableLiveAudioSink
         {
+            public bool IsPaused { get; set; }
+
             public bool IsOpen { get; private set; }
 
             public int SampleRate { get; }

@@ -108,6 +108,7 @@ function openBridge({ needsGesture = false, contextRate = SAMPLE_RATE, streamRat
     const nodes = { sources: [], gains: [] };
     let gestureSeen = !needsGesture;
     let created = null;
+    let refusals = 0;
 
     class FakeAudioNode {
         connect(target) {
@@ -134,6 +135,11 @@ function openBridge({ needsGesture = false, contextRate = SAMPLE_RATE, streamRat
             created = this;
         }
         resume() {
+            ++log.resumes;
+            if (refusals > 0) {
+                --refusals;
+                return Promise.reject(new Error("refused"));
+            }
             if (gestureSeen) {
                 this.state = "running";
             }
@@ -161,7 +167,7 @@ function openBridge({ needsGesture = false, contextRate = SAMPLE_RATE, streamRat
 
     const library = {};
     const heap = new Float32Array(CHUNK_FRAMES).fill(0.5);
-    const log = { log() {}, info() {} };
+    const log = { resumes: 0, log() {}, info() {} };
     const sandbox = {
         navigator: { userAgent: "node-probe" },
         document: page,
@@ -217,6 +223,10 @@ function openBridge({ needsGesture = false, contextRate = SAMPLE_RATE, streamRat
             page.hidden = hidden;
             dispatch("visibilitychange");
         },
+        refuse(count) {
+            refusals = count;
+        },
+        resumes: () => log.resumes,
         gesture(name) {
             gestureSeen = true;
             dispatch(name);
@@ -413,6 +423,39 @@ for (const frameRate of [30, 60, 144]) {
     assert.equal(bridge.library.DxAudioWebFlushAfter(bridge.handle, 0.01), queued);
 }
 
+// A phone call stops the clock, and the browser can refuse the first resume() after it.
+for (const state of ["suspended", "interrupted"]) {
+    const bridge = openBridge();
+    bridge.fill();
+    bridge.setHidden(true);
+    bridge.context.state = state;
+    bridge.wait(1.0);
+    bridge.refuse(2);
+    bridge.setHidden(false);
+    for (let frame = 0; frame < 60; ++frame) {
+        bridge.fill();
+        bridge.wait(1.0 / 60.0);
+    }
+    assert.equal(bridge.context.state, "running", `${state}: no second resume()`);
+    assert(bridge.resumes() <= 6, `${state}: ${bridge.resumes()} calls`);
+}
+
+// An underrun inside a fade-in starts a new queue, and that sets each level again.
+{
+    const bridge = openBridge({ leadSeconds: 0.04 });
+    bridge.push();
+    bridge.setHidden(true);
+    bridge.wait(1.0);
+    bridge.setHidden(false);
+    bridge.push();
+    bridge.wait(0.12);
+    bridge.visibility.events = [{ time: 0.0, kind: "set", value: 0.6 }];
+    const before = bridge.nodes.sources.length;
+    bridge.push();
+    assert.equal(bridge.library.DxAudioWebGetUnderrunCount(bridge.handle), 1);
+    assert.equal(bridge.visibility.valueAt(bridge.nodes.sources[before].startTime), 1.0);
+}
+
 // Only a voice that sounded fades in. The first sound of an idle voice keeps its attack.
 for (const stops of [false, true]) {
     const bridge = openBridge();
@@ -433,9 +476,12 @@ for (const stops of [false, true]) {
 // A browser refuses audio before the first gesture, and forgets a resume() from before it. The graph waits for it.
 for (const gesture of ["pointerdown", "pointerup", "mousedown", "touchend", "keydown"]) {
     const bridge = openBridge({ needsGesture: true });
-    assert.equal(bridge.fill(), -1.0);
-    bridge.wait(1.0);
+    for (let frame = 0; frame < 60; ++frame) {
+        assert.equal(bridge.fill(), -1.0);
+        bridge.wait(1.0 / 60.0);
+    }
     assert.equal(bridge.context.state, "suspended");
+    assert(bridge.resumes() <= 2, "a resume() for each frame before the gesture, which Chrome writes to the console");
     bridge.gesture(gesture);
     assert.equal(bridge.context.state, "running", `${gesture} does not start the stream`);
     assert(bridge.fill() >= 0.1);

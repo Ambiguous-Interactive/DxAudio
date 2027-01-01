@@ -142,7 +142,7 @@ namespace WallstopStudios.DxAudio
         private DspLiveParameterChannel _channel;
         private float _volume = 1f;
         private float _pan;
-        private float _unityVolume = 1f;
+        private float _listenerVolume = 1f;
 
         // A failed replacement can be retried without giving it the last successful graph's slots.
         private (object owner, DspLiveParameterChannel channel) _bindings;
@@ -282,7 +282,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Sets the live output gain in [0, 1], smoothed on the audio output stage.</summary>
         public bool TrySetVolume(float volume)
         {
-            if (!AudioMath.IsFinite(volume) || !_pump.TrySetVolume(ActiveSink, AudioMath.Clamp01(volume) * _unityVolume))
+            if (!AudioMath.IsFinite(volume) || !_pump.TrySetVolume(ActiveSink, AudioMath.Clamp01(volume) * _listenerVolume))
             {
                 return false;
             }
@@ -319,6 +319,7 @@ namespace WallstopStudios.DxAudio
                     return false;
                 }
 
+                FollowListener();
                 _ = PumpPrepared(starting: true);
                 if (_resume && IsPrepared)
                 {
@@ -488,7 +489,7 @@ namespace WallstopStudios.DxAudio
 
             if (IsPlaying)
             {
-                FollowUnityVolume();
+                FollowListener();
                 _ = Pump();
             }
         }
@@ -599,7 +600,6 @@ namespace WallstopStudios.DxAudio
             Volatile.Write(ref _isPlaying, Playing);
             if (Volatile.Read(ref _platformSink) != null)
             {
-                FollowUnityVolume();
                 return;
             }
 
@@ -1076,35 +1076,31 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        // A platform sink plays beside Unity's mixer, so it gets the volume that Unity applies to a native voice.
-        private void FollowUnityVolume()
+        // A platform sink plays beside Unity's mixer, which would apply the listener's volume and pause.
+        private void FollowListener()
         {
             if (Volatile.Read(ref _platformSink) == null)
             {
                 return;
             }
 
-            float volume = ReadUnityVolume();
-            if (!volume.Equals(_unityVolume) && _pump.TrySetVolume(ActiveSink, _volume * volume))
+            float volume = ReadListenerVolume();
+            if (!volume.Equals(_listenerVolume) && _pump.TrySetVolume(ActiveSink, _volume * volume))
             {
-                _unityVolume = volume;
+                _listenerVolume = volume;
             }
         }
 
-        private float ReadUnityVolume()
+        private float ReadListenerVolume()
         {
             FindAudioSource();
-            if (_audioSource == null)
-            {
-                return AudioListener.pause ? 0f : AudioListener.volume;
-            }
-
-            if (_audioSource.mute || (AudioListener.pause && !_audioSource.ignoreListenerPause))
+            bool found = _audioSource != null;
+            if (AudioListener.pause && !(found && _audioSource.ignoreListenerPause))
             {
                 return 0f;
             }
 
-            return _audioSource.ignoreListenerVolume ? _audioSource.volume : _audioSource.volume * AudioListener.volume;
+            return found && _audioSource.ignoreListenerVolume ? 1f : AudioListener.volume;
         }
 
         private void CloseOutput()
@@ -1112,7 +1108,7 @@ namespace WallstopStudios.DxAudio
             ILiveAudioSink platformSink = Volatile.Read(ref _platformSink);
             Volatile.Write(ref _platformSink, null);
             _pausableSink = null;
-            _unityVolume = 1f;
+            _listenerVolume = 1f;
             if (platformSink != null)
             {
                 platformSink.Stop();
@@ -1144,8 +1140,8 @@ namespace WallstopStudios.DxAudio
 
                 Volatile.Write(ref _platformSink, platformSink);
                 _pausableSink = platformSink as IPausableLiveAudioSink;
-                _unityVolume = ReadUnityVolume();
-                _ = _pump.TrySetVolume(platformSink, _volume * _unityVolume);
+                _listenerVolume = ReadListenerVolume();
+                _ = _pump.TrySetVolume(platformSink, _volume * _listenerVolume);
                 _ = _pump.TrySetPan(platformSink, _pan);
             }
             else if (!_sink.TryOpenVoice(_pump.SampleRate, _pump.Channels, _pump.TargetLeadSeconds, _pump.ChunkFrames, preserveOutput))

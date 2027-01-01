@@ -1934,7 +1934,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         [Test]
-        public void LiveVoiceOnAPlatformSinkFollowsTheVolumeThatUnityAppliesToANativeVoice()
+        public void LiveVoiceOnAPlatformSinkFollowsTheAudioListener()
         {
             using MadeObjects made = new();
             FakePlatformSink sink = null;
@@ -1961,14 +1961,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
                 AudioListener.volume = 0.25f;
                 Assert.That(voice.StartLive(), Is.True);
-                Assert.That(sink.Volume, Is.EqualTo(0.2f).Within(1e-5f), "start");
+                Assert.That(sink.VolumeAtFirstPush, Is.EqualTo(0.2f).Within(1e-5f), "start");
 
-                AssertFollows(0.1f, "source volume", () => source.volume = 0.5f);
-                AssertFollows(0.4f, "a source that ignores the listener", () => source.ignoreListenerVolume = true);
-                AssertFollows(0f, "mute", () => source.mute = true);
-                AssertFollows(0.4f, "no mute", () => source.mute = false);
+                AssertFollows(0.4f, "listener volume", () => AudioListener.volume = 0.5f);
                 AssertFollows(0f, "pause", () => AudioListener.pause = true);
                 AssertFollows(0.4f, "a source that ignores the pause", () => source.ignoreListenerPause = true);
+                AssertFollows(0.8f, "a source that ignores the volume", () => source.ignoreListenerVolume = true);
 
                 void AssertFollows(float expected, string label, Action change)
                 {
@@ -2248,6 +2246,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             public bool IsPaused { get; private set; }
             public bool Disposed { get; private set; }
             public float Volume { get; private set; } = 1f;
+            public float VolumeAtFirstPush { get; private set; } = -1f;
             public float Pan { get; private set; }
             public int PushCount { get; private set; }
             public double LastFlushKeepSeconds { get; private set; }
@@ -2282,6 +2281,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
 
                 LastChunkPeak = peak;
+                VolumeAtFirstPush = PushCount == 0 ? Volume : VolumeAtFirstPush;
                 ++PushCount;
                 bufferedSeconds = BufferedSeconds;
                 return true;
