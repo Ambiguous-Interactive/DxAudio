@@ -50,6 +50,8 @@ if TYPE_CHECKING:
 
 SHIM_SCRIPT_TAG = '<script src="shim.js"></script>'
 SHIM_NAME = "webgl_shim.js"
+BRIDGE_RENDER_NAME = "webgl_bridge_render.js"
+BRIDGE_SOURCE = Path("Runtime/Platforms/WebGL/Plugins/WebGL/DxAudioWebBridge.jslib")
 SMOKE_MARKER = "dxaudio-web-smoke"
 REPORT_EXPRESSION = "JSON.stringify(window.__audioReport)"
 DONE_PROBE_EXPRESSION = (
@@ -99,7 +101,8 @@ LIVE_MAX_PARAM_LATENCY_MS = 33.4
 LIVE_MAX_P95_CPU_MS = 4.0
 LIVE_PARAM_STEP_RATIO = 1.5
 VISIBILITY_MAX_RESUME_MS = 200.0
-VISIBILITY_MAX_CLICK_DBFS = -40.0
+BRIDGE_MAX_CLICK_DBFS = -40.0
+BRIDGE_MAX_HIDDEN_RMS = 0.001
 VISIBILITY_READY_PROBE_EXPRESSION = (
     "(() => { const r = window.__audioReport; const v = r && r.visibility; "
     "return Boolean(v && v.ready === true && v.triggered !== true); })()"
@@ -322,7 +325,7 @@ def _live_timing(live: Mapping[str, object]) -> tuple[int, float | None]:
     return underruns, max(shim, bridge)
 
 
-def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
+def evaluate_live_report(live: Mapping[str, object], minimum_seconds: float = 0.0) -> list[Finding]:
     """Judge the live-control metrics against the gap, lead, latency, and CPU budgets."""
     findings: list[Finding] = []
     option = str(live.get("option") or "?")
@@ -333,6 +336,14 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
             _fail(
                 "LiveAudioSinks.HasFactory was not true in WebGL; WebLiveAudioSink did not "
                 "auto-register on startup"
+            )
+        )
+    duration = _optional_finite_float(live.get("durationSeconds"))
+    if minimum_seconds > 0.0 and (duration is None or duration < minimum_seconds):
+        findings.append(
+            _fail(
+                f"the WebGL live stream ran for {duration if duration is not None else -1.0:.1f} s; "
+                f"this drive asked for {minimum_seconds:.1f} s"
             )
         )
     started = _coerce_int(live.get("started"))
@@ -414,7 +425,8 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
     ):
         findings.append(
             _note(
-                f"WebGL live control (option {option}) passed: {started} active chunk(s), "
+                f"WebGL live control (option {option}) passed: "
+                f"{duration if duration is not None else 0.0:.1f} s, {started} active chunk(s), "
                 f"0 underruns, 0 gaps, max lead {max_lead_ms:.1f} ms, "
                 f"param latency {param_latency_ms:.2f} ms (RMS {pre_rms:.4f} -> {post_rms:.4f}), "
                 f"p95 CPU {p95_cpu_ms:.2f} ms"
@@ -424,7 +436,7 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
 
 
 def evaluate_visibility_report(visibility: Mapping[str, object]) -> list[Finding]:
-    """Judge the WebGL tab hide/show fade, stale-audio, resume latency, and click checks."""
+    """Judge the player's stale audio, hidden pushes, resume latency and level after a hide."""
     findings: list[Finding] = []
     if visibility.get("ok") is not True:
         findings.append(_fail("the WebGL live visibility phase did not report ok:true"))
@@ -467,61 +479,67 @@ def evaluate_visibility_report(visibility: Mapping[str, object]) -> list[Finding
                 f"(RMS {post_rms if post_rms is not None else -1.0:.4f} under {SILENT_RMS})"
             )
         )
-    if "preHideRms" in visibility:
-        pre_rms = _optional_finite_float(visibility.get("preHideRms"))
-        if pre_rms is None or pre_rms < SILENT_RMS:
-            findings.append(
-                _fail(
-                    "the WebGL live voice measured silent just before tab hide "
-                    f"(RMS {pre_rms if pre_rms is not None else -1.0:.4f} under {SILENT_RMS})"
-                )
-            )
-    if "postHideRms" in visibility:
-        post_hide_rms = _optional_finite_float(visibility.get("postHideRms"))
-        if post_hide_rms is None or post_hide_rms > 0.001:
-            findings.append(
-                _fail(
-                    "the WebGL live voice did not fade to silence after tab hide "
-                    f"(post-hide RMS {post_hide_rms if post_hide_rms is not None else 1.0:.4f} "
-                    "above 0.001)"
-                )
-            )
-    hide_click = _optional_finite_float(visibility.get("hideClickDbfs"))
-    show_click = _optional_finite_float(visibility.get("showClickDbfs"))
-    if hide_click is None or hide_click > VISIBILITY_MAX_CLICK_DBFS:
-        findings.append(
-            _fail(
-                "the WebGL tab hide fade clicked at "
-                f"{hide_click if hide_click is not None else 0.0:.2f} dBFS "
-                f"(limit {VISIBILITY_MAX_CLICK_DBFS:.0f} dBFS)"
-            )
-        )
-    if show_click is None or show_click > VISIBILITY_MAX_CLICK_DBFS:
-        findings.append(
-            _fail(
-                "the WebGL tab show fade-in clicked at "
-                f"{show_click if show_click is not None else 0.0:.2f} dBFS "
-                f"(limit {VISIBILITY_MAX_CLICK_DBFS:.0f} dBFS)"
-            )
-        )
     underruns_delta = _coerce_int(visibility.get("underrunsDelta"))
     if underruns_delta > 0:
         findings.append(
             _fail(f"the WebGL tab hide/show transition recorded {underruns_delta} underrun(s)")
         )
-    if (
-        not findings
-        and resume_ms is not None
-        and post_rms is not None
-        and hide_click is not None
-        and show_click is not None
-    ):
+    if not findings and resume_ms is not None and post_rms is not None:
         findings.append(
             _note(
                 "WebGL tab hide/show passed: 0 pre-hide sources after show, 0 hidden pushes, "
-                f"0 underruns, resume {resume_ms:.1f} ms (RMS {post_rms:.4f}), "
-                f"clicks hide {hide_click:.1f} dBFS / show {show_click:.1f} dBFS "
+                f"0 underruns, resume {resume_ms:.1f} ms (RMS {post_rms:.4f}) "
                 f"(mode {visibility.get('mode') or 'unknown'})"
+            )
+        )
+    return findings
+
+
+def evaluate_bridge_render(cases: object) -> list[Finding]:
+    """Judge the bridge's own output, which the browser rendered sample by sample."""
+    findings: list[Finding] = []
+    loudest = -120.0
+    count = 0
+    for entry in _as_list(cases) or []:
+        case = _as_mapping(entry) or {}
+        name = str(case.get("name") or "?")
+        underruns = _coerce_int(case.get("underruns"))
+        if underruns > 0:
+            findings.append(_fail(f"the rendered bridge ({name}) had {underruns} underrun(s)"))
+        silenced = 0
+        for raw in _as_list(case.get("events")) or []:
+            event = _as_mapping(raw) or {}
+            label = f"{event.get('name') or '?'} at {_coerce_float(event.get('time')):.2f} s"
+            step = _optional_finite_float(event.get("stepDbfs"))
+            count += 1
+            if step is None or step > BRIDGE_MAX_CLICK_DBFS:
+                findings.append(
+                    _fail(
+                        f"the rendered bridge ({name}) clicked after {label}: "
+                        f"{step if step is not None else 0.0:.1f} dBFS "
+                        f"(limit {BRIDGE_MAX_CLICK_DBFS:.0f} dBFS)"
+                    )
+                )
+            else:
+                loudest = max(loudest, step)
+            hidden = _optional_finite_float(event.get("hiddenRms"))
+            if hidden is not None:
+                silenced += 1
+                if hidden > BRIDGE_MAX_HIDDEN_RMS:
+                    findings.append(
+                        _fail(f"the rendered bridge ({name}) still played after {label}")
+                    )
+        if silenced == 0:
+            findings.append(_fail(f"the rendered bridge ({name}) measured no silence after a hide"))
+        if _coerce_float(case.get("playingRms")) < SILENT_RMS:
+            findings.append(_fail(f"the rendered bridge ({name}) ended silent"))
+    if count == 0:
+        findings.append(_fail("the browser did not render the Web Audio bridge"))
+    if not findings:
+        findings.append(
+            _note(
+                f"the rendered bridge passed: loudest step {loudest:.1f} dBFS after "
+                f"{count} level, hide and show event(s)"
             )
         )
     return findings
@@ -665,7 +683,7 @@ def compare_drum_buffers(report: dict[str, object], build: Path) -> list[Finding
 
 
 def evaluate_report(
-    report: Mapping[str, object], *, require_visibility: bool = True
+    report: Mapping[str, object], *, require_visibility: bool = True, live_seconds: float = 0.0
 ) -> list[Finding]:
     """Judge one shim report against the lane's contract and record the red finding."""
     findings: list[Finding] = []
@@ -786,7 +804,7 @@ def evaluate_report(
                 _fail("the WebGL smoke player never entered the live-control phase (live is null)")
             )
         else:
-            findings.extend(evaluate_live_report(live))
+            findings.extend(evaluate_live_report(live, live_seconds))
     if "visibility" in report:
         visibility = _as_mapping(report.get("visibility"))
         if visibility is None:
@@ -1024,12 +1042,12 @@ class CdpConnection:
             result = _as_mapping(payload.get("result"))
             return result if result is not None else {}
 
-    def evaluate(self, expression: str) -> object:
+    def evaluate(self, expression: str, *, await_promise: bool = False) -> object:
         result = self.call(
             "Runtime.evaluate",
             expression=expression,
             returnByValue=True,
-            awaitPromise=False,
+            awaitPromise=await_promise,
         )
         if "exceptionDetails" in result:
             raise DriveFailure(f"the page evaluation failed: {result['exceptionDetails']!s}")
@@ -1208,6 +1226,23 @@ def _read_report(connection: CdpConnection) -> tuple[dict[str, object], str]:
     if report is None:
         return {}, "the shim report is not a JSON object"
     return report, ""
+
+
+def _render_bridge(connection: CdpConnection) -> object:
+    """Render the Web Audio bridge in this browser, in an empty page without the shim."""
+    script = Path(__file__).resolve().with_name(BRIDGE_RENDER_NAME)
+    source = (script.parents[2] / BRIDGE_SOURCE).read_text(encoding="utf-8")
+    try:
+        connection.call("Page.navigate", url="about:blank")
+        if not _wait_for_document_ready(connection, 10.0):
+            return None
+        connection.evaluate(script.read_text(encoding="utf-8"))
+        return connection.evaluate(
+            f"window.__renderBridge({json.dumps(source)})", await_promise=True
+        )
+    except DriveFailure as error:
+        print(f"WebGL drive: the bridge render failed ({error}).", flush=True)
+        return None
 
 
 def _stall_summary(report: Mapping[str, object]) -> str:
@@ -1437,6 +1472,7 @@ def run_drive(options: DriveOptions) -> int:
         report, stall = _poll_for_report(
             connection, browser_process, options.timeout_seconds, options.hide_seconds, page_prefix
         )
+        bridge_render = _render_bridge(connection) if report else None
     finally:
         if connection is not None:
             connection.close()
@@ -1444,6 +1480,7 @@ def run_drive(options: DriveOptions) -> int:
         server.stop()
     drum_findings = compare_drum_buffers(report, options.build_dir)
     if report:
+        report["bridgeRender"] = bridge_render
         report_path.write_text(
             json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
@@ -1457,8 +1494,14 @@ def run_drive(options: DriveOptions) -> int:
             flush=True,
         )
     _print_measurement(report)
-    findings = evaluate_report(report, require_visibility=options.hide_seconds > 0.0)
+    findings = evaluate_report(
+        report,
+        require_visibility=options.hide_seconds > 0.0,
+        live_seconds=options.live_seconds,
+    )
     findings.extend(drum_findings)
+    if report:
+        findings.extend(evaluate_bridge_render(bridge_render))
     if stall:
         findings.insert(0, _fail(stall))
     failures: list[str] = []
@@ -1529,8 +1572,6 @@ def _print_measurement(report: Mapping[str, object]) -> None:
             f"pre-hide after show {_coerce_int(visibility.get('preHideAudioAfterShow'))}, "
             f"hidden pushes {_coerce_int(visibility.get('pushedWhileHidden'))}, "
             f"resume {_coerce_float(visibility.get('resumeLatencyMs')):.1f} ms, "
-            f"clicks hide {_coerce_float(visibility.get('hideClickDbfs')):.1f} dBFS / "
-            f"show {_coerce_float(visibility.get('showClickDbfs')):.1f} dBFS, "
             f"underruns delta {_coerce_int(visibility.get('underrunsDelta'))}.",
             flush=True,
         )

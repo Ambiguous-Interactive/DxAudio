@@ -35,6 +35,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Keep held continuous loops, player-paused sounds and active `MusicPlayer` decks at their playheads after an audio configuration reset instead of leaving them silent ([#597](https://github.com/Ambiguous-Interactive/DxAudio/issues/597)).
 - Keep a non-looping `MusicTrack` alive when the game pauses its `AudioSource` directly instead of ending it on the next update ([#596](https://github.com/Ambiguous-Interactive/DxAudio/issues/596)).
 - Let modes that leave a `DspResonatorBank` fade smoothly without bow pull or new strikes instead of cutting to zero and clicking ([#587](https://github.com/Ambiguous-Interactive/DxAudio/issues/587)).
+- Start a `WebLiveAudioSink` stream on the first click, touch or key when it opened before one, and change its volume and pan without a click ([#538](https://github.com/Ambiguous-Interactive/DxAudio/issues/538)).
 
 ## [0.9.0] - 2026-12-27
 

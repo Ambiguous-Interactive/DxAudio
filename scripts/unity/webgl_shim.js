@@ -11,15 +11,13 @@
       - live-control metrics during the `live` phase (gaps, overlaps,
         underruns, lead, parameter-change onset latency on the live clock)
       - tab hide/show metrics during the `live-visibility` phase (stale
-        pre-hide audio, hidden pushes, resume latency, and rendered click level
-        from captured PCM and GainNode automation)
+        pre-hide audio, hidden pushes, resume latency and the level after it)
 
     Measured limitation: buffer-source and script-processor levels read the
     PCM Unity hands to Web Audio (Unity mixes voices, including per-voice
     volume, inside its WASM audio engine), not samples captured after the graph.
-    For the Web Audio bridge's GainNode automation, the visibility phase tracks
-    AudioNode connections and GainNode AudioParam schedules to reconstruct the
-    exact output envelope across hide and show transitions.
+    A hypothetical downstream mute this shim cannot see would read as audible.
+    `webgl_bridge_render.js` measures the bridge's output after its level nodes.
 
     It also watches the console for the smoke player's `dxaudio-web-smoke`
     markers, so the driver can read which cues played, phase transitions, live
@@ -132,64 +130,12 @@
                 pushedWhileHidden: 0,
                 preHideAudioAfterShow: 0,
                 resumeLatencyMs: -1.0,
-                preHideRms: 0.0,
-                postHideRms: 0.0,
                 postShowRms: 0.0,
-                hideClickDbfs: 0.0,
-                showClickDbfs: 0.0,
                 underrunsBefore: 0,
                 underrunsAfter: 0,
                 underrunsDelta: 0,
             };
             return report.visibility;
-        }
-
-        function evalParamAt(param, t) {
-            if (!param) {
-                return 1.0;
-            }
-            var events = param.__dxEvents;
-            if (!events || events.length === 0) {
-                return typeof param.__dxInitialValue === "number" ? param.__dxInitialValue : 1.0;
-            }
-            var cur = events[0].v;
-            var curT = events[0].t;
-            for (var index = 1; index < events.length; ++index) {
-                var item = events[index];
-                if (item.t <= t) {
-                    cur = item.v;
-                    curT = item.t;
-                } else {
-                    if (item.kind === "linear" && item.t > curT) {
-                        return cur + (item.v - cur) * ((t - curT) / (item.t - curT));
-                    }
-                    break;
-                }
-            }
-            return cur;
-        }
-
-        function collectGainChain(node) {
-            var gains = [];
-            var visited = [];
-            var queue = [node];
-            while (queue.length > 0) {
-                var current = queue.shift();
-                if (!current || visited.indexOf(current) >= 0) {
-                    continue;
-                }
-                visited.push(current);
-                if (current.__dxIsGain && current.gain) {
-                    gains.push(current.gain);
-                }
-                var targets = current.__dxTargets;
-                if (targets) {
-                    for (var index = 0; index < targets.length; ++index) {
-                        queue.push(targets[index]);
-                    }
-                }
-            }
-            return gains;
         }
 
         function nowWallMs() {
@@ -199,123 +145,13 @@
             return Date.now();
         }
 
-        function sampleAt(samples, itemRate, offsetSeconds) {
-            var pos = offsetSeconds * itemRate;
-            if (pos <= 0.0) {
-                return samples[0];
-            }
-            var last = samples.length - 1;
-            if (pos >= last) {
-                return samples[last];
-            }
-            var idx = Math.floor(pos);
-            var frac = pos - idx;
-            return samples[idx] + (samples[idx + 1] - samples[idx]) * frac;
-        }
-
-        function renderWindow(sources, sampleRate, t0, t1, ignoreDisconnectedAfter) {
-            var f0 = Math.round(t0 * sampleRate);
-            var f1 = Math.round(t1 * sampleRate);
-            if (f1 <= f0) {
-                return new Float32Array(0);
-            }
-            var out = new Float32Array(f1 - f0);
-            for (var sIndex = 0; sIndex < sources.length; ++sIndex) {
-                var item = sources[sIndex];
-                if (!item.samples || item.samples.length === 0) {
-                    continue;
-                }
-                var effectiveStop = item.stopTime;
-                if (typeof item.disconnectedAt === "number" && item.disconnectedAt < effectiveStop) {
-                    if (typeof ignoreDisconnectedAfter !== "number" || item.disconnectedAt <= ignoreDisconnectedAfter) {
-                        effectiveStop = item.disconnectedAt;
-                    }
-                }
-                var itemRate = item.sampleRate > 0 ? item.sampleRate : sampleRate;
-                var itemDuration = item.samples.length / itemRate;
-                var endSeconds = Math.min(item.when + itemDuration, isFinite(effectiveStop) ? effectiveStop : item.when + itemDuration);
-                var sf0 = Math.ceil(item.when * sampleRate - 1e-9);
-                var sfEnd = Math.ceil(endSeconds * sampleRate - 1e-9);
-                var lo = Math.max(f0, sf0);
-                var hi = Math.min(f1, sfEnd);
-                if (hi <= lo) {
-                    continue;
-                }
-                var gains = item.gains || [];
-                var sameRate = itemRate === sampleRate;
-                for (var frame = lo; frame < hi; ++frame) {
-                    var time = frame / sampleRate;
-                    var sample = sameRate ? item.samples[Math.min(item.samples.length - 1, Math.max(0, frame - sf0))] : sampleAt(item.samples, itemRate, time - item.when);
-                    var gain = 1.0;
-                    for (var gIndex = 0; gIndex < gains.length; ++gIndex) {
-                        gain *= evalParamAt(gains[gIndex], time);
-                    }
-                    out[frame - f0] += sample * gain;
-                }
-            }
-            return out;
-        }
-
-        function sliceRangeRms(samples, startIndex, endIndex) {
-            var lo = Math.max(0, startIndex);
-            var hi = Math.min(samples.length, endIndex);
-            if (hi <= lo) {
-                return 0.0;
-            }
-            var total = 0.0;
-            for (var index = lo; index < hi; ++index) {
-                var s = samples[index];
-                total += s * s;
-            }
-            return Math.sqrt(total / (hi - lo));
-        }
-
-        function measureHideMetrics(vis, sampleRate) {
-            var hideT = vis.hideContextTime;
-            var preStart = Math.max(0.0, hideT - 0.004);
-            var hideWindow = renderWindow(visSources, sampleRate, preStart, hideT + 0.070, hideT + 0.070);
-            var preFrames = Math.round((hideT - preStart) * sampleRate);
-            var tailStart = Math.round((hideT + 0.055 - preStart) * sampleRate);
-            vis.preHideRms = sliceRangeRms(hideWindow, 0, preFrames);
-            vis.postHideRms = sliceRangeRms(hideWindow, tailStart, hideWindow.length);
-            var click = measureClickDbfs(hideWindow);
-            vis.hideClickDbfs = vis.__hasHideClick ? Math.max(vis.hideClickDbfs, click) : click;
-            vis.__hasHideClick = true;
-            vis.__hideMeasured = true;
-        }
-
-        function measureClickDbfs(samples) {
-            if (!samples || samples.length < 3) {
-                return -120.0;
-            }
-            var maxSecondDiff = 0.0;
-            for (var index = 2; index < samples.length; ++index) {
-                var diff = Math.abs(samples[index] - 2.0 * samples[index - 1] + samples[index - 2]);
-                if (diff > maxSecondDiff) {
-                    maxSecondDiff = diff;
-                }
-            }
-            return 20.0 * Math.log10(Math.max(maxSecondDiff, 1e-6));
-        }
-
-        function streamSampleRate() {
-            for (var index = visSources.length - 1; index >= 0; --index) {
-                if (visSources[index].sampleRate > 0) {
-                    return visSources[index].sampleRate;
-                }
-            }
-            return liveContext && liveContext.sampleRate > 0 ? liveContext.sampleRate : 48000;
-        }
-
         function finalizeVisibilityReport() {
             var vis = report.visibility;
             if (!vis) {
                 return;
             }
             vis.underrunsDelta = Math.max(0, vis.underrunsAfter - vis.underrunsBefore);
-            var hideT = vis.hideContextTime;
             var showT = vis.showContextTime;
-            var sampleRate = streamSampleRate();
             var preAfterShow = 0;
             var firstPost = null;
             var postPeakRms = 0.0;
@@ -346,19 +182,7 @@
                 }
                 vis.resumeLatencyMs = Math.max(ctxLatencyMs, wallLatencyMs);
             }
-            if (hideT >= 0.0 && !vis.__hideMeasured) {
-                measureHideMetrics(vis, sampleRate);
-            }
-            if (showT >= 0.0 && firstPost !== null) {
-                var showWindow = renderWindow(visSources, sampleRate, showT, firstPost.when + 0.080, null);
-                var tailStart = Math.round((firstPost.when + 0.055 - showT) * sampleRate);
-                vis.postShowRms = sliceRangeRms(showWindow, tailStart, showWindow.length);
-                vis.showClickDbfs = measureClickDbfs(showWindow);
-            } else {
-                vis.postShowRms = postPeakRms;
-            }
-            delete vis.__hideMeasured;
-            delete vis.__hasHideClick;
+            vis.postShowRms = postPeakRms;
             delete vis.__showWallMs;
         }
 
@@ -421,11 +245,7 @@
         }
 
         function note(event) {
-            if (
-                (event.phase === "live" || event.phase === "live-visibility") &&
-                (event.kind === "buffer" || event.kind === "start") &&
-                report.events.length >= 512
-            ) {
+            if ((event.phase === "live" || event.phase === "live-visibility") && (event.kind === "buffer" || event.kind === "start") && report.events.length >= 512) {
                 return;
             }
             if (report.events.length >= eventLimit) {
@@ -569,95 +389,16 @@
             live.postChangeRms = postRms;
         }
 
-        function ensureParamEvents(param) {
-            if (!param.__dxEvents) {
-                var initial = typeof param.value === "number" ? param.value : typeof param.__dxInitialValue === "number" ? param.__dxInitialValue : 1.0;
-                param.__dxEvents = [{ t: 0.0, kind: "set", v: initial }];
-            }
-            return param.__dxEvents;
-        }
-
-        var paramProto = window.AudioParam ? AudioParam.prototype : null;
-        if (paramProto) {
-            if (paramProto.setValueAtTime) {
-                var nativeSetValueAtTime = paramProto.setValueAtTime;
-                paramProto.setValueAtTime = function (value, startTime) {
-                    var result = nativeSetValueAtTime.apply(this, arguments);
-                    ensureParamEvents(this).push({ t: Number(startTime), kind: "set", v: Number(value) });
-                    return result;
-                };
-            }
-            if (paramProto.linearRampToValueAtTime) {
-                var nativeLinearRamp = paramProto.linearRampToValueAtTime;
-                paramProto.linearRampToValueAtTime = function (value, endTime) {
-                    var result = nativeLinearRamp.apply(this, arguments);
-                    ensureParamEvents(this).push({ t: Number(endTime), kind: "linear", v: Number(value) });
-                    return result;
-                };
-            }
-            if (paramProto.cancelScheduledValues) {
-                var nativeCancelScheduled = paramProto.cancelScheduledValues;
-                paramProto.cancelScheduledValues = function (cancelTime) {
-                    var result = nativeCancelScheduled.apply(this, arguments);
-                    var cutoff = Number(cancelTime);
-                    var events = ensureParamEvents(this);
-                    this.__dxEvents = events.filter(function (item) {
-                        return item.t < cutoff;
-                    });
-                    return result;
-                };
-            }
-            if (paramProto.cancelAndHoldAtTime) {
-                var nativeCancelAndHold = paramProto.cancelAndHoldAtTime;
-                paramProto.cancelAndHoldAtTime = function (cancelTime) {
-                    var result = nativeCancelAndHold.apply(this, arguments);
-                    var cutoff = Number(cancelTime);
-                    var held = evalParamAt(this, cutoff);
-                    var events = ensureParamEvents(this);
-                    var nextCanceled = null;
-                    for (var idx = 0; idx < events.length; ++idx) {
-                        if (events[idx].t > cutoff) {
-                            nextCanceled = events[idx];
-                            break;
-                        }
-                    }
-                    this.__dxEvents = events.filter(function (item) {
-                        return item.t <= cutoff;
-                    });
-                    var holdKind = nextCanceled && nextCanceled.kind === "linear" ? "linear" : "set";
-                    this.__dxEvents.push({ t: cutoff, kind: holdKind, v: held });
-                    return result;
-                };
-            }
-        }
-
         var audioNodeProto = window.AudioNode ? AudioNode.prototype : null;
-        if (audioNodeProto) {
-            if (audioNodeProto.connect) {
-                var nativeConnect = audioNodeProto.connect;
-                audioNodeProto.connect = function (destination) {
-                    var result = nativeConnect.apply(this, arguments);
-                    if (destination) {
-                        if (!this.__dxTargets) {
-                            this.__dxTargets = [];
-                        }
-                        if (this.__dxTargets.indexOf(destination) < 0) {
-                            this.__dxTargets.push(destination);
-                        }
-                    }
-                    return result;
-                };
-            }
-            if (audioNodeProto.disconnect) {
-                var nativeDisconnect = audioNodeProto.disconnect;
-                audioNodeProto.disconnect = function () {
-                    var result = nativeDisconnect.apply(this, arguments);
-                    if (this.__dxVisEntry && this.context && typeof this.__dxVisEntry.disconnectedAt !== "number") {
-                        this.__dxVisEntry.disconnectedAt = this.context.currentTime;
-                    }
-                    return result;
-                };
-            }
+        if (audioNodeProto && audioNodeProto.disconnect) {
+            var nativeDisconnect = audioNodeProto.disconnect;
+            audioNodeProto.disconnect = function () {
+                var result = nativeDisconnect.apply(this, arguments);
+                if (this.__dxVisEntry && this.context && typeof this.__dxVisEntry.disconnectedAt !== "number") {
+                    this.__dxVisEntry.disconnectedAt = this.context.currentTime;
+                }
+                return result;
+            };
         }
 
         if (window.AudioContext) {
@@ -680,18 +421,6 @@
         }
 
         var base = window.BaseAudioContext ? BaseAudioContext.prototype : null;
-        if (base && base.createGain) {
-            var nativeCreateGain = base.createGain;
-            base.createGain = function () {
-                var gainNode = nativeCreateGain.apply(this, arguments);
-                gainNode.__dxIsGain = true;
-                if (gainNode.gain) {
-                    gainNode.gain.__dxInitialValue = typeof gainNode.gain.value === "number" ? gainNode.gain.value : 1.0;
-                }
-                return gainNode;
-            };
-        }
-
         if (base && base.createBuffer) {
             var nativeCreateBuffer = base.createBuffer;
             base.createBuffer = function () {
@@ -766,11 +495,9 @@
                     if (liveContext === null && context) {
                         liveContext = context;
                     }
-                    var copy = new Float32Array(this.buffer.getChannelData(0));
                     var visItem = {
                         when: scheduled,
                         duration: duration,
-                        sampleRate: this.buffer.sampleRate,
                         rms: rms,
                         stopTime: Infinity,
                         disconnectedAt: null,
@@ -779,8 +506,6 @@
                         postShow: Boolean(report.visibility && report.visibility.showCount > 0),
                         pushWallMs: nowWallMs(),
                         pushCtxNow: now,
-                        samples: copy,
-                        gains: collectGainChain(this),
                     };
                     this.__dxVisEntry = visItem;
                     visSources.push(visItem);
@@ -842,15 +567,11 @@
                     if (vis.hideContextTime < 0.0) {
                         vis.hideContextTime = now;
                     }
-                    vis.__hideMeasured = false;
                     for (var index = 0; index < visSources.length; ++index) {
                         visSources[index].preHide = true;
                         visSources[index].postShow = false;
                     }
                 } else {
-                    if (vis.hideContextTime >= 0.0 && !vis.__hideMeasured) {
-                        measureHideMetrics(vis, streamSampleRate());
-                    }
                     vis.showCount += 1;
                     vis.showContextTime = now;
                     vis.__showWallMs = nowWallMs();

@@ -141,7 +141,6 @@ namespace WallstopStudios.DxAudio
         private ILiveAudioSink _platformSink;
         private ILiveAudioVisibilitySink _visibilitySink;
         private DspLiveParameterChannel _channel;
-        private int _usesPlatformSink;
         private float _volume = 1f;
         private float _pan;
 
@@ -382,13 +381,13 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            // A stop or reopen after the playing check must leave the next note for its own callback.
-            if (Volatile.Read(ref _usesPlatformSink) != 0)
+            if (Volatile.Read(ref _platformSink) != null)
             {
                 Array.Clear(data, 0, length);
                 return;
             }
 
+            // A stop or reopen after the playing check must leave the next note for its own callback.
             int version = _sink.PlaybackVersion;
             if (Volatile.Read(ref _isPlaying) != Playing)
             {
@@ -487,7 +486,7 @@ namespace WallstopStudios.DxAudio
                 _ = Reload();
             }
 
-            if (IsPlaying && (_visibilitySink == null || !_visibilitySink.IsHidden))
+            if (IsPlaying)
             {
                 _ = Pump();
             }
@@ -567,30 +566,21 @@ namespace WallstopStudios.DxAudio
 
         private int PumpCore()
         {
-            if (_visibilitySink != null)
+            // A hidden browser tab takes no audio, and its queue is gone when it shows again.
+            if (_visibilitySink?.IsHidden == true)
             {
-                if (_visibilitySink.IsHidden)
+                return 0;
+            }
+
+            bool newQueue = _visibilitySink?.NeedsResume == true;
+            if (newQueue)
+            {
+                if (!_visibilitySink.TryBeginResume())
                 {
                     return 0;
                 }
 
-                if (_visibilitySink.NeedsResume)
-                {
-                    if (!_visibilitySink.TryBeginResume())
-                    {
-                        return 0;
-                    }
-
-                    _pump.ResetQueue();
-                    _ = _producer.DrainParameters(_channel);
-                    if (Interrupted())
-                    {
-                        return 0;
-                    }
-
-                    _pendingFlush = false;
-                    return _pump.Pump(_producer, ActiveSink);
-                }
+                _pump.ResetQueue();
             }
 
             int applied = _producer.DrainParameters(_channel);
@@ -599,11 +589,7 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
-            if (0 < applied)
-            {
-                _pendingFlush = true;
-            }
-
+            _pendingFlush = !newQueue && (_pendingFlush || 0 < applied);
             if (_pendingFlush)
             {
                 long beforeChunks = _pump.ChunksPushed;
@@ -1098,7 +1084,6 @@ namespace WallstopStudios.DxAudio
 
         private void CloseOutput()
         {
-            Volatile.Write(ref _usesPlatformSink, 0);
             ILiveAudioSink platformSink = Volatile.Read(ref _platformSink);
             Volatile.Write(ref _platformSink, null);
             _visibilitySink = null;
@@ -1133,19 +1118,8 @@ namespace WallstopStudios.DxAudio
 
                 Volatile.Write(ref _platformSink, platformSink);
                 _visibilitySink = platformSink as ILiveAudioVisibilitySink;
-                Volatile.Write(ref _usesPlatformSink, 1);
-                if (preserveOutput)
-                {
-                    if (_volume != 1f)
-                    {
-                        _ = _pump.TrySetVolume(platformSink, _volume);
-                    }
-
-                    if (_pan != 0f)
-                    {
-                        _ = _pump.TrySetPan(platformSink, _pan);
-                    }
-                }
+                _ = _pump.TrySetVolume(platformSink, _volume);
+                _ = _pump.TrySetPan(platformSink, _pan);
             }
             else if (!_sink.TryOpenVoice(_pump.SampleRate, _pump.Channels, _pump.TargetLeadSeconds, _pump.ChunkFrames, preserveOutput))
             {

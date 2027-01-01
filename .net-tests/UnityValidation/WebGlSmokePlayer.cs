@@ -61,57 +61,20 @@ namespace WallstopStudios.DxAudio.Validation
         }
 
 #if UNITY_WEBGL && !UNITY_EDITOR
-        private static double ParseQueryDouble(string url, string key, double fallback, double minimum, double maximum)
+        private static double QuerySeconds(string key, double fallback)
         {
-            if (string.IsNullOrEmpty(url) || string.IsNullOrEmpty(key))
-            {
-                return fallback;
-            }
-
-            int queryStart = url.IndexOf('?');
-            if (queryStart < 0 || url.Length <= queryStart + 1)
-            {
-                return fallback;
-            }
-
-            string query = url.Substring(queryStart + 1);
-            int fragment = query.IndexOf('#');
-            if (0 <= fragment)
-            {
-                query = query.Substring(0, fragment);
-            }
-
+            string url = Application.absoluteURL;
+            int query = url.IndexOf('?');
             string prefix = key + "=";
-            int offset = 0;
-            while (offset < query.Length)
+            foreach (string field in url.Substring(query + 1).Split('&'))
             {
-                int amp = query.IndexOf('&', offset);
-                int length = 0 <= amp ? amp - offset : query.Length - offset;
-                if (prefix.Length < length && string.Compare(query, offset, prefix, 0, prefix.Length, StringComparison.Ordinal) == 0)
+                if (
+                    field.StartsWith(prefix, StringComparison.Ordinal)
+                    && double.TryParse(field.Substring(prefix.Length), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
+                )
                 {
-                    string raw = query.Substring(offset + prefix.Length, length - prefix.Length);
-                    if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) && AudioMath.IsFinite(parsed))
-                    {
-                        if (parsed < minimum)
-                        {
-                            return minimum;
-                        }
-
-                        if (maximum < parsed)
-                        {
-                            return maximum;
-                        }
-
-                        return parsed;
-                    }
+                    return seconds;
                 }
-
-                if (amp < 0)
-                {
-                    break;
-                }
-
-                offset = amp + 1;
             }
 
             return fallback;
@@ -126,7 +89,8 @@ namespace WallstopStudios.DxAudio.Validation
 
             int target = Mathf.Clamp(Mathf.CeilToInt(totalSamples * 0.95f), 1, totalSamples);
             int seen = 0;
-            for (int index = 0; index < buckets.Length; ++index)
+            int count = buckets.Length;
+            for (int index = 0; index < count; ++index)
             {
                 seen += buckets[index];
                 if (target <= seen)
@@ -135,7 +99,7 @@ namespace WallstopStudios.DxAudio.Validation
                 }
             }
 
-            return (buckets.Length - 1) * binWidthMs;
+            return (count - 1) * binWidthMs;
         }
 
         private static string FormatInvariant(double value)
@@ -350,9 +314,8 @@ namespace WallstopStudios.DxAudio.Validation
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
             Debug.Log($"{LogPrefix} {{\"event\":\"phase\",\"name\":\"live\"}}");
-            string url = Application.absoluteURL;
-            double liveSeconds = ParseQueryDouble(url, "liveSeconds", DefaultLiveSeconds, 1.5d, 900.0d);
-            double hideSeconds = ParseQueryDouble(url, "hideSeconds", DefaultHideSeconds, 0.0d, 120.0d);
+            double liveSeconds = QuerySeconds("liveSeconds", DefaultLiveSeconds);
+            double hideSeconds = QuerySeconds("hideSeconds", DefaultHideSeconds);
             bool hasFactory = LiveAudioSinks.HasFactory;
 
             DspPolyBlepOscillatorAsset liveOsc = _ownedObjects.Track(
@@ -411,13 +374,9 @@ namespace WallstopStudios.DxAudio.Validation
                         maxLeadMs = bufferedMs;
                     }
 
-                    double pumpMs = voice.LastPumpMilliseconds;
-                    if (AudioMath.IsFinite(pumpMs) && 0d <= pumpMs)
-                    {
-                        int bucket = AudioMath.TruncateToInt(pumpMs / binWidthMs, 0, cpuHistogram.Length - 1);
-                        ++cpuHistogram[bucket];
-                        ++cpuSampleCount;
-                    }
+                    int bucket = Mathf.Clamp(Mathf.FloorToInt((float)(voice.LastPumpMilliseconds / binWidthMs)), 0, 4095);
+                    ++cpuHistogram[bucket];
+                    ++cpuSampleCount;
 
                     yield return null;
                 }

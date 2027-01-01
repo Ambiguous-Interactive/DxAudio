@@ -58,6 +58,15 @@ and on Unity 6000.5.2f1 WebGL (`maxLeadMs 111.3 ms`, `paramLatencyMs 15.49 ms` /
 **Reopen if:** Unity fixes WebGL `PlayScheduled` jitter and adds zero-allocation clip reuse with sub-frame parameter
 latency.
 
+**Rules for the bridge (#538, measured in Chrome 160):**
+
+- Keep each gain's schedule in the bridge. `AudioParam.value` is late, and `cancelAndHoldAtTime` adds no event when no
+  ramp runs, so the next ramp starts at the last event and the level jumps. That click was -9.6 dBFS at a tab hide.
+- Call `resume()` from a gesture listener. A call from before the first click or key has no later effect, and the pump
+  stops at its lead while the clock stands still.
+- Judge clicks with `scripts/unity/webgl_bridge_render.js`, which renders the bridge in the browser's own engine. A model
+  of Web Audio passed the click above. The drive runs with autoplay allowed, so only the Node test covers gestures.
+
 ### Drum loop parity
 
 The WebGL smoke build copies `Samples~/Synthesis` into the validation project. Serve the build over HTTP and

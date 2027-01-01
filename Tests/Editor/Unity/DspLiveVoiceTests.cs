@@ -1810,7 +1810,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(voice.UnderrunCount, Is.EqualTo(0));
                 Assert.That(voice.PeakPumpMilliseconds, Is.GreaterThanOrEqualTo(0d));
 
-                // Warmed Update + bound parameter updates allocate zero GC events.
+                // Warmed updates and bound parameter writes allocate nothing.
                 int step = 0;
                 Action tick = () =>
                 {
@@ -1829,8 +1829,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                     tick();
                 }
 
-                long allocations = AllocationTests.AllocationEvents(tick, 64);
-                Assert.That(allocations, Is.EqualTo(0L));
+                AllocationCounter.AssertNoAllocations(tick, 64, "An update of a live voice on a platform sink");
 
                 voice.OnDestroy();
                 Assert.That(sink.Disposed, Is.True);

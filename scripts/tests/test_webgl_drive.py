@@ -360,6 +360,9 @@ class EvaluateReportTests(unittest.TestCase):
         assert "fail" in self._findings(_report(live={**base, "p95CpuMs": -1.0}))
         assert "fail" in self._findings(_report(live={**base, "p95CpuMs": None}))
         assert "fail" in self._findings(_report(live={**base, "hasFactory": False}))
+        for duration, severity in ((600.0, "note"), (599.9, "fail"), (None, "fail")):
+            live = webgl_drive.evaluate_live_report({**base, "durationSeconds": duration}, 600.0)
+            assert [finding.severity for finding in live] == [severity], duration
         assert "fail" in self._findings(_report(live=None))
 
     def test_visibility_report_passes_and_fails_closed_on_each_violation(self) -> None:
@@ -371,11 +374,7 @@ class EvaluateReportTests(unittest.TestCase):
             "preHideAudioAfterShow": 0,
             "pushedWhileHidden": 0,
             "resumeLatencyMs": 42.5,
-            "preHideRms": 0.35,
-            "postHideRms": 0.0,
             "postShowRms": 0.45,
-            "hideClickDbfs": -55.0,
-            "showClickDbfs": -55.6,
             "underrunsDelta": 0,
         }
         assert "fail" not in self._findings(_report(visibility=base))
@@ -395,12 +394,43 @@ class EvaluateReportTests(unittest.TestCase):
         assert "fail" in self._findings(_report(visibility={**base, "resumeLatencyMs": 250.0}))
         assert "fail" in self._findings(_report(visibility={**base, "resumeLatencyMs": -1.0}))
         assert "fail" in self._findings(_report(visibility={**base, "resumeLatencyMs": None}))
-        assert "fail" in self._findings(_report(visibility={**base, "preHideRms": 0.0}))
-        assert "fail" in self._findings(_report(visibility={**base, "postHideRms": 0.15}))
         assert "fail" in self._findings(_report(visibility={**base, "postShowRms": 0.001}))
-        assert "fail" in self._findings(_report(visibility={**base, "hideClickDbfs": -25.0}))
-        assert "fail" in self._findings(_report(visibility={**base, "showClickDbfs": -30.0}))
         assert "fail" in self._findings(_report(visibility={**base, "underrunsDelta": 1}))
+
+    def test_bridge_render_passes_and_fails_closed_on_each_violation(self) -> None:
+        def case(**changes: object) -> dict[str, object]:
+            hide: dict[str, object] = {
+                "name": "hide",
+                "time": 1.1,
+                "stepDbfs": changes.pop("stepDbfs", -54.8),
+                "hiddenRms": changes.pop("hiddenRms", 0.0),
+            }
+            base: dict[str, object] = {
+                "name": "48 kHz",
+                "underruns": 0,
+                "playingRms": 0.25,
+                "events": [hide],
+            }
+            return {**base, **changes}
+
+        def severities(cases: object) -> list[str]:
+            return [finding.severity for finding in webgl_drive.evaluate_bridge_render(cases)]
+
+        assert severities([case()]) == ["note"]
+        assert severities([case(stepDbfs=-40.0)]) == ["note"]
+        broken_cases: list[dict[str, object]] = [
+            {"stepDbfs": -39.9},
+            {"stepDbfs": None},
+            {"hiddenRms": 0.01},
+            {"hiddenRms": None},
+            {"underruns": 1},
+            {"playingRms": 0.0},
+        ]
+        for broken in broken_cases:
+            assert severities([case(), case(**broken)]) == ["fail"], broken
+        missing_cases: list[object] = [None, [], [{}], [case(events=[])]]
+        for missing in missing_cases:
+            assert "fail" in severities(missing), missing
 
     def test_synthetic_report_passes_when_warm_clip_is_audible_and_capability_is_false(
         self,
@@ -718,6 +748,12 @@ class FakeBrowserDriveTests(unittest.TestCase):
             (self.root / "report" / "webgl-drive-report.json").read_text(encoding="utf-8")
         )
         assert report["done"] is True
+        assert report["bridgeRender"][0]["name"] == "fake"
+
+    def test_a_click_in_the_rendered_bridge_fails(self) -> None:
+        message = _expect_drive_failure(lambda: self._run("bridge-click", 30.0))
+        assert "clicked after hide at 1.10 s: -9.6 dBFS" in message, message
+        assert "\n" not in message, message
 
     def test_silent_output_fails(self) -> None:
         message = _expect_drive_failure(lambda: self._run("silent", 30.0))
@@ -857,7 +893,7 @@ if control in ("bridge-max", "shim-max", "missing-lead"):
     }
     if control == "missing-lead":
         del report["live"]["reportedLeadMs"]
-if control in ("ok", "bridge-max", "shim-max", "missing-lead"):
+if control in ("ok", "bridge-click", "bridge-max", "shim-max", "missing-lead"):
     pcm = base64.b64encode(struct.pack("<f", 0.25) * 96_000).decode("ascii")
     report["drums"] = {
         key: {"starts": 1, "channels": 1, "rate": 48000, "pcm": pcm}
@@ -974,7 +1010,11 @@ def handle_ws():
         if control == "bad-report" and method == "Input.dispatchMouseEvent":
             send_text(json.dumps({"id": message.get("id"), "error": "private-click-value"}))
             continue
-        if "document.readyState" in expression:
+        if "__renderBridge(" in expression:
+            step = -9.6 if control == "bridge-click" else -54.8
+            hide = {"name": "hide", "time": 1.1, "stepDbfs": step, "hiddenRms": 0.0}
+            value_out = [{"name": "fake", "underruns": 0, "playingRms": 0.25, "events": [hide]}]
+        elif "document.readyState" in expression:
             value_out = "complete"
         elif "JSON.stringify" in expression:
             value_out = None if control == "no-shim" else json.dumps(report)

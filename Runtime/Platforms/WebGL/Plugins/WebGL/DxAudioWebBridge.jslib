@@ -4,8 +4,12 @@ var DxAudioWebBridgeLibrary = {
         nextHandle: 1,
         streams: {},
         visibilityInstalled: false,
+        gestureInstalled: false,
         isHidden: false,
         visibilityFadeSeconds: 0.05,
+
+        // The audio thread can be some milliseconds past currentTime, so a change starts after that.
+        scheduleAheadSeconds: 0.01,
 
         readHidden: function () {
             return typeof document !== "undefined" && Boolean(document.hidden);
@@ -13,14 +17,7 @@ var DxAudioWebBridgeLibrary = {
 
         ensureContext: function (sampleRate) {
             if (DxAudioWebBridge.context && DxAudioWebBridge.context.state !== "closed") {
-                if (DxAudioWebBridge.context.state === "suspended" && !DxAudioWebBridge.isHidden && !DxAudioWebBridge.readHidden()) {
-                    try {
-                        var resumeExisting = DxAudioWebBridge.context.resume();
-                        if (resumeExisting && typeof resumeExisting.catch === "function") {
-                            resumeExisting.catch(function () {});
-                        }
-                    } catch (error) {}
-                }
+                DxAudioWebBridge.resumeContext();
                 return DxAudioWebBridge.context;
             }
             var AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -39,15 +36,35 @@ var DxAudioWebBridgeLibrary = {
             }
             DxAudioWebBridge.context = ctx;
             DxAudioWebBridge.installVisibilityHandler();
-            if (ctx.state === "suspended" && !DxAudioWebBridge.isHidden && !DxAudioWebBridge.readHidden()) {
-                try {
-                    var resumeNew = ctx.resume();
-                    if (resumeNew && typeof resumeNew.catch === "function") {
-                        resumeNew.catch(function () {});
-                    }
-                } catch (error) {}
-            }
+            DxAudioWebBridge.installGestureHandler();
+            DxAudioWebBridge.resumeContext();
             return ctx;
+        },
+
+        resumeContext: function () {
+            var ctx = DxAudioWebBridge.context;
+            if (!ctx || ctx.state === "running" || ctx.state === "closed" || DxAudioWebBridge.isHidden || DxAudioWebBridge.readHidden()) {
+                return;
+            }
+            try {
+                var resumed = ctx.resume();
+                if (resumed && typeof resumed.catch === "function") {
+                    resumed.catch(function () {});
+                }
+            } catch (error) {}
+        },
+
+        // A browser refuses audio until the first click, touch or key, and a resume() from before it does not count later.
+        // The pump stops at its lead while the clock stands still, so no push would ask again.
+        installGestureHandler: function () {
+            if (DxAudioWebBridge.gestureInstalled || typeof window.addEventListener !== "function") {
+                return;
+            }
+            DxAudioWebBridge.gestureInstalled = true;
+            var gestures = ["pointerdown", "pointerup", "mousedown", "touchend", "keydown"];
+            for (var index = 0; index < gestures.length; ++index) {
+                window.addEventListener(gestures[index], DxAudioWebBridge.resumeContext, true);
+            }
         },
 
         installVisibilityHandler: function () {
@@ -74,21 +91,16 @@ var DxAudioWebBridgeLibrary = {
                 for (var showIndex = 0; showIndex < keys.length; ++showIndex) {
                     DxAudioWebBridge.showStream(DxAudioWebBridge.streams[keys[showIndex]], ctx, now);
                 }
-                if (ctx.state === "suspended") {
-                    try {
-                        var resumed = ctx.resume();
-                        if (resumed && typeof resumed.catch === "function") {
-                            resumed.catch(function () {});
-                        }
-                    } catch (error) {}
-                }
+                DxAudioWebBridge.resumeContext();
             });
         },
 
+        // A source that starts between two samples is interpolated, which is rough where chunks join.
+        onSample: function (ctx, time) {
+            return Math.ceil(time * ctx.sampleRate - 1e-6) / ctx.sampleRate;
+        },
+
         stopSources: function (list) {
-            if (!list) {
-                return;
-            }
             for (var index = 0; index < list.length; ++index) {
                 var source = list[index].source;
                 source.onended = null;
@@ -101,85 +113,49 @@ var DxAudioWebBridgeLibrary = {
             }
         },
 
-        hideStream: function (stream, now) {
-            if (!stream) {
-                return;
-            }
-            var visGain = stream.visibilityGainNode.gain;
-            // If an earlier fade-out is still running (sub-50 ms tab flicker), keep its ramp intact,
-            // drop any newly queued future sources, and cancel any fade-in scheduled after fadeOutEndTime.
-            if (stream.fadingSources.length > 0 && now < stream.fadeOutEndTime) {
-                DxAudioWebBridge.stopSources(stream.activeSources);
-                stream.activeSources = [];
-                DxAudioWebBridge.rampParam(visGain, 0.0, now, stream.fadeOutEndTime - now);
-                stream.started = false;
-                stream.lastEnd = 0.0;
-                stream.needsResume = true;
-                stream.pendingFadeIn = true;
-                stream.hiddenWallTime = Date.now();
-                return;
-            }
-            var maxFade = DxAudioWebBridge.visibilityFadeSeconds;
-            var available = stream.started && stream.lastEnd > now ? stream.lastEnd - now : 0.0;
-            var fadeSeconds = available > 0.0 ? Math.min(maxFade, available) : maxFade;
-            var fadeEnd = now + fadeSeconds;
-            var active = stream.activeSources;
-            var hasPlaying = false;
-            for (var index = 0; index < active.length; ++index) {
-                var item = active[index];
-                if (item.startTime >= fadeEnd || item.endTime <= now) {
-                    item.source.onended = null;
-                    try {
-                        item.source.stop();
-                    } catch (error) {}
-                    try {
-                        item.source.disconnect();
-                    } catch (error) {}
-                } else {
-                    hasPlaying = true;
-                    stream.fadingSources.push(item);
-                    try {
-                        item.source.stop(fadeEnd);
-                    } catch (error) {}
-                }
-            }
+        // The next push starts a new queue, and fades in.
+        endQueue: function (stream) {
+            DxAudioWebBridge.stopSources(stream.activeSources);
             stream.activeSources = [];
             stream.started = false;
             stream.lastEnd = 0.0;
             stream.needsResume = true;
             stream.pendingFadeIn = true;
+        },
+
+        hideStream: function (stream, now) {
             stream.hiddenWallTime = Date.now();
-            if (hasPlaying) {
-                DxAudioWebBridge.rampParam(visGain, 0.0, now, fadeSeconds);
+            // A tab that hides again within a fade keeps the end of that fade, because its sources stop there.
+            if (stream.fadingSources.length === 0 || now >= stream.fadeOutEndTime) {
+                var available = stream.started ? stream.lastEnd - now : 0.0;
+                var fadeEnd = now + Math.min(DxAudioWebBridge.visibilityFadeSeconds, Math.max(0.0, available));
+                var queued = [];
+                for (var index = 0; index < stream.activeSources.length; ++index) {
+                    var item = stream.activeSources[index];
+                    if (item.startTime >= fadeEnd || item.endTime <= now) {
+                        queued.push(item);
+                    } else {
+                        stream.fadingSources.push(item);
+                        item.source.stop(fadeEnd);
+                    }
+                }
+                stream.activeSources = queued;
                 stream.fadeOutEndTime = fadeEnd;
-            } else {
-                visGain.cancelScheduledValues(now);
-                visGain.setValueAtTime(0.0, now);
-                stream.fadeOutEndTime = now;
             }
+            DxAudioWebBridge.endQueue(stream);
+            DxAudioWebBridge.rampTo(stream.visibility, 0.0, now, stream.fadeOutEndTime);
         },
 
         showStream: function (stream, ctx, now) {
-            if (!stream) {
-                return;
-            }
-            DxAudioWebBridge.stopSources(stream.activeSources);
-            stream.activeSources = [];
+            DxAudioWebBridge.endQueue(stream);
+            stream.totalFramesQueued = 0;
             var elapsedHiddenMs = Date.now() - stream.hiddenWallTime;
-            var fadeFinished = ctx.state === "suspended" || now >= stream.fadeOutEndTime || elapsedHiddenMs >= DxAudioWebBridge.visibilityFadeSeconds * 1000.0;
-            if (fadeFinished) {
+            if (ctx.state === "suspended" || now >= stream.fadeOutEndTime || elapsedHiddenMs >= DxAudioWebBridge.visibilityFadeSeconds * 1000.0) {
                 DxAudioWebBridge.stopSources(stream.fadingSources);
                 stream.fadingSources = [];
                 stream.fadeOutEndTime = 0.0;
-                var visGain = stream.visibilityGainNode.gain;
-                visGain.cancelScheduledValues(now);
-                visGain.setValueAtTime(0.0, now);
+                DxAudioWebBridge.setLevel(stream.visibility, 0.0, now);
             }
-            stream.started = false;
-            stream.lastEnd = 0.0;
-            stream.totalFramesQueued = 0;
-            stream.needsResume = true;
-            stream.pendingFadeIn = true;
         },
 
         stopStreamInternal: function (stream, resetCursor) {
@@ -198,28 +174,70 @@ var DxAudioWebBridgeLibrary = {
             }
             var ctx = DxAudioWebBridge.context;
             var hidden = DxAudioWebBridge.isHidden || DxAudioWebBridge.readHidden();
-            if (stream.visibilityGainNode && ctx && ctx.state !== "closed") {
-                var visGain = stream.visibilityGainNode.gain;
-                visGain.cancelScheduledValues(ctx.currentTime);
-                visGain.setValueAtTime(hidden ? 0.0 : 1.0, ctx.currentTime);
+            if (ctx && ctx.state !== "closed") {
+                DxAudioWebBridge.setLevel(stream.visibility, hidden ? 0.0 : 1.0, ctx.currentTime);
             }
             stream.needsResume = hidden;
             stream.pendingFadeIn = hidden;
         },
 
-        rampParam: function (param, target, now, durationSeconds) {
-            if (!param) {
+        // A level keeps its own schedule, as points on a line. The browser cannot give it: AudioParam.value is late, and
+        // cancelAndHoldAtTime is not in Firefox and adds no event when no ramp runs. A ramp starts at the event before it,
+        // so without an event at its start the level jumps.
+        createLevel: function (param, value, now) {
+            var level = { param: param, points: [] };
+            DxAudioWebBridge.setLevel(level, value, now);
+            return level;
+        },
+
+        // Only for a stream with no sound, because it jumps.
+        setLevel: function (level, value, now) {
+            level.param.cancelScheduledValues(0.0);
+            level.param.setValueAtTime(value, now);
+            level.points = [{ time: now, value: value }];
+        },
+
+        levelAt: function (level, time) {
+            var points = level.points;
+            for (var index = points.length - 1; index >= 0; --index) {
+                var from = points[index];
+                if (from.time <= time) {
+                    var to = points[index + 1];
+                    return to ? from.value + ((to.value - from.value) * (time - from.time)) / (to.time - from.time) : from.value;
+                }
+            }
+            return points[0].value;
+        },
+
+        rampTo: function (level, target, now, end) {
+            var start = Math.min(now + DxAudioWebBridge.scheduleAheadSeconds, now + (end - now) * 0.5);
+            DxAudioWebBridge.rampBetween(level, target, now, start, end);
+        },
+
+        rampBetween: function (level, target, now, start, end) {
+            var value = DxAudioWebBridge.levelAt(level, start);
+            // Add the start first. It is on the old line, so a block that renders between these calls does not change.
+            level.param.linearRampToValueAtTime(value, start);
+            level.param.cancelScheduledValues(start + 1e-6);
+            level.param.linearRampToValueAtTime(target, end);
+            var kept = [];
+            for (var index = 0; index < level.points.length; ++index) {
+                var next = level.points[index + 1];
+                if (level.points[index].time < start && !(next && next.time <= now)) {
+                    kept.push(level.points[index]);
+                }
+            }
+            kept.push({ time: start, value: value }, { time: end, value: target });
+            level.points = kept;
+        },
+
+        changeLevel: function (stream, level, target, now) {
+            if (stream.activeSources.length === 0 && stream.fadingSources.length === 0) {
+                DxAudioWebBridge.setLevel(level, target, now);
                 return;
             }
-            var duration = durationSeconds > 0.0 ? durationSeconds : 0.005;
-            if (typeof param.cancelAndHoldAtTime === "function") {
-                param.cancelAndHoldAtTime(now);
-            } else {
-                var current = param.value;
-                param.cancelScheduledValues(now);
-                param.setValueAtTime(current, now);
-            }
-            param.linearRampToValueAtTime(target, now + duration);
+            var start = now + DxAudioWebBridge.scheduleAheadSeconds;
+            DxAudioWebBridge.rampBetween(level, target, now, start, start + 0.005);
         },
     },
 
@@ -238,14 +256,12 @@ var DxAudioWebBridgeLibrary = {
             clampedLead = 0.5;
         }
         var hidden = DxAudioWebBridge.isHidden || DxAudioWebBridge.readHidden();
+        var now = ctx.currentTime;
         var gainNode = ctx.createGain();
-        gainNode.gain.value = 1.0;
         var visibilityGainNode = ctx.createGain();
-        visibilityGainNode.gain.value = hidden ? 0.0 : 1.0;
         gainNode.connect(visibilityGainNode);
         var pannerNode = typeof ctx.createStereoPanner === "function" ? ctx.createStereoPanner() : null;
         if (pannerNode) {
-            pannerNode.pan.value = 0.0;
             visibilityGainNode.connect(pannerNode);
             pannerNode.connect(ctx.destination);
         } else {
@@ -259,6 +275,9 @@ var DxAudioWebBridgeLibrary = {
             gainNode: gainNode,
             visibilityGainNode: visibilityGainNode,
             pannerNode: pannerNode,
+            volume: DxAudioWebBridge.createLevel(gainNode.gain, 1.0, now),
+            visibility: DxAudioWebBridge.createLevel(visibilityGainNode.gain, hidden ? 0.0 : 1.0, now),
+            pan: pannerNode ? DxAudioWebBridge.createLevel(pannerNode.pan, 0.0, now) : null,
             started: false,
             lastEnd: 0.0,
             underruns: 0,
@@ -282,14 +301,7 @@ var DxAudioWebBridgeLibrary = {
         if (DxAudioWebBridge.isHidden || DxAudioWebBridge.readHidden()) {
             return -1.0;
         }
-        if (ctx.state === "suspended") {
-            try {
-                var resumed = ctx.resume();
-                if (resumed && typeof resumed.catch === "function") {
-                    resumed.catch(function () {});
-                }
-            } catch (error) {}
-        }
+        DxAudioWebBridge.resumeContext();
         var now = ctx.currentTime;
         var active = stream.activeSources;
         for (var pruneIndex = active.length - 1; pruneIndex >= 0; --pruneIndex) {
@@ -316,25 +328,16 @@ var DxAudioWebBridgeLibrary = {
         var initialLead = Math.min(stream.leadSeconds * 0.4, 0.03);
         var nextTime = 0.0;
         if (!stream.started) {
-            nextTime = now + initialLead;
-            if (stream.fadeOutEndTime > nextTime) {
-                nextTime = stream.fadeOutEndTime;
-            }
+            nextTime = DxAudioWebBridge.onSample(ctx, Math.max(now + initialLead, stream.fadeOutEndTime));
             if (stream.pendingFadeIn) {
                 stream.pendingFadeIn = false;
                 stream.needsResume = false;
-                var visGain = stream.visibilityGainNode.gain;
-                if (now >= stream.fadeOutEndTime) {
-                    visGain.cancelScheduledValues(now);
-                    visGain.setValueAtTime(0.0, now);
-                }
-                visGain.setValueAtTime(0.0, nextTime);
-                visGain.linearRampToValueAtTime(1.0, nextTime + DxAudioWebBridge.visibilityFadeSeconds);
+                DxAudioWebBridge.rampBetween(stream.visibility, 1.0, now, nextTime, nextTime + DxAudioWebBridge.visibilityFadeSeconds);
             }
             stream.started = true;
         } else if (stream.lastEnd < now) {
             stream.underruns += 1;
-            nextTime = now + initialLead;
+            nextTime = DxAudioWebBridge.onSample(ctx, now + initialLead);
         } else {
             nextTime = stream.lastEnd;
         }
@@ -418,14 +421,7 @@ var DxAudioWebBridgeLibrary = {
         }
         var now = ctx.currentTime;
         DxAudioWebBridge.showStream(stream, ctx, now);
-        if (ctx.state === "suspended") {
-            try {
-                var resumed = ctx.resume();
-                if (resumed && typeof resumed.catch === "function") {
-                    resumed.catch(function () {});
-                }
-            } catch (error) {}
-        }
+        DxAudioWebBridge.resumeContext();
         stream.needsResume = false;
         return 1;
     },
@@ -437,18 +433,18 @@ var DxAudioWebBridgeLibrary = {
             return 0;
         }
         var clamped = volume < 0.0 ? 0.0 : volume > 1.0 ? 1.0 : volume;
-        DxAudioWebBridge.rampParam(stream.gainNode.gain, clamped, ctx.currentTime, 0.005);
+        DxAudioWebBridge.changeLevel(stream, stream.volume, clamped, ctx.currentTime);
         return 1;
     },
 
     DxAudioWebSetPan: function (handle, pan) {
         var stream = DxAudioWebBridge.streams[handle];
         var ctx = DxAudioWebBridge.context;
-        if (!stream || !ctx || ctx.state === "closed" || !stream.pannerNode || !(pan === pan)) {
+        if (!stream || !ctx || ctx.state === "closed" || !stream.pan || !(pan === pan)) {
             return 0;
         }
         var clamped = pan < -1.0 ? -1.0 : pan > 1.0 ? 1.0 : pan;
-        DxAudioWebBridge.rampParam(stream.pannerNode.pan, clamped, ctx.currentTime, 0.005);
+        DxAudioWebBridge.changeLevel(stream, stream.pan, clamped, ctx.currentTime);
         return 1;
     },
 

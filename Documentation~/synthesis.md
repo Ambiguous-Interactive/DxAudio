@@ -639,11 +639,14 @@ if (voice.TryPrepare(graph, seed: 17UL) && voice.StartLive())
 }
 ```
 
-When a browser tab hides, the Web Audio bridge fades output out over 50 ms and pauses pumping. When
-the tab becomes visible again, the voice flushes stale audio, refills to the target lead and fades
-back in without clicking.
+A browser allows no sound before the first click, touch or key press. A voice that starts earlier, such
+as one with **Play On Enable**, waits for that input and then plays from its beginning. Your game needs no
+code for it.
 
-Stage 1 renders on the main thread, so a long frame beyond the render lead (100 ms by default)
+When the browser tab hides, the voice fades out over 50 ms and pauses. When the tab shows again, the voice
+fades back in and goes on. It drops the audio that waited in the queue, up to the render lead.
+
+The voice renders on the main thread, so a long frame beyond the render lead (100 ms by default)
 causes an audible gap. Watch `UnderrunCount`, `LastPumpMilliseconds` and `PeakPumpMilliseconds` to
 keep frame cost within budget, or bake long beds at build time.
 

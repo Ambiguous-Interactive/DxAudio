@@ -820,6 +820,7 @@ jobs:
                 Runtime/Core/Dsp/DspLiveParameterChannel.cs \
                 scripts/unity/webgl_drive.py \
                 scripts/unity/webgl_shim.js \
+                scripts/unity/webgl_bridge_render.js \
                 .net-tests/UnityValidation/WebGlSmokePlayer.cs
             )"
             if [ -n "${changed}" ]; then

@@ -428,9 +428,15 @@ namespace WallstopStudios.DxAudio.Tests
                 return false;
             }
 
-            public bool TrySetVolume(float volume) => false;
+            public bool TrySetVolume(float volume)
+            {
+                return false;
+            }
 
-            public bool TrySetPan(float pan) => false;
+            public bool TrySetPan(float pan)
+            {
+                return false;
+            }
 
             public bool TryFlushAfter(double keepSeconds, out long keptEndFrame)
             {

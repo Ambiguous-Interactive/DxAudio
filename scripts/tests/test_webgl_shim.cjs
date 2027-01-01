@@ -53,382 +53,312 @@ assert.equal(capture("tight-baked", 0, "context").starts, 2);
 assert.equal(capture("tight-baked", 0, "finished").starts, 2);
 assert.equal(capture("tight-bridge", 0).starts, 2);
 
-// End-to-end probe of DxAudioWebBridge.jslib + webgl_shim.js on a 30 s hide/show cycle,
-// including a suspended AudioContext where currentTime freezes while hidden.
-function runBridgeVisibilityProbe(suspendWhileHidden) {
-    const bridgePath = path.resolve(__dirname, "../../Runtime/Platforms/WebGL/Plugins/WebGL/DxAudioWebBridge.jslib");
-    const shimPath = path.resolve(__dirname, "../unity/webgl_shim.js");
-    const bridgeSource = fs.readFileSync(bridgePath, "utf8");
-    const shimSource = fs.readFileSync(shimPath, "utf8");
+// The Web Audio bridge with the shim, on a fake context. The fake AudioParam follows the specification: a ramp starts at the
+// event before it, and cancelAndHoldAtTime adds an event only when a ramp runs. Chrome's own output is measured in the drive.
+const SAMPLE_RATE = 48000;
+const CHUNK_FRAMES = 512;
+const FADE_SECONDS = 0.05;
+const bridgeSource = fs.readFileSync(path.resolve(__dirname, "../../Runtime/Platforms/WebGL/Plugins/WebGL/DxAudioWebBridge.jslib"), "utf8");
+const shimSource = fs.readFileSync(path.resolve(__dirname, "../unity/webgl_shim.js"), "utf8");
 
-    const docListeners = {};
-    const doc = {
-        hidden: false,
-        visibilityState: "visible",
-        addEventListener(name, fn) {
-            (docListeners[name] ||= []).push(fn);
-        },
-        dispatch(name) {
-            for (const fn of docListeners[name] || []) fn();
-        },
-    };
-
-    class FakeAudioParam {
-        constructor(v) {
-            this.value = v;
-        }
-        setValueAtTime(v) {
-            this.value = v;
-        }
-        linearRampToValueAtTime(v) {
-            this.value = v;
-        }
-        cancelScheduledValues() {}
-        cancelAndHoldAtTime() {}
+class FakeAudioParam {
+    constructor(value) {
+        this.events = [{ time: 0.0, kind: "set", value }];
     }
+    insert(time, kind, value) {
+        const next = this.events.findIndex((event) => event.time > time);
+        this.events.splice(next < 0 ? this.events.length : next, 0, { time, kind, value });
+    }
+    setValueAtTime(value, time) {
+        this.insert(time, "set", value);
+    }
+    linearRampToValueAtTime(value, time) {
+        this.insert(time, "ramp", value);
+    }
+    cancelScheduledValues(time) {
+        this.events = this.events.filter((event) => event.time < time);
+    }
+    cancelAndHoldAtTime(time) {
+        const held = this.valueAt(time);
+        const next = this.events.find((event) => event.time > time);
+        this.events = this.events.filter((event) => event.time <= time);
+        if (next && next.kind === "ramp") {
+            this.insert(time, "ramp", held);
+        }
+    }
+    valueAt(time) {
+        let from = this.events[0];
+        for (const to of this.events.slice(1)) {
+            if (to.time > time) {
+                return to.kind === "ramp" ? from.value + ((to.value - from.value) * (time - from.time)) / (to.time - from.time) : from.value;
+            }
+            from = to;
+        }
+        return from.value;
+    }
+}
+
+function openBridge({ needsGesture = false, contextRate = SAMPLE_RATE, streamRate = SAMPLE_RATE, leadSeconds = 0.1 } = {}) {
+    const listeners = {};
+    const listen = (name, listener) => (listeners[name] ||= []).push(listener);
+    const dispatch = (name) => (listeners[name] || []).forEach((listener) => listener());
+    const page = { hidden: false, addEventListener: listen };
+    const clock = { milliseconds: 1000 };
+    const nodes = { sources: [], gains: [], pans: [] };
+    let gestureSeen = !needsGesture;
+    let created = null;
 
     class FakeAudioNode {
-        constructor(ctx) {
-            this.context = ctx;
-        }
-        connect(dest) {
-            return dest;
+        connect(target) {
+            return target;
         }
         disconnect() {}
     }
-
-    class FakeGainNode extends FakeAudioNode {
-        constructor(ctx) {
-            super(ctx);
-            this.gain = new FakeAudioParam(1.0);
+    class FakeSource extends FakeAudioNode {
+        start(when) {
+            this.startTime = when;
+            this.endTime = when + this.buffer.duration;
+            nodes.sources.push(this);
+        }
+        stop(when = this.context.currentTime) {
+            this.endTime = Math.min(this.endTime, when);
         }
     }
-
-    class FakePannerNode extends FakeAudioNode {
-        constructor(ctx) {
-            super(ctx);
-            this.pan = new FakeAudioParam(0.0);
-        }
-    }
-
-    class FakeBufferSourceNode extends FakeAudioNode {
-        constructor(ctx) {
-            super(ctx);
-            this.buffer = null;
-            this.onended = null;
-        }
-        start() {}
-        stop() {}
-    }
-
-    class FakeBaseAudioContext {
-        constructor(opts) {
-            this.sampleRate = (opts && opts.sampleRate) || 48000;
+    class FakeContext {
+        constructor() {
+            this.sampleRate = contextRate;
             this.currentTime = 0.0;
-            this.state = "running";
-            this.destination = new FakeAudioNode(this);
+            this.state = gestureSeen ? "running" : "suspended";
+            this.destination = new FakeAudioNode();
+            created = this;
         }
         resume() {
-            this.state = "running";
+            if (gestureSeen) {
+                this.state = "running";
+            }
             return Promise.resolve();
         }
         createGain() {
-            return new FakeGainNode(this);
+            const node = Object.assign(new FakeAudioNode(), { gain: new FakeAudioParam(1.0) });
+            nodes.gains.push(node.gain);
+            return node;
         }
         createStereoPanner() {
-            return new FakePannerNode(this);
+            const node = Object.assign(new FakeAudioNode(), { pan: new FakeAudioParam(0.0) });
+            nodes.pans.push(node.pan);
+            return node;
         }
-        createBuffer(ch, len, sr) {
-            const data = Array.from({ length: ch }, () => new Float32Array(len));
-            return {
-                numberOfChannels: ch,
-                length: len,
-                sampleRate: sr,
-                duration: len / sr,
-                getChannelData(c) {
-                    return data[c];
-                },
-            };
+        createBuffer(channels, length, sampleRate) {
+            const data = Array.from({ length: channels }, () => new Float32Array(length));
+            return { numberOfChannels: channels, length, sampleRate, duration: length / sampleRate, getChannelData: (index) => data[index] };
         }
         createBufferSource() {
-            return new FakeBufferSourceNode(this);
+            return Object.assign(new FakeSource(), { context: this });
         }
     }
 
-    let createdCtx = null;
-    class FakeAudioContext extends FakeBaseAudioContext {
-        constructor(opts) {
-            super(opts);
-            createdCtx = this;
-        }
-    }
-
-    let fakeNowMs = 1000;
-    const FakeDate = { now: () => fakeNowMs };
-    const lib = {};
-    const HEAPF32 = new Float32Array(4096);
-    const consoleStub = { log() {}, info() {} };
+    const library = {};
+    const heap = new Float32Array(CHUNK_FRAMES).fill(0.5);
+    const log = { log() {}, info() {} };
     const sandbox = {
         navigator: { userAgent: "node-probe" },
-        document: doc,
-        console: consoleStub,
-        AudioParam: FakeAudioParam,
+        document: page,
+        console: log,
         AudioNode: FakeAudioNode,
-        BaseAudioContext: FakeBaseAudioContext,
-        AudioContext: FakeAudioContext,
-        AudioBufferSourceNode: FakeBufferSourceNode,
-        addEventListener() {},
-        Float32Array,
-        Uint8Array,
-        DataView,
-        Math,
-        Date: FakeDate,
-        HEAPF32,
-        LibraryManager: { library: lib },
+        BaseAudioContext: FakeContext,
+        AudioContext: FakeContext,
+        AudioBufferSourceNode: FakeSource,
+        addEventListener: listen,
+        Date: { now: () => clock.milliseconds },
+        HEAPF32: heap,
+        LibraryManager: { library },
         autoAddDeps() {},
-        mergeInto(dst, srcObj) {
-            Object.assign(dst, srcObj);
-        },
+        mergeInto: Object.assign,
     };
     sandbox.window = sandbox;
-
     vm.runInNewContext(shimSource, sandbox);
-    vm.runInNewContext(bridgeSource + "\nvar DxAudioWebBridge = LibraryManager.library.$DxAudioWebBridge;", sandbox);
-
-    const sr = 48000;
-    const handle = lib.DxAudioWebCreateStream(sr, 1, 0.1);
+    vm.runInNewContext(`${bridgeSource}\nvar DxAudioWebBridge = LibraryManager.library.$DxAudioWebBridge;`, sandbox);
+    const handle = library.DxAudioWebCreateStream(streamRate, 1, leadSeconds);
     assert(handle > 0);
-    consoleStub.log('dxaudio-web-smoke {"event":"phase","name":"live"}');
-    consoleStub.log('dxaudio-web-smoke {"event":"phase","name":"live-visibility"}');
-    consoleStub.log('dxaudio-web-smoke {"event":"visibility-ready","hideSeconds":30,"underrunsBefore":0}');
-
-    let frameCursor = 0;
-    function pushSineChunk() {
-        for (let i = 0; i < 512; ++i) {
-            HEAPF32[i] = 0.5 * Math.sin((2 * Math.PI * 440 * frameCursor++) / sr);
-        }
-        return lib.DxAudioWebPushInterleaved(handle, 0, 512, 1);
-    }
-
-    for (let c = 0; c < 10; ++c) {
-        assert(pushSineChunk() > 0);
-    }
-
-    // Hide the tab at t = 0.050 s.
-    createdCtx.currentTime = 0.050;
-    doc.hidden = true;
-    doc.visibilityState = "hidden";
-    doc.dispatch("visibilitychange");
-    assert.equal(lib.DxAudioWebIsHidden(handle), 1);
-    assert.equal(lib.DxAudioWebNeedsResume(handle), 1);
-    assert.equal(pushSineChunk(), -1.0);
-
-    if (suspendWhileHidden) {
-        createdCtx.state = "suspended";
-    } else {
-        createdCtx.currentTime = 30.050;
-    }
-    fakeNowMs += 30000;
-
-    // Show the tab 30 s later.
-    doc.hidden = false;
-    doc.visibilityState = "visible";
-    doc.dispatch("visibilitychange");
-    assert.equal(lib.DxAudioWebIsHidden(handle), 0);
-    assert.equal(lib.DxAudioWebNeedsResume(handle), 1);
-    assert.equal(lib.DxAudioWebBeginResume(handle), 1);
-    assert.equal(lib.DxAudioWebNeedsResume(handle), 0);
-    assert.equal(createdCtx.state, "running");
-
-    for (let c = 0; c < 10; ++c) {
-        assert(pushSineChunk() > 0);
-    }
-
-    consoleStub.log('dxaudio-web-smoke {"event":"live-visibility","ok":true,"underrunsAfter":0}');
-    consoleStub.log('dxaudio-web-smoke {"event":"done","voices":0,"held":0}');
-
-    const vis = sandbox.window.__audioReport.visibility;
-    assert.equal(vis.ok, true);
-    assert.equal(vis.hideCount, 1);
-    assert.equal(vis.showCount, 1);
-    assert.equal(vis.pushedWhileHidden, 0);
-    assert.equal(vis.preHideAudioAfterShow, 0);
-    assert(vis.preHideRms >= 0.3, `preHideRms ${vis.preHideRms}`);
-    assert(vis.postHideRms <= 0.001, `postHideRms ${vis.postHideRms}`);
-    assert(vis.resumeLatencyMs >= 0 && vis.resumeLatencyMs <= 200, `resume ${vis.resumeLatencyMs}`);
-    assert(vis.postShowRms >= 0.3, `postShowRms ${vis.postShowRms}`);
-    assert(vis.hideClickDbfs <= -40, `hideClickDbfs ${vis.hideClickDbfs}`);
-    assert(vis.showClickDbfs <= -40, `showClickDbfs ${vis.showClickDbfs}`);
-    assert.equal(vis.underrunsDelta, 0);
-    assert.equal(lib.DxAudioWebGetUnderrunCount(handle), 0);
-    lib.DxAudioWebDestroyStream(handle);
-}
-
-runBridgeVisibilityProbe(false);
-runBridgeVisibilityProbe(true);
-
-// Probe sub-50 ms tab flicker (hide -> show -> [optional push] -> hide) and mismatched buffer/context sample rates.
-function runFlickerAndResampleProbe(pushBetweenFlicker) {
-    const bridgePath = path.resolve(__dirname, "../../Runtime/Platforms/WebGL/Plugins/WebGL/DxAudioWebBridge.jslib");
-    const shimPath = path.resolve(__dirname, "../unity/webgl_shim.js");
-    const bridgeSource = fs.readFileSync(bridgePath, "utf8");
-    const shimSource = fs.readFileSync(shimPath, "utf8");
-    const docListeners = {};
-    const doc = {
-        hidden: false,
-        visibilityState: "visible",
-        addEventListener(name, fn) {
-            (docListeners[name] ||= []).push(fn);
+    return {
+        handle,
+        library,
+        nodes,
+        context: created,
+        report: sandbox.__audioReport,
+        volume: nodes.gains[0],
+        visibility: nodes.gains[1],
+        pan: nodes.pans[0],
+        mark: (event) => log.log(`dxaudio-web-smoke ${JSON.stringify(event)}`),
+        push: () => library.DxAudioWebPushInterleaved(handle, 0, CHUNK_FRAMES, 1),
+        fill() {
+            let buffered = library.DxAudioWebGetBufferedSeconds(handle);
+            while (buffered >= 0.0 && buffered < 0.1) {
+                buffered = this.push();
+            }
+            return buffered;
         },
-        dispatch(name) {
-            for (const fn of docListeners[name] || []) fn();
+        wait(seconds) {
+            clock.milliseconds += seconds * 1000.0;
+            if (created.state === "running") {
+                created.currentTime += seconds;
+            }
+        },
+        setHidden(hidden) {
+            page.hidden = hidden;
+            dispatch("visibilitychange");
+        },
+        gesture(name) {
+            gestureSeen = true;
+            dispatch(name);
         },
     };
-    class FakeAudioParam {
-        constructor(v) {
-            this.value = v;
-        }
-        setValueAtTime(v) {
-            this.value = v;
-        }
-        linearRampToValueAtTime(v) {
-            this.value = v;
-        }
-        cancelScheduledValues() {}
-        cancelAndHoldAtTime() {}
-    }
-    class FakeAudioNode {
-        constructor(ctx) {
-            this.context = ctx;
-        }
-        connect(dest) {
-            return dest;
-        }
-        disconnect() {}
-    }
-    class FakeGainNode extends FakeAudioNode {
-        constructor(ctx) {
-            super(ctx);
-            this.gain = new FakeAudioParam(1.0);
-        }
-    }
-    class FakeBufferSourceNode extends FakeAudioNode {
-        constructor(ctx) {
-            super(ctx);
-            this.buffer = null;
-            this.onended = null;
-        }
-        start() {}
-        stop() {}
-    }
-    let createdCtx = null;
-    class FakeBaseAudioContext {
-        constructor() {
-            // Simulate browser ignoring requested 44100 Hz and running at 48000 Hz.
-            this.sampleRate = 48000;
-            this.currentTime = 0.0;
-            this.state = "running";
-            this.destination = new FakeAudioNode(this);
-        }
-        resume() {
-            this.state = "running";
-            return Promise.resolve();
-        }
-        createGain() {
-            return new FakeGainNode(this);
-        }
-        createBuffer(ch, len, sr) {
-            const data = Array.from({ length: ch }, () => new Float32Array(len));
-            return { numberOfChannels: ch, length: len, sampleRate: sr, duration: len / sr, getChannelData: (c) => data[c] };
-        }
-        createBufferSource() {
-            return new FakeBufferSourceNode(this);
-        }
-    }
-    class FakeAudioContext extends FakeBaseAudioContext {
-        constructor() {
-            super();
-            createdCtx = this;
-        }
-    }
-    let fakeNowMs = 1000;
-    const lib = {};
-    const HEAPF32 = new Float32Array(4096);
-    const consoleStub = { log() {}, info() {} };
-    const sandbox = {
-        navigator: { userAgent: "node-probe" },
-        document: doc,
-        console: consoleStub,
-        AudioParam: FakeAudioParam,
-        AudioNode: FakeAudioNode,
-        BaseAudioContext: FakeBaseAudioContext,
-        AudioContext: FakeAudioContext,
-        AudioBufferSourceNode: FakeBufferSourceNode,
-        addEventListener() {},
-        Float32Array,
-        Uint8Array,
-        DataView,
-        Math,
-        Date: { now: () => fakeNowMs },
-        HEAPF32,
-        LibraryManager: { library: lib },
-        autoAddDeps() {},
-        mergeInto(dst, srcObj) {
-            Object.assign(dst, srcObj);
-        },
-    };
-    sandbox.window = sandbox;
-    vm.runInNewContext(shimSource, sandbox);
-    vm.runInNewContext(bridgeSource + "\nvar DxAudioWebBridge = LibraryManager.library.$DxAudioWebBridge;", sandbox);
-
-    const streamRate = 44100;
-    const handle = lib.DxAudioWebCreateStream(streamRate, 1, 0.1);
-    consoleStub.log('dxaudio-web-smoke {"event":"phase","name":"live-visibility"}');
-    consoleStub.log('dxaudio-web-smoke {"event":"visibility-ready","hideSeconds":1,"underrunsBefore":0}');
-    let cursor = 0;
-    function push() {
-        for (let i = 0; i < 512; ++i) HEAPF32[i] = 0.5 * Math.sin((2 * Math.PI * 440 * cursor++) / streamRate);
-        return lib.DxAudioWebPushInterleaved(handle, 0, 512, 1);
-    }
-    for (let c = 0; c < 10; ++c) assert(push() > 0);
-
-    // Hide #1 at 0.050
-    createdCtx.currentTime = 0.050;
-    doc.hidden = true;
-    doc.dispatch("visibilitychange");
-    // Flicker show #1 at 0.060 (10 ms later, mid-fade)
-    createdCtx.currentTime = 0.060;
-    fakeNowMs += 10;
-    doc.hidden = false;
-    doc.dispatch("visibilitychange");
-    if (pushBetweenFlicker) {
-        assert.equal(lib.DxAudioWebBeginResume(handle), 1);
-        assert(push() > 0);
-    }
-    // Hide #2 at 0.070 (20 ms after hide #1, still mid-fade)
-    createdCtx.currentTime = 0.070;
-    fakeNowMs += 10;
-    doc.hidden = true;
-    doc.dispatch("visibilitychange");
-    // Stay hidden 1 s, then show #2
-    createdCtx.currentTime = 1.070;
-    fakeNowMs += 1000;
-    doc.hidden = false;
-    doc.dispatch("visibilitychange");
-    assert.equal(lib.DxAudioWebBeginResume(handle), 1);
-    for (let c = 0; c < 10; ++c) assert(push() > 0);
-
-    consoleStub.log('dxaudio-web-smoke {"event":"live-visibility","ok":true,"underrunsAfter":0}');
-    consoleStub.log('dxaudio-web-smoke {"event":"done","voices":0,"held":0}');
-    const vis = sandbox.window.__audioReport.visibility;
-    assert(vis.hideClickDbfs <= -40, `flicker hideClickDbfs ${vis.hideClickDbfs}`);
-    assert(vis.showClickDbfs <= -40, `flicker showClickDbfs ${vis.showClickDbfs}`);
-    assert(vis.preHideRms >= 0.3, `flicker preHideRms ${vis.preHideRms}`);
-    assert(vis.postHideRms <= 0.001, `flicker postHideRms ${vis.postHideRms}`);
-    assert(vis.postShowRms >= 0.3, `flicker postShowRms ${vis.postShowRms}`);
-    assert.equal(vis.preHideAudioAfterShow, 0);
-    lib.DxAudioWebDestroyStream(handle);
 }
 
-runFlickerAndResampleProbe(false);
-runFlickerAndResampleProbe(true);
+// Runs a change, and fails when the level leaves the line that a listener already hears.
+function assertNoJump(bridge, param, limit, change, label) {
+    const now = bridge.context.currentTime;
+    let last = param.valueAt(now);
+    change();
+    for (let frame = 0; frame < 0.2 * SAMPLE_RATE; ++frame) {
+        const value = param.valueAt(now + frame / SAMPLE_RATE);
+        assert(Math.abs(value - last) <= limit, `${label}: the level jumps from ${last} to ${value} after ${((frame / SAMPLE_RATE) * 1000).toFixed(2)} ms`);
+        last = value;
+    }
+}
+
+const FADE_STEP = 1.05 / (0.04 * SAMPLE_RATE);
+const LEVEL_STEP = 1.05 / (0.005 * SAMPLE_RATE);
+
+function assertHides(bridge, label) {
+    const now = bridge.context.currentTime;
+    assertNoJump(bridge, bridge.visibility, FADE_STEP, () => bridge.setHidden(true), label);
+    assert(Math.abs(bridge.visibility.valueAt(now + FADE_SECONDS)) < 1e-9, `${label}: not silent after the fade`);
+    for (const source of bridge.nodes.sources) {
+        assert(source.endTime <= now + FADE_SECONDS + 1e-9 || source.startTime >= source.endTime, `${label}: a source plays on`);
+    }
+    assert.equal(bridge.library.DxAudioWebIsHidden(bridge.handle), 1);
+    assert.equal(bridge.library.DxAudioWebNeedsResume(bridge.handle), 1);
+    assert.equal(bridge.push(), -1.0);
+}
+
+function assertShows(bridge, label) {
+    const now = bridge.context.currentTime;
+    const before = bridge.nodes.sources.length;
+    bridge.setHidden(false);
+    assert.equal(bridge.library.DxAudioWebNeedsResume(bridge.handle), 1);
+    assert.equal(bridge.library.DxAudioWebBeginResume(bridge.handle), 1);
+    assert.equal(bridge.library.DxAudioWebNeedsResume(bridge.handle), 0);
+    assert.equal(bridge.context.state, "running");
+    assert(bridge.fill() >= 0.1);
+    const first = bridge.nodes.sources[before];
+    assert(first.startTime - now <= 0.2, `${label}: resumes after ${first.startTime - now} s`);
+    const frame = first.startTime * bridge.context.sampleRate;
+    assert(Math.abs(frame - Math.round(frame)) < 1e-6, `${label}: starts between two samples`);
+    assert(Math.abs(bridge.visibility.valueAt(first.startTime)) < 1e-9, `${label}: starts loud`);
+    assert.equal(bridge.visibility.valueAt(first.startTime + FADE_SECONDS), 1.0);
+    return first;
+}
+
+// A hide of 30 s. A browser can also stop the clock of a hidden page.
+for (const clockStops of [false, true]) {
+    const bridge = openBridge();
+    bridge.mark({ event: "phase", name: "live" });
+    bridge.fill();
+    bridge.mark({ event: "phase", name: "live-visibility" });
+    bridge.mark({ event: "visibility-ready", hideSeconds: 30, underrunsBefore: 0 });
+    for (let cycle = 0; cycle < 2; ++cycle) {
+        // The level's last event is then long ago, where a ramp without an event at its start would begin.
+        for (let frame = 0; frame < 60; ++frame) {
+            bridge.wait(1.0 / 60.0);
+            bridge.fill();
+        }
+        assertHides(bridge, `hide ${cycle}`);
+        if (clockStops) {
+            bridge.context.state = "suspended";
+        }
+        bridge.wait(30.0);
+        const first = assertShows(bridge, `show ${cycle}`);
+        for (const source of bridge.nodes.sources.slice(0, bridge.nodes.sources.indexOf(first))) {
+            assert(source.endTime <= bridge.context.currentTime + 1e-9, "a source from before the hide plays after it");
+        }
+    }
+    bridge.mark({ event: "live-visibility", ok: true, underrunsAfter: 0 });
+    bridge.mark({ event: "done", voices: 0, held: 0 });
+    const visibility = bridge.report.visibility;
+    assert.equal(visibility.ok, true);
+    assert.equal(visibility.hideCount, 2);
+    assert.equal(visibility.showCount, 2);
+    assert.equal(visibility.pushedWhileHidden, 0);
+    assert.equal(visibility.preHideAudioAfterShow, 0);
+    assert(visibility.resumeLatencyMs >= 0 && visibility.resumeLatencyMs <= 200, `resume ${visibility.resumeLatencyMs}`);
+    assert(visibility.postShowRms >= 0.3, `postShowRms ${visibility.postShowRms}`);
+    assert.equal(visibility.underrunsDelta, 0);
+    assert.equal(bridge.library.DxAudioWebGetUnderrunCount(bridge.handle), 0);
+}
+
+// A tab that hides, shows and hides again within one fade, on a context that did not take the stream's rate.
+for (const pushes of [false, true]) {
+    // The first chunk starts 40% of this lead ahead, which is not a whole sample.
+    const bridge = openBridge({ streamRate: 44100, leadSeconds: 0.037 });
+    bridge.fill();
+    bridge.wait(0.05);
+    const end = bridge.context.currentTime + FADE_SECONDS;
+    assertHides(bridge, "first hide");
+    bridge.wait(0.01);
+    assertNoJump(
+        bridge,
+        bridge.visibility,
+        FADE_STEP,
+        () => {
+            bridge.setHidden(false);
+            if (pushes) {
+                assert.equal(bridge.library.DxAudioWebBeginResume(bridge.handle), 1);
+                bridge.fill();
+            }
+        },
+        "flicker show",
+    );
+    bridge.wait(0.01);
+    assertNoJump(bridge, bridge.visibility, FADE_STEP, () => bridge.setHidden(true), "second hide");
+    assert(Math.abs(bridge.visibility.valueAt(end)) < 1e-9);
+    assert(Math.abs(bridge.visibility.valueAt(end + 1.0)) < 1e-9, "the canceled fade-in still runs");
+    bridge.wait(1.0);
+    assertShows(bridge, "flicker end");
+}
+
+// Volume and pan move without a jump while the stream plays, also when a change interrupts the last one.
+{
+    const bridge = openBridge();
+    const setVolume = (value) => () => assert.equal(bridge.library.DxAudioWebSetVolume(bridge.handle, value), 1);
+    const setPan = (value) => () => assert.equal(bridge.library.DxAudioWebSetPan(bridge.handle, value), 1);
+    setVolume(0.5)();
+    assert.equal(bridge.volume.valueAt(0.0), 0.5, "a stream with no sound takes its level at once");
+    for (let second = 0; second < 2; ++second) {
+        for (let frame = 0; frame < 60; ++frame) {
+            bridge.wait(1.0 / 60.0);
+            bridge.fill();
+        }
+        assertNoJump(bridge, bridge.volume, LEVEL_STEP, setVolume(1.0), "volume");
+        bridge.wait(0.012);
+        assertNoJump(bridge, bridge.volume, LEVEL_STEP, setVolume(0.2), "volume during a ramp");
+        assertNoJump(bridge, bridge.volume, LEVEL_STEP, setVolume(0.9), "volume twice in one frame");
+        assertNoJump(bridge, bridge.pan, LEVEL_STEP, setPan(second === 0 ? 0.7 : -0.1), "pan");
+        bridge.wait(0.02);
+        assert(Math.abs(bridge.volume.valueAt(bridge.context.currentTime) - 0.9) < 1e-9);
+        assert(Math.abs(bridge.pan.valueAt(bridge.context.currentTime) - (second === 0 ? 0.7 : -0.1)) < 1e-9);
+    }
+}
+
+// A browser refuses audio before the first gesture, and forgets a resume() from before it.
+for (const gesture of ["pointerdown", "pointerup", "mousedown", "touchend", "keydown"]) {
+    const bridge = openBridge({ needsGesture: true });
+    assert(bridge.fill() >= 0.1);
+    bridge.wait(1.0);
+    assert.equal(bridge.context.state, "suspended");
+    bridge.gesture(gesture);
+    assert.equal(bridge.context.state, "running", `${gesture} does not start the stream`);
+    bridge.wait(0.05);
+    bridge.fill();
+    assert.equal(bridge.library.DxAudioWebGetUnderrunCount(bridge.handle), 0);
+}
