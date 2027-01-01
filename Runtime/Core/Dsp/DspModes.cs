@@ -19,6 +19,8 @@ namespace WallstopStudios.DxAudio
 
         private static readonly float[] GlassRatios = { 1.00f, 2.00f, 2.81f, 3.89f, 4.98f, 6.12f, 7.34f, 8.61f, 9.92f, 11.28f, 12.69f, 14.14f, 15.63f, 17.17f, 18.75f, 20.38f };
 
+        internal int TunedModeCount { get; private set; } = DspResonatorBank.DefaultModeCount;
+
         internal int ModeCount
         {
             get => _modeCount;
@@ -263,6 +265,7 @@ namespace WallstopStudios.DxAudio
 
             // Another thread can set these at any time, so each is read once, for all modes.
             int modeCount = _modeCount;
+            TunedModeCount = modeCount;
             double decaySeconds = _decaySeconds;
             double dampingSpread = _dampingSpread;
             double baseFrequencyHz = _baseFrequencyHz;

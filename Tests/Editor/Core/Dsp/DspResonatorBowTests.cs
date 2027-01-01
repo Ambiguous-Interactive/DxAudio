@@ -554,15 +554,15 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(glidePeak, Is.GreaterThan(0.1d));
 
             float[] low = (float[])signal.Clone();
-            for (int pass = 0; pass < 3; ++pass)
+            for (int pass = 0; pass < 4; ++pass)
             {
                 DspFilter lowPass = new() { Mode = DspFilterMode.LowPass, FrequencyHz = 800f };
                 Assert.That(lowPass.TryPrepare(Rate, low.Length, 1), Is.True);
                 lowPass.Process(low, 0, low.Length, 1);
             }
 
-            // Skip 50 ms at the start of the glide so filter settling from the pre-glide transition does not mask clicks.
-            double sub800Peak = Peak(low, preFrames + (Rate / 20));
+            // The 500 ms warmup has settled the 800 Hz filter, so measure the full glide including mode 7 exiting at 42.4 ms.
+            double sub800Peak = Peak(low, preFrames);
             Assert.That(Decibels(sub800Peak, glidePeak), Is.LessThanOrEqualTo(-60d), $"isBowed={isBowed}, modeCount={modeCount}");
         }
 

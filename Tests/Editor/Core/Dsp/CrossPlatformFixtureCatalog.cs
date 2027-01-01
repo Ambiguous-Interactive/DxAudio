@@ -891,11 +891,16 @@ namespace WallstopStudios.DxAudio.Tests
                 throw new InvalidOperationException($"source.resonator-bank.leaving-mode: {renderError}");
             }
 
-            // Strike at 2 kHz, then jump baseFrequencyHz to 8 kHz so Glass mode 2 (ratio 2.81 -> 22.48 kHz) leaves above 45% Nyquist and fades.
-            renderer.TryScheduleParameter(0L, new("src", "trigger"), 1f);
-            renderer.TryScheduleParameter(120L, new("src", "baseFrequencyHz"), 8_000f);
-            renderer.TryScheduleParameter(240L, new("src", "gate"), 1f);
-            renderer.TryScheduleParameter(420L, new("src", "gate"), 0f);
+            // Strike at 2 kHz, then jump baseFrequencyHz to 8 kHz so Glass mode 2 (ratio 2.81 -> 22.48 kHz) leaves above 45% of the sample rate and fades.
+            if (
+                !renderer.TryScheduleParameter(0L, new("src", "trigger"), 1f)
+                || !renderer.TryScheduleParameter(120L, new("src", "baseFrequencyHz"), 8_000f)
+                || !renderer.TryScheduleParameter(240L, new("src", "gate"), 1f)
+                || !renderer.TryScheduleParameter(420L, new("src", "gate"), 0f)
+            )
+            {
+                throw new InvalidOperationException("Failed to schedule source.resonator-bank.leaving-mode parameters.");
+            }
             return RenderInNonAlignedCalls(renderer, StandardNodeFrames, NodeChannels, NodeCallFrames);
         }
 

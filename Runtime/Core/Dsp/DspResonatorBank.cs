@@ -171,6 +171,7 @@ namespace WallstopStudios.DxAudio
         private readonly double[] _modeX = new double[MaximumModeCount];
         private readonly double[] _modeY = new double[MaximumModeCount];
         private int _activeMask;
+        private int _activeModeCount;
         private bool _hasFadingModes;
 
         // What the bow adds to each mode in a frame, and _modeA and _modeB with that. The bow also makes every mode keep _bowKeep of its level.
@@ -297,7 +298,7 @@ namespace WallstopStudios.DxAudio
                 return;
             }
 
-            int modeCount = _hasFadingModes ? CountModes() : _modes.ModeCount;
+            int modeCount = _hasFadingModes ? CountModes() : _activeModeCount;
             double[] modeA = isBowed ? _bowedA : _modeA;
             double[] modeB = isBowed ? _bowedB : _modeB;
             double[] modeGain = _modeGain;
@@ -474,6 +475,20 @@ namespace WallstopStudios.DxAudio
         {
             Array.Clear(_modeX, 0, MaximumModeCount);
             Array.Clear(_modeY, 0, MaximumModeCount);
+            if (_hasFadingModes)
+            {
+                int activeMask = _activeMask;
+                for (int mode = 0; mode < MaximumModeCount; ++mode)
+                {
+                    if ((activeMask & (1 << mode)) == 0)
+                    {
+                        _modeA[mode] = 0d;
+                        _modeB[mode] = 0d;
+                        _modeEnergyScale[mode] = 0d;
+                    }
+                }
+            }
+
             _excitationTotalFrames = 0;
             _excitationIndex = 0;
             _excitationLpState = 0d;
@@ -498,6 +513,9 @@ namespace WallstopStudios.DxAudio
                 {
                     _modeX[mode] = 0d;
                     _modeY[mode] = 0d;
+                    _modeA[mode] = 0d;
+                    _modeB[mode] = 0d;
+                    _modeEnergyScale[mode] = 0d;
                 }
                 else
                 {
@@ -513,6 +531,7 @@ namespace WallstopStudios.DxAudio
         {
             double weightSum = 0d;
             int activeMask = 0;
+            int activeModeCount = 0;
             bool hasFadingModes = false;
             for (int index = 0; index < MaximumModeCount; ++index)
             {
@@ -531,7 +550,7 @@ namespace WallstopStudios.DxAudio
                         continue;
                     }
 
-                    // A mode that is taken away keeps its pitch and fades out at the last mode's decay, without new strikes or bow.
+                    // A mode that is taken away keeps its pitch and fades at its decay (or the last mode's decay beyond ModeCount), without new strikes or bow.
                     hasFadingModes = true;
                     double fadingDecay = Math.Exp(mode.LogDecay);
                     double fadingA = fadingDecay * Math.Cos(previousTurn);
@@ -550,6 +569,7 @@ namespace WallstopStudios.DxAudio
                 }
 
                 activeMask |= 1 << index;
+                activeModeCount = index + 1;
                 double decayCoeff = Math.Exp(mode.LogDecay);
                 double a = decayCoeff * Math.Cos(mode.Turn);
                 double b = decayCoeff * Math.Sin(mode.Turn);
@@ -571,6 +591,7 @@ namespace WallstopStudios.DxAudio
             }
 
             _activeMask = activeMask;
+            _activeModeCount = activeModeCount;
             _hasFadingModes = hasFadingModes;
             if (0d < weightSum)
             {
@@ -593,7 +614,7 @@ namespace WallstopStudios.DxAudio
             _heldVelocity = velocity;
             _bowKeep = Math.Exp(LogTenth / (SlowestSwellSeconds * Math.Pow(FastestSwell, pressure) * _sampleRate));
             double lowestTurn = DspModes.LowestTurn(_sampleRate);
-            int modeCount = _modes.ModeCount;
+            int modeCount = _modes.TunedModeCount;
             double power = 0d;
             for (int index = 0; index < MaximumModeCount; ++index)
             {
