@@ -336,10 +336,36 @@ const tests = {
         }
     },
 
+    async "applies the changes of one frame in the order of their places"() {
+        const filter = { type: "effect.filter", properties: { mode: "LowPass", frequencyHz: 8000 } };
+        const tone = { name: "tone", type: "source.oscillator", properties: { waveform: "Sine", frequencyHz: 4000, gain: 0.5 } };
+        const rack = { ...TONE, outputNode: "rack", nodes: [tone, { name: "rack", type: "chain", effects: [filter, filter] }], edges: [{ from: "tone", to: "rack" }] };
+        for (const isBound of [true, false]) {
+            const page = openPage();
+            const handle = await page.ready(rack);
+            page.addParameter(handle, "rack", "frequencyHz");
+            page.addParameter(handle, "rack", "0.frequencyHz");
+            if (isBound) {
+                page.library.DxAudioWebBindGraph(handle, 0);
+                page.library.DxAudioWebBindGraph(handle, 1);
+            }
+            page.library.DxAudioWebStartGraph(handle);
+            page.library.DxAudioWebPostGraph(handle, 1, 60);
+            await page.step(20);
+            page.library.DxAudioWebPostGraph(handle, 0, 8000);
+            page.library.DxAudioWebPostGraph(handle, 1, 60);
+            await page.step(200);
+            const level = peak((await page.step(20)).slice(-1000));
+            assert.equal(level < 0.01, isBound, `places ${isBound}: ${level}`);
+        }
+    },
+
     async "counts a scheduled start as active until its frame plays"() {
         const page = openPage();
         const handle = await page.ready({ ...TONE, nodes: [{ name: "tone", type: "source.envelope" }, TONE.nodes[1]] });
+        assert.equal(page.isActive(handle), false);
         page.library.DxAudioWebStartGraph(handle);
+        assert.equal(page.isActive(handle), true, "a start can begin a note of the graph");
         await page.step(4);
         assert.equal(page.isActive(handle), false);
         page.library.DxAudioWebExpectGraphStart(handle, 2000);

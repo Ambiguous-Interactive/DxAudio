@@ -600,6 +600,59 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void ANewGraphForgetsTheScheduledStartsOfTheOldOne()
+        {
+            (DspLiveGraphProducer first, DspGraph firstGraph) = Prepare(CreateTone());
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(new HostedSink { GraphState = LiveGraphState.Ready }, firstGraph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            Assert.That(link.TrySchedule(first, 100L, new("env", "gate"), 1f), Is.True);
+
+            (DspLiveGraphProducer second, DspGraph secondGraph) = Prepare(CreateTone());
+            HostedSink sink = new() { GraphState = LiveGraphState.Ready };
+            Assert.That(link.TryOpen(sink, secondGraph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            link.Start(second);
+
+            Assert.That(sink.Calls, Is.EqualTo(new[] { "start" }));
+        }
+
+        [Test]
+        public void AGateThatOpensBeforeTheStartCountsAsActive()
+        {
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
+            DspLiveParameterChannel channel = new(Capacity);
+            SilentSink sink = new() { HasActiveSources = false };
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            Assert.That(link.HasActiveSources(copy, channel), Is.False);
+
+            Assert.That(channel.TryWrite(new("env", "gate"), 1f), Is.True);
+            link.Pump(copy, channel);
+
+            Assert.That(link.HasActiveSources(copy, channel), Is.True, "The platform has the change, and no answer came yet.");
+        }
+
+        [Test]
+        public void AnExpectedStartEndsWithItsBlockOrAStop()
+        {
+            (_, DspGraph graph) = Prepare(CreatePulse());
+            HostedSink sink = new();
+            Assert.That(new LiveGraphLink().TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            WorkletVoice voice = sink.Voice;
+            voice.Render(BlockFrames);
+            voice.Render(BlockFrames);
+
+            voice.ExpectStart(100L);
+            Assert.That(voice.HasActiveSources, Is.True, "A change for a frame that has passed plays with the next block.");
+            voice.Render(BlockFrames);
+            Assert.That(voice.HasActiveSources, Is.False);
+
+            voice.ExpectStart(2_000L);
+            Assert.That(voice.HasActiveSources, Is.True);
+            voice.Reset();
+            Assert.That(voice.HasActiveSources, Is.False);
+        }
+
+        [Test]
         public void AFiniteVoiceThatHasEndedExpectsNoStart()
         {
             (_, DspGraph graph) = Prepare(CreatePulse());
@@ -887,7 +940,7 @@ namespace WallstopStudios.DxAudio.Tests
             public bool IsPaused { get; set; }
             public LiveGraphState GraphState { get; set; } = LiveGraphState.Ready;
             public long GraphFrame { get; set; }
-            public bool HasActiveSources => true;
+            public bool HasActiveSources { get; set; } = true;
             public int Posts { get; private set; }
 
             public bool TryPush(float[] interleavedBuffer, int frameCount, out double bufferedSeconds)
