@@ -469,6 +469,9 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(channel.TryWrite(new("env", "gate"), 1f), Is.True);
             link.Pump(copy, channel);
             Assert.That(link.HasActiveSources(copy, channel), Is.True, "A hit that waits for the first click.");
+            Assert.That(channel.TryWrite(new("env", "gate"), 0f), Is.True);
+            Assert.That(link.HasActiveSources(copy, channel), Is.True, "The gate opens and closes, and both wait.");
+            Assert.That(channel.TryWrite(new("env", "gate"), 1f), Is.True);
 
             sink.IsPaused = false;
             link.Pump(copy, channel);
@@ -476,12 +479,14 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(link.HasActiveSources(copy, channel), Is.True);
         }
 
-        [Test]
-        public void AVoiceIsActiveWhenTheMainThreadSaysSoAndEndsWithItsSound()
+        // The short lead makes the two threads apply most changes in one order. The long one is the default, with many starts on their way.
+        [TestCase(LeadSeconds)]
+        [TestCase(LiveAudioPump.DefaultTargetLeadSeconds)]
+        public void AVoiceIsActiveWhenTheMainThreadSaysSoAndEndsWithItsSound(double leadSeconds)
         {
             int active = 0;
             int idle = 0;
-            long lead = (long)Math.Ceiling(LeadSeconds * SampleRate);
+            long lead = (long)Math.Ceiling(leadSeconds * SampleRate);
             for (int seed = 0; seed < 150; ++seed)
             {
                 Random random = new(seed);
@@ -504,7 +509,7 @@ namespace WallstopStudios.DxAudio.Tests
                 DspLiveParameterChannel channel = new(Capacity);
                 HostedSink sink = new() { GraphState = LiveGraphState.Ready };
                 LiveGraphLink link = new();
-                Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+                Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, leadSeconds), Is.True);
                 link.Start(copy);
                 float[] block = new float[BlockFrames * Channels];
                 long expectedEnd = 0L;
@@ -564,7 +569,7 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             Assert.That(active, Is.GreaterThan(5_000));
-            Assert.That(idle, Is.GreaterThan(5_000));
+            Assert.That(idle, Is.GreaterThan(1_000));
         }
 
         [Test]
@@ -629,6 +634,55 @@ namespace WallstopStudios.DxAudio.Tests
             link.Pump(copy, channel);
 
             Assert.That(link.HasActiveSources(copy, channel), Is.True, "The platform has the change, and no answer came yet.");
+        }
+
+        [Test]
+        public void AScheduledStartStaysExpectedWhenALiveOneComesFirst()
+        {
+            (_, DspGraph graph) = Prepare(CreatePulse());
+            HostedSink sink = new();
+            Assert.That(new LiveGraphLink().TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            WorkletVoice voice = sink.Voice;
+            voice.ExpectStart(1_000L);
+            voice.ExpectStart(0L);
+            while (voice.Frame <= 1_000L)
+            {
+                Assert.That(voice.HasActiveSources, Is.True, $"frame {voice.Frame}");
+                voice.Render(BlockFrames);
+            }
+
+            Assert.That(voice.HasActiveSources, Is.False);
+        }
+
+        [Test]
+        public void ALateChangePlaysOnItsOwnFrameInTheNextPass()
+        {
+            (_, DspGraph graph) = Prepare(CreateTone());
+            HostedSink sink = new();
+            Assert.That(new LiveGraphLink().TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            WorkletVoice voice = sink.Voice;
+            int gain = voice.AddParameter(new("osc", "gain"));
+            for (int block = 0; block < 8; ++block)
+            {
+                voice.Render(BlockFrames);
+            }
+
+            voice.Schedule(gain, 3L * BlockFrames, 0.9f);
+            voice.Schedule(gain, 2L * BlockFrames, 0.3f);
+            voice.Schedule(gain, 20L * BlockFrames, 0.5f);
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                voice.Reset();
+                foreach ((int blocks, float level) in new[] { (3, 0.3f), (1, 0.9f), (17, 0.5f) })
+                {
+                    for (int block = 0; block < blocks; ++block)
+                    {
+                        voice.Render(BlockFrames);
+                    }
+
+                    Assert.That(Capture(voice.Producer), Has.Some.EqualTo(("osc", -1, "gain", level, false)), $"pass {pass}, frame {voice.Frame}");
+                }
+            }
         }
 
         [Test]

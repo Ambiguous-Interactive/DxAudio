@@ -22,9 +22,10 @@ namespace WallstopStudios.DxAudio.Worklet
         private readonly List<DspParameterAddress> _parameters = new();
 
         // The renderer keeps its schedule for a restart and takes a limited number of changes, so this list has the same limit.
-        private readonly List<(int Parameter, long Frame)> _schedule = new();
+        private readonly List<(int Parameter, long Frame, float Value)> _schedule = new();
 
         private long _startFrame = -1L;
+        private bool _isLate;
 
         private WorkletVoice(float[] block, int parameterCapacity)
         {
@@ -84,7 +85,8 @@ namespace WallstopStudios.DxAudio.Worklet
         /// <summary>Counts as active until <paramref name="frame"/>, or the next one when it has passed, has played.</summary>
         public void ExpectStart(long frame)
         {
-            _startFrame = Math.Min(Math.Max(frame, Frame), _producer.Renderer.TotalFrames - 1L);
+            // A live hit can come before a scheduled one that the main thread already told about.
+            _startFrame = Math.Max(_startFrame, Math.Min(Math.Max(frame, Frame), _producer.Renderer.TotalFrames - 1L));
         }
 
         public void Post(int parameter, float value)
@@ -107,23 +109,33 @@ namespace WallstopStudios.DxAudio.Worklet
         public void Schedule(int parameter, long frame, float value)
         {
             long next = _producer.NextSchedulableFrame;
-            if (frame < next && IsReplaced(parameter, frame, next))
+            bool isLate = frame < next;
+            if (!isLate || !IsReplaced(parameter, frame, next))
             {
-                return;
+                _ = _producer.TryScheduleParameter(Math.Max(frame, next), _parameters[parameter], value);
             }
 
-            if (_producer.TryScheduleParameter(Math.Max(frame, next), _parameters[parameter], value))
-            {
-                _schedule.Add((parameter, frame));
-            }
+            _isLate = _isLate || isLate;
+            _schedule.Add((parameter, frame, value));
         }
 
-        /// <summary>Goes back to the first frame and the first levels. The schedule stays, as on the main thread.</summary>
+        /// <summary>Goes back to the first frame and the first levels. Each scheduled change then plays on its own frame, as on the main thread.</summary>
         public void Reset()
         {
             _startFrame = -1L;
             _channel.ClearPending();
             _producer.Reset();
+            if (!_isLate)
+            {
+                return;
+            }
+
+            _isLate = false;
+            _producer.Renderer.ClearEvents();
+            foreach ((int parameter, long frame, float value) in _schedule)
+            {
+                _ = _producer.TryScheduleParameter(frame, _parameters[parameter], value);
+            }
         }
 
         public void Render(int frames)
@@ -134,7 +146,7 @@ namespace WallstopStudios.DxAudio.Worklet
         // Whether a change for a later frame already applies by the next one, so that its value stays.
         private bool IsReplaced(int parameter, long frame, long next)
         {
-            foreach ((int other, long scheduled) in _schedule)
+            foreach ((int other, long scheduled, _) in _schedule)
             {
                 if (other == parameter && frame < scheduled && scheduled <= next)
                 {

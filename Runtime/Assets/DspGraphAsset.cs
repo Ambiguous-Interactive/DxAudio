@@ -169,12 +169,12 @@ namespace WallstopStudios.DxAudio
             return asset;
         }
 
-        /// <summary>Adds a finding when the graph cannot be prepared at a reference output layout.</summary>
         private static bool IsFromPackage(ScriptableObject asset)
         {
             return asset == null || asset.GetType().Assembly == typeof(DspGraphAsset).Assembly;
         }
 
+        /// <summary>Adds a finding when the graph cannot be prepared at a reference output layout.</summary>
         private static DspGraph PrepareForFindings(Action<int, int, string> report, DspGraph graph, int input, int output)
         {
             if (!graph.TryPrepare(ReferenceSampleRate, ReferenceBlockFrames, ReferenceChannels, input, output))

@@ -417,7 +417,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(Sink.PostCount, Is.GreaterThanOrEqualTo(before + 64));
         }
 
-        /// <summary>Notes each call for the audio thread. It also takes chunks, for a voice that the main thread renders.</summary>
         private sealed class OwnFilterAsset : DspEffectAsset
         {
             public override string Describe()
@@ -447,6 +446,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        /// <summary>Notes each call for the audio thread. It also takes chunks, for a voice that the main thread renders.</summary>
         private sealed class GraphSink : ILiveAudioSink, IPausableLiveAudioSink, ILiveGraphSink, IDisposable
         {
             public bool IsOpen => !IsDisposed;

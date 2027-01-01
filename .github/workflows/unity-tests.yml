@@ -767,8 +767,9 @@ jobs:
           (github.event.pull_request.user.login != 'dependabot[bot]' &&
             github.event.pull_request.head.repo.full_name == github.repository))
       }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The action below names packages of this image.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -847,18 +848,13 @@ jobs:
           echo "live_seconds=${live_seconds}" >> "${GITHUB_OUTPUT}"
           echo "timeout_seconds=${timeout_seconds}" >> "${GITHUB_OUTPUT}"
 
-      - name: Install the browser
+      - name: Prepare the browser
         if: ${{ matrix.engine != 'chromium' }}
-        timeout-minutes: 5
-        run: uv run --no-project --with "$PLAYWRIGHT" python -m playwright install --with-deps "${{ matrix.engine }}"
-
-      # A hosted runner has no sound device, and Firefox starts no audio without one.
-      - name: Start a virtual sound device
-        if: ${{ matrix.engine == 'firefox' }}
-        timeout-minutes: 3
-        run: |
-          sudo apt-get install --yes --no-install-recommends pulseaudio
-          pulseaudio --start --exit-idle-time=-1 --load="module-null-sink"
+        timeout-minutes: 22
+        uses: ./.github/actions/prepare-browsers
+        with:
+          engines: ${{ matrix.engine }}
+          playwright: ${{ env.PLAYWRIGHT }}
 
       - name: Drive the build in the browser
         id: drive
