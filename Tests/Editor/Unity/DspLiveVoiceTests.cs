@@ -1776,6 +1776,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(created.Count, Is.EqualTo(1));
                 FakePlatformSink sink = created[0];
 
+                Assert.That(voice.Pump(), Is.EqualTo(0), "a platform sink plays at once, so a stopped voice pushes nothing");
+                Assert.That(sink.PushCount, Is.EqualTo(0));
                 Assert.That(voice.TryBindParameter(new("osc", "gain"), out int gainSlot), Is.True);
                 Assert.That(voice.TrySetVolume(0.75f), Is.True);
                 Assert.That(voice.TrySetPan(-0.25f), Is.True);
@@ -1979,6 +1981,39 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 AudioListener.pause = false;
                 AudioListener.volume = listenerVolume;
+                LiveAudioSinks.Register(null);
+            }
+        }
+
+        [Test]
+        public void DestroyingAVoiceClosesThePlatformSinkWhenTheStopFails()
+        {
+            using MadeObjects made = new();
+            FakePlatformSink sink = null;
+            LiveAudioSinks.Register(
+                (int sampleRate, int channels, double leadSeconds, out ILiveAudioSink created) =>
+                {
+                    sink = new FakePlatformSink(sampleRate, channels, leadSeconds);
+                    created = sink;
+                    return true;
+                }
+            );
+            try
+            {
+                DspLiveVoice voice = CreateVoice(made);
+                CallbackSource source = new();
+                DspGraph graph = new();
+                Assert.That(graph.TryAddSource(source, "osc", out _), Is.True);
+                Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, long.MaxValue, out string error), Is.True, error);
+                Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.25f), Is.True);
+                Assert.That(voice.StartLive(), Is.True);
+                source.DuringGain = () => throw new InvalidOperationException("Gain restore failed.");
+                Assert.Throws<InvalidOperationException>(voice.OnDestroy);
+                source.DuringGain = null;
+                Assert.That(sink.Disposed, Is.True);
+            }
+            finally
+            {
                 LiveAudioSinks.Register(null);
             }
         }

@@ -676,7 +676,7 @@ def compare_drum_buffers(report: dict[str, object], build: Path) -> list[Finding
 
 
 def evaluate_report(
-    report: Mapping[str, object], *, require_visibility: bool = True, live_seconds: float = 0.0
+    report: Mapping[str, object], *, require_visibility: bool = False, live_seconds: float = 0.0
 ) -> list[Finding]:
     """Judge one shim report against the lane's contract and record the red finding."""
     findings: list[Finding] = []
@@ -790,26 +790,17 @@ def evaluate_report(
             )
         else:
             findings.extend(evaluate_synthetic_report(synthetic))
-    if "live" in report:
+    if "live" in report or live_seconds > 0.0:
         live = _as_mapping(report.get("live"))
         if live is None:
-            findings.append(
-                _fail("the WebGL smoke player never entered the live-control phase (live is null)")
-            )
+            findings.append(_fail("the WebGL smoke player never entered the live-control phase"))
         else:
             findings.extend(evaluate_live_report(live, live_seconds))
-    if "visibility" in report:
-        visibility = _as_mapping(report.get("visibility"))
-        if visibility is None:
-            if require_visibility:
-                findings.append(
-                    _fail(
-                        "the WebGL smoke player never entered the visibility phase "
-                        "(visibility is null)"
-                    )
-                )
-        else:
-            findings.extend(evaluate_visibility_report(visibility))
+    visibility = _as_mapping(report.get("visibility"))
+    if visibility is not None:
+        findings.extend(evaluate_visibility_report(visibility))
+    elif require_visibility:
+        findings.append(_fail("the WebGL smoke player never entered the visibility phase"))
     return findings
 
 

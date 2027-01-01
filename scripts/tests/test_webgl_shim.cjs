@@ -363,9 +363,8 @@ for (const pushes of [false, true]) {
         bridge.wait(0.012);
         assertNoJump(bridge, bridge.volume, LEVEL_STEP, setVolume(0.2), "volume during a ramp");
         assertNoJump(bridge, bridge.volume, LEVEL_STEP, setVolume(0.9), "volume twice in one frame");
-        for (const side of bridge.sides) {
-            assertNoJump(bridge, side, LEVEL_STEP, setPan(pan), "pan");
-        }
+        // One call moves both sides, so the change of the first check is the one that the second check also hears.
+        assertNoJump(bridge, bridge.sides[1], LEVEL_STEP, () => assertNoJump(bridge, bridge.sides[0], LEVEL_STEP, setPan(pan), "left"), "right");
         bridge.wait(0.02);
         assert(Math.abs(at(bridge.volume) - 0.9) < 1e-9);
         assert(Math.abs(at(bridge.sides[0]) - left) < 1e-6 && Math.abs(at(bridge.sides[1]) - right) < 1e-6, `pan ${pan} is not the native balance`);
@@ -410,6 +409,19 @@ for (const frameRate of [30, 60, 144]) {
     bridge.wait(0.5);
     bridge.fill(true);
     assert.equal(bridge.library.DxAudioWebGetUnderrunCount(bridge.handle), 1);
+}
+
+// A tab can hide before the first chunk of a queue starts. The chunk must not start in the fade.
+{
+    const bridge = openBridge();
+    bridge.fill();
+    bridge.wait(0.005);
+    bridge.setHidden(true);
+    for (const source of bridge.nodes.sources) {
+        assert(source.endTime <= source.startTime, "a chunk starts after the hide");
+    }
+    bridge.wait(0.3);
+    assertShows(bridge, "a hide before the first chunk");
 }
 
 // The frame count goes on over a hide, so that a flush afterwards finds its place.
@@ -486,7 +498,13 @@ for (const gesture of ["pointerdown", "pointerup", "mousedown", "touchend", "key
     }
     assert.equal(bridge.context.state, "suspended");
     assert(bridge.resumes() <= 2, "a resume() for each frame before the gesture, which Chrome writes to the console");
+    // The browser can refuse the gesture's own resume() too.
+    bridge.refuse(gesture === "keydown" ? 1 : 0);
     bridge.gesture(gesture);
+    if (gesture === "keydown") {
+        bridge.wait(0.3);
+        assert.equal(bridge.fill(), -1.0);
+    }
     assert.equal(bridge.context.state, "running", `${gesture} does not start the stream`);
     assert(bridge.fill() >= 0.1);
     assert.equal(bridge.library.DxAudioWebGetUnderrunCount(bridge.handle), 0);

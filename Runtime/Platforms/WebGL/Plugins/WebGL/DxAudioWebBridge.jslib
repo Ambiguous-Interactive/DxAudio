@@ -6,7 +6,7 @@ var DxAudioWebBridgeLibrary = {
         visibilityInstalled: false,
         gestureInstalled: false,
         isHidden: false,
-        hasRun: false,
+        allowsRetry: false,
         lastResumeMilliseconds: 0.0,
         visibilityFadeSeconds: 0.05,
 
@@ -24,11 +24,11 @@ var DxAudioWebBridgeLibrary = {
                 return true;
             }
             if (ctx.state === "running") {
-                DxAudioWebBridge.hasRun = true;
+                DxAudioWebBridge.allowsRetry = true;
                 return DxAudioWebBridge.isHidden || DxAudioWebBridge.readHidden();
             }
             // A browser can refuse the resume() after an interruption. Before the first gesture it refuses each one.
-            if (DxAudioWebBridge.hasRun && Date.now() - DxAudioWebBridge.lastResumeMilliseconds >= 250.0) {
+            if (DxAudioWebBridge.allowsRetry && Date.now() - DxAudioWebBridge.lastResumeMilliseconds >= 250.0) {
                 DxAudioWebBridge.resumeContext();
             }
             return true;
@@ -80,9 +80,13 @@ var DxAudioWebBridgeLibrary = {
                 return;
             }
             DxAudioWebBridge.gestureInstalled = true;
+            var onGesture = function () {
+                DxAudioWebBridge.allowsRetry = true;
+                DxAudioWebBridge.resumeContext();
+            };
             var gestures = ["pointerdown", "pointerup", "mousedown", "touchend", "keydown"];
             for (var index = 0; index < gestures.length; ++index) {
-                window.addEventListener(gestures[index], DxAudioWebBridge.resumeContext, true);
+                window.addEventListener(gestures[index], onGesture, true);
             }
         },
 
@@ -147,7 +151,10 @@ var DxAudioWebBridgeLibrary = {
             }
             // A tab that hides again within a fade keeps the end of that fade, because its sources stop there.
             if (stream.fadingSources.length === 0 || now >= stream.fadeOutEndTime) {
-                var available = stream.started ? stream.lastEnd - now : 0.0;
+                // A queue that did not start has nothing to fade, and must not start in the fade. This clock can be late,
+                // so a chunk that is about to start counts as one that sounds.
+                var sounds = stream.activeSources.length > 0 && stream.activeSources[0].startTime < now + DxAudioWebBridge.scheduleAheadSeconds;
+                var available = sounds ? stream.lastEnd - now : 0.0;
                 var fadeEnd = now + Math.min(DxAudioWebBridge.visibilityFadeSeconds, Math.max(0.0, available));
                 var queued = [];
                 for (var index = 0; index < stream.activeSources.length; ++index) {

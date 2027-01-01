@@ -380,11 +380,10 @@ class EvaluateReportTests(unittest.TestCase):
         assert any(
             "tab hide/show passed" in msg for msg in self._messages(_report(visibility=base))
         )
-        assert "fail" in self._findings(_report(visibility=None))
-        optional_vis = webgl_drive.evaluate_report(
-            _report(visibility=None), require_visibility=False
-        )
-        assert "fail" not in [finding.severity for finding in optional_vis]
+        for missing in (_report(), _report(visibility=None)):
+            for required in (False, True):
+                found = webgl_drive.evaluate_report(missing, require_visibility=required)
+                assert ("fail" in [finding.severity for finding in found]) is required
         assert "fail" in self._findings(_report(visibility={**base, "ok": False}))
         assert "fail" in self._findings(_report(visibility={**base, "hideCount": 0}))
         assert "fail" in self._findings(_report(visibility={**base, "showCount": 0}))
@@ -754,6 +753,13 @@ class FakeBrowserDriveTests(unittest.TestCase):
         assert "clicked after hide at 1.10 s: -9.6 dBFS" in message, message
         assert "\n" not in message, message
 
+    def test_a_report_without_the_live_phases_fails(self) -> None:
+        message = _expect_drive_failure(lambda: self._run("no-live", 30.0))
+        assert message.splitlines() == [
+            "the WebGL smoke player never entered the live-control phase",
+            "the WebGL smoke player never entered the visibility phase",
+        ], message
+
     def test_silent_output_fails(self) -> None:
         message = _expect_drive_failure(lambda: self._run("silent", 30.0))
         assert "silent" in message
@@ -882,17 +888,24 @@ REPORTS = {
 }
 # The final read can see a report that was not ready on any done poll.
 report = REPORTS["no-played"] if control == "late-no-played" else REPORTS.get(control, REPORTS["ok"])
-if control in ("bridge-max", "shim-max", "missing-lead"):
-    shim_max = control == "shim-max"
-    report["live"] = {
-        "ok": True, "option": "B", "started": 240, "peakRms": 0.53,
-        "underruns": 2 if shim_max else 0, "reportedUnderruns": 0 if shim_max else 2,
-        "maxLeadMs": 165 if shim_max else 110, "reportedLeadMs": 110 if shim_max else 165,
-        "preChangeRms": 0.14, "postChangeRms": 0.53, "paramLatencyMs": 18, "p95CpuMs": 0.4,
-    }
-    if control == "missing-lead":
-        del report["live"]["reportedLeadMs"]
-if control in ("ok", "bridge-click", "bridge-max", "shim-max", "missing-lead"):
+report["live"] = {
+    "ok": True, "option": "B", "started": 240, "peakRms": 0.53, "durationSeconds": 3.1,
+    "underruns": 0, "reportedUnderruns": 0, "maxLeadMs": 110, "reportedLeadMs": 110,
+    "preChangeRms": 0.14, "postChangeRms": 0.53, "paramLatencyMs": 18, "p95CpuMs": 0.4,
+}
+report["visibility"] = {
+    "ok": True, "mode": "cdp-tab", "hideCount": 1, "showCount": 1, "preHideAudioAfterShow": 0,
+    "pushedWhileHidden": 0, "resumeLatencyMs": 42, "postShowRms": 0.45, "underrunsDelta": 0,
+}
+if control == "shim-max":
+    report["live"].update(underruns=2, maxLeadMs=165)
+if control in ("bridge-max", "missing-lead"):
+    report["live"].update(reportedUnderruns=2, reportedLeadMs=165)
+if control == "missing-lead":
+    del report["live"]["reportedLeadMs"]
+if control == "no-live":
+    del report["live"], report["visibility"]
+if control in ("ok", "no-live", "bridge-click", "bridge-max", "shim-max", "missing-lead"):
     pcm = base64.b64encode(struct.pack("<f", 0.25) * 96_000).decode("ascii")
     report["drums"] = {
         key: {"starts": 1, "channels": 1, "rate": 48000, "pcm": pcm}

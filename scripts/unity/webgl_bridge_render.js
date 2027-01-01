@@ -30,6 +30,11 @@ window.__renderBridge = async function (source) {
         [2.9, "volume", 0.3],
         [2.9, "volume", 1.0],
     ];
+    // The first chunk starts 30 ms after the first push, so this hide must leave no sound at all.
+    var hideBeforeSound = [
+        [0.01, "hide"],
+        [0.2, "show"],
+    ];
     var sounding = [
         [0.1, 1.1],
         [1.65, 1.9],
@@ -38,7 +43,8 @@ window.__renderBridge = async function (source) {
     var seconds = 3.3;
     var readTime = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, "currentTime").get;
 
-    async function renderCase(name, sampleRate, channels, lagSeconds, changesEachFrame) {
+    async function renderCase(name, sampleRate, channels, lagSeconds, changesEachFrame, hidesFirst) {
+        var events = hidesFirst ? hideBeforeSound.concat(schedule) : schedule;
         var heap = new Float32Array(chunkFrames * channels);
         var listeners = [];
         var page = {
@@ -89,8 +95,8 @@ window.__renderBridge = async function (source) {
 
         function gameFrame() {
             var now = readTime.call(context);
-            while (nextEvent < schedule.length && schedule[nextEvent][0] <= now) {
-                var event = schedule[nextEvent++];
+            while (nextEvent < events.length && events[nextEvent][0] <= now) {
+                var event = events[nextEvent++];
                 marks.push({ name: event[1], time: now });
                 if (event[1] === "volume") {
                     library.DxAudioWebSetVolume(handle, event[2]);
@@ -137,7 +143,7 @@ window.__renderBridge = async function (source) {
         var end = seconds - leadSeconds;
         var quietest = Infinity;
         sounding.forEach(function (span) {
-            for (var from = span[0]; from + 0.05 <= span[1]; from += 0.05) {
+            for (var from = hidesFirst ? Math.max(span[0], 0.35) : span[0]; from + 0.05 <= span[1]; from += 0.05) {
                 quietest = Math.min(quietest, measure(from, from + 0.05).rms);
             }
         });
@@ -149,7 +155,8 @@ window.__renderBridge = async function (source) {
             events: marks.map(function (mark, index) {
                 var next = index + 1 < marks.length ? marks[index + 1].time : end;
                 // A short hide has no time to become silent, and the two changes in one frame share a window.
-                var quiet = mark.name === "hide" && mark.time + 0.06 < next ? measure(mark.time + 0.055, next).rms : null;
+                var fade = hidesFirst && index === 0 ? 0.0 : 0.055;
+                var quiet = mark.name === "hide" && mark.time + 0.06 < next ? measure(mark.time + fade, next).rms : null;
                 return { name: mark.name, time: mark.time, stepDbfs: measure(mark.time - 0.005, Math.max(next, mark.time + 0.005)).stepDbfs, hiddenRms: quiet };
             }),
         };
@@ -157,6 +164,7 @@ window.__renderBridge = async function (source) {
 
     return [
         await renderCase("48 kHz mono", 48000, 1, 0.0, false),
+        await renderCase("48 kHz mono, a hide before the first sample", 48000, 1, 0.0, false, true),
         await renderCase("48 kHz mono, clock 8 ms late", 48000, 1, 0.008, false),
         await renderCase("44.1 kHz stereo, clock 5 ms late", 44100, 2, 0.005, false),
         await renderCase("48 kHz stereo, a change in each frame", 48000, 2, 0.0, true),

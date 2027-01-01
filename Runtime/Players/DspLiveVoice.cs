@@ -361,7 +361,8 @@ namespace WallstopStudios.DxAudio
         /// </summary>
         public int Pump()
         {
-            return TryResume() ? PumpPrepared(starting: false) : 0;
+            // A platform sink plays what it gets, so a stopped voice must not fill it.
+            return TryResume() && (IsPlaying || Volatile.Read(ref _platformSink) == null) ? PumpPrepared(starting: false) : 0;
         }
 
         /// <summary>
@@ -475,8 +476,14 @@ namespace WallstopStudios.DxAudio
         internal void OnDestroy()
         {
             AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
-            StopLive();
-            CloseOutput();
+            try
+            {
+                StopLive();
+            }
+            finally
+            {
+                CloseOutput();
+            }
         }
 
         internal void Update()
