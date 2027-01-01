@@ -328,6 +328,8 @@ namespace WallstopStudios.DxAudio.Tests.Components
 
             // Changing tag while inside trigger A and overlapping trigger B keeps enter/exit counts balanced.
             realTrigger.enabled = true;
+            BoxCollider overlapTriggerB = sphereZoneObj.AddComponent<BoxCollider>();
+            overlapTriggerB.isTrigger = true;
             sphereZone.RequiredTag = "Player";
             cornerActor.tag = "Player";
             sphereZone.HandleTriggerEnter(cornerCollider, cornerActor);
@@ -341,6 +343,7 @@ namespace WallstopStudios.DxAudio.Tests.Components
             // Repeated enter on a 1-trigger zone (missed exit from collider toggle) caps overlap to 1 so a single exit releases.
             sphereZone.RequiredTag = string.Empty;
             sphereTrigger.enabled = false;
+            overlapTriggerB.enabled = false;
             sphereZone.HandleTriggerEnter(cornerCollider, cornerActor);
             sphereZone.HandleTriggerEnter(cornerCollider, cornerActor);
             Assert.That(sphereZone.IsHoldingDuck, Is.True);
@@ -349,9 +352,8 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(player.IsDucked(duck), Is.False);
 
             // Physics.IgnoreCollision excludes trigger B during reconciliation so disabling trigger A releases the lease.
-            BoxCollider ignoredTriggerB = sphereZoneObj.AddComponent<BoxCollider>();
-            ignoredTriggerB.isTrigger = true;
-            Physics.IgnoreCollision(ignoredTriggerB, cornerCollider, ignore: true);
+            overlapTriggerB.enabled = true;
+            Physics.IgnoreCollision(overlapTriggerB, cornerCollider, ignore: true);
             sphereZone.HandleTriggerEnter(cornerCollider, cornerActor);
             Assert.That(sphereZone.IsHoldingDuck, Is.True);
             realTrigger.enabled = false;
