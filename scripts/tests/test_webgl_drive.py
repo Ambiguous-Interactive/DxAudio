@@ -359,7 +359,6 @@ class EvaluateReportTests(unittest.TestCase):
         assert "fail" in self._findings(_report(live={**base, "p95CpuMs": 5.5}))
         assert "fail" in self._findings(_report(live={**base, "p95CpuMs": -1.0}))
         assert "fail" in self._findings(_report(live={**base, "p95CpuMs": None}))
-        assert "fail" in self._findings(_report(live={**base, "hasFactory": False}))
         for duration, severity in ((600.0, "note"), (599.9, "fail"), (None, "fail")):
             live = webgl_drive.evaluate_live_report({**base, "durationSeconds": duration}, 600.0)
             assert [finding.severity for finding in live] == [severity], duration

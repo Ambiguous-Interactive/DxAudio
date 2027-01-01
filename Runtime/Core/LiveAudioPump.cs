@@ -225,18 +225,6 @@ namespace WallstopStudios.DxAudio
             PeakPumpMilliseconds = 0d;
         }
 
-        /// <summary>Starts at frame 0 for a sink whose queue is empty again, and keeps the counters.</summary>
-        internal void ResetQueue()
-        {
-            if (_pumping)
-            {
-                return;
-            }
-
-            FrameCursor = 0L;
-            LastBufferedSeconds = 0d;
-        }
-
         internal int Pump(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds)
         {
             return TryPump(producer, sink, readElapsedMilliseconds, false, out int pushed) ? pushed : 0;

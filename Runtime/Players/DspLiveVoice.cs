@@ -8,14 +8,13 @@ namespace WallstopStudios.DxAudio
 
     /// <summary>
     /// Live synthesis voice that renders a <see cref="DspGraphAsset"/> ahead on the main thread through
-    /// <see cref="LiveAudioPump"/> and streams PCM either into Unity's <c>OnAudioFilterRead</c> callback on native
-    /// players or through the registered <see cref="LiveAudioSinks"/> platform sink on WebGL.
+    /// <see cref="LiveAudioPump"/>. Native players hear it through Unity's <c>OnAudioFilterRead</c> callback, and WebGL
+    /// players through Web Audio.
     /// </summary>
     /// <remarks>
-    /// Uses <see cref="NativeLiveAudioRingSink"/> on native players and the platform sink created by
-    /// <see cref="LiveAudioSinks.TryCreate"/> when registered, paired with a bounded, latest-wins
-    /// <see cref="DspLiveParameterChannel"/>. Parameter updates flush queued audio past <see cref="FlushKeepSeconds"/>
-    /// so runtime control reaches output within two 60 fps frames while keeping the hot path allocation-free.
+    /// A bounded, latest-wins <see cref="DspLiveParameterChannel"/> carries parameter changes. Each change replaces the queued
+    /// audio past <see cref="FlushKeepSeconds"/>, so it reaches the output within two 60 fps frames and allocates nothing.
+    /// Web Audio replaces whole chunks, so a render chunk over 1024 frames adds its own length there.
     /// </remarks>
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(100)]
@@ -139,10 +138,11 @@ namespace WallstopStudios.DxAudio
         private readonly NativeLiveAudioRingSink _sink = new();
         private readonly DspLiveGraphProducer _producer = new();
         private ILiveAudioSink _platformSink;
-        private ILiveAudioVisibilitySink _visibilitySink;
+        private IPausableLiveAudioSink _pausableSink;
         private DspLiveParameterChannel _channel;
         private float _volume = 1f;
         private float _pan;
+        private float _unityVolume = 1f;
 
         // A failed replacement can be retried without giving it the last successful graph's slots.
         private (object owner, DspLiveParameterChannel channel) _bindings;
@@ -282,7 +282,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Sets the live output gain in [0, 1], smoothed on the audio output stage.</summary>
         public bool TrySetVolume(float volume)
         {
-            if (!_pump.TrySetVolume(ActiveSink, volume))
+            if (!AudioMath.IsFinite(volume) || !_pump.TrySetVolume(ActiveSink, AudioMath.Clamp01(volume) * _unityVolume))
             {
                 return false;
             }
@@ -488,6 +488,7 @@ namespace WallstopStudios.DxAudio
 
             if (IsPlaying)
             {
+                FollowUnityVolume();
                 _ = Pump();
             }
         }
@@ -566,16 +567,9 @@ namespace WallstopStudios.DxAudio
 
         private int PumpCore()
         {
-            // A hidden browser tab takes no audio, and its queue is gone when it shows again.
-            bool newQueue = _visibilitySink?.NeedsResume == true;
-            if (newQueue)
+            if (_pausableSink?.IsPaused == true)
             {
-                if (!_visibilitySink.TryBeginResume())
-                {
-                    return 0;
-                }
-
-                _pump.ResetQueue();
+                return 0;
             }
 
             int applied = _producer.DrainParameters(_channel);
@@ -584,7 +578,7 @@ namespace WallstopStudios.DxAudio
                 return 0;
             }
 
-            _pendingFlush = !newQueue && (_pendingFlush || 0 < applied);
+            _pendingFlush = _pendingFlush || 0 < applied;
             if (_pendingFlush)
             {
                 long beforeChunks = _pump.ChunksPushed;
@@ -605,14 +599,11 @@ namespace WallstopStudios.DxAudio
             Volatile.Write(ref _isPlaying, Playing);
             if (Volatile.Read(ref _platformSink) != null)
             {
+                FollowUnityVolume();
                 return;
             }
 
-            if (_audioSource == null)
-            {
-                _audioSource = GetComponent<AudioSource>();
-            }
-
+            FindAudioSource();
             if (_audioSource != null && !_audioSource.isPlaying && _audioSource.enabled && _audioSource.gameObject.activeInHierarchy)
             {
                 _audioSource.Play();
@@ -1077,11 +1068,51 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
+        private void FindAudioSource()
+        {
+            if (_audioSource == null)
+            {
+                _audioSource = GetComponent<AudioSource>();
+            }
+        }
+
+        // A platform sink plays beside Unity's mixer, so it gets the volume that Unity applies to a native voice.
+        private void FollowUnityVolume()
+        {
+            if (Volatile.Read(ref _platformSink) == null)
+            {
+                return;
+            }
+
+            float volume = ReadUnityVolume();
+            if (!volume.Equals(_unityVolume) && _pump.TrySetVolume(ActiveSink, _volume * volume))
+            {
+                _unityVolume = volume;
+            }
+        }
+
+        private float ReadUnityVolume()
+        {
+            FindAudioSource();
+            if (_audioSource == null)
+            {
+                return AudioListener.pause ? 0f : AudioListener.volume;
+            }
+
+            if (_audioSource.mute || (AudioListener.pause && !_audioSource.ignoreListenerPause))
+            {
+                return 0f;
+            }
+
+            return _audioSource.ignoreListenerVolume ? _audioSource.volume : _audioSource.volume * AudioListener.volume;
+        }
+
         private void CloseOutput()
         {
             ILiveAudioSink platformSink = Volatile.Read(ref _platformSink);
             Volatile.Write(ref _platformSink, null);
-            _visibilitySink = null;
+            _pausableSink = null;
+            _unityVolume = 1f;
             if (platformSink != null)
             {
                 platformSink.Stop();
@@ -1112,8 +1143,9 @@ namespace WallstopStudios.DxAudio
                 }
 
                 Volatile.Write(ref _platformSink, platformSink);
-                _visibilitySink = platformSink as ILiveAudioVisibilitySink;
-                _ = _pump.TrySetVolume(platformSink, _volume);
+                _pausableSink = platformSink as IPausableLiveAudioSink;
+                _unityVolume = ReadUnityVolume();
+                _ = _pump.TrySetVolume(platformSink, _volume * _unityVolume);
                 _ = _pump.TrySetPan(platformSink, _pan);
             }
             else if (!_sink.TryOpenVoice(_pump.SampleRate, _pump.Channels, _pump.TargetLeadSeconds, _pump.ChunkFrames, preserveOutput))

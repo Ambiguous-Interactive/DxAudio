@@ -316,7 +316,6 @@ namespace WallstopStudios.DxAudio.Validation
             Debug.Log($"{LogPrefix} {{\"event\":\"phase\",\"name\":\"live\"}}");
             double liveSeconds = QuerySeconds("liveSeconds", DefaultLiveSeconds);
             double hideSeconds = QuerySeconds("hideSeconds", DefaultHideSeconds);
-            bool hasFactory = LiveAudioSinks.HasFactory;
 
             DspPolyBlepOscillatorAsset liveOsc = _ownedObjects.Track(
                 DspPolyBlepOscillatorAsset.Create(
@@ -341,8 +340,7 @@ namespace WallstopStudios.DxAudio.Validation
 
             GameObject voiceObject = new("WebLiveVoice");
             DspLiveVoice voice = voiceObject.AddComponent<DspLiveVoice>();
-            string prepareError = string.Empty;
-            if (!hasFactory || !voice.TryPrepare(liveGraph, 17UL, long.MaxValue, out prepareError) || !voice.StartLive())
+            if (!voice.TryPrepare(liveGraph, 17UL, long.MaxValue, out string prepareError) || !voice.StartLive())
             {
                 if (!string.IsNullOrEmpty(prepareError))
                 {
@@ -350,7 +348,7 @@ namespace WallstopStudios.DxAudio.Validation
                 }
 
                 Destroy(voiceObject);
-                Debug.Log($"{LogPrefix} {{\"event\":\"live\",\"ok\":false,\"option\":\"DspLiveVoice\",\"hasFactory\":{(hasFactory ? "true" : "false")}}}");
+                Debug.Log($"{LogPrefix} {{\"event\":\"live\",\"ok\":false,\"option\":\"DspLiveVoice\"}}");
                 yield break;
             }
 
@@ -386,7 +384,7 @@ namespace WallstopStudios.DxAudio.Validation
                 double p95CpuMs = HistogramPercentile95(cpuHistogram, cpuSampleCount, binWidthMs);
                 int underruns = voice.UnderrunCount;
                 Debug.Log(
-                    $"{LogPrefix} {{\"event\":\"live\",\"ok\":true,\"option\":\"DspLiveVoice\",\"hasFactory\":true,\"underruns\":{underruns},\"flushes\":{voice.FlushCount},\"maxLeadMs\":{FormatInvariant(maxLeadMs)},\"p95CpuMs\":{FormatInvariant(p95CpuMs)},\"peakCpuMs\":{FormatInvariant(voice.PeakPumpMilliseconds)},\"durationSeconds\":{FormatInvariant(durationSeconds)}}}"
+                    $"{LogPrefix} {{\"event\":\"live\",\"ok\":true,\"option\":\"DspLiveVoice\",\"underruns\":{underruns},\"flushes\":{voice.FlushCount},\"maxLeadMs\":{FormatInvariant(maxLeadMs)},\"p95CpuMs\":{FormatInvariant(p95CpuMs)},\"peakCpuMs\":{FormatInvariant(voice.PeakPumpMilliseconds)},\"durationSeconds\":{FormatInvariant(durationSeconds)}}}"
                 );
 
                 if (0d < hideSeconds)
@@ -433,6 +431,8 @@ namespace WallstopStudios.DxAudio.Validation
         {
             if (_visVoice != null)
             {
+                // A change in each frame, as from a slider, replaces the queue before its first chunk plays.
+                _ = _visVoice.TrySetParameter(new DspParameterAddress("osc", "gain"), 0.70f + (0.05f * (Time.frameCount & 1)));
                 double buffered = _visVoice.BufferedSeconds;
                 if (!_visSawHidden && buffered <= 0.001d)
                 {

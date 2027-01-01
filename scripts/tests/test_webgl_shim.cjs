@@ -105,7 +105,7 @@ function openBridge({ needsGesture = false, contextRate = SAMPLE_RATE, streamRat
     const dispatch = (name) => (listeners[name] || []).forEach((listener) => listener());
     const page = { hidden: false, addEventListener: listen };
     const clock = { milliseconds: 1000 };
-    const nodes = { sources: [], gains: [], pans: [] };
+    const nodes = { sources: [], gains: [] };
     let gestureSeen = !needsGesture;
     let created = null;
 
@@ -144,10 +144,11 @@ function openBridge({ needsGesture = false, contextRate = SAMPLE_RATE, streamRat
             nodes.gains.push(node.gain);
             return node;
         }
-        createStereoPanner() {
-            const node = Object.assign(new FakeAudioNode(), { pan: new FakeAudioParam(0.0) });
-            nodes.pans.push(node.pan);
-            return node;
+        createChannelSplitter() {
+            return new FakeAudioNode();
+        }
+        createChannelMerger() {
+            return new FakeAudioNode();
         }
         createBuffer(channels, length, sampleRate) {
             const data = Array.from({ length: channels }, () => new Float32Array(length));
@@ -189,10 +190,17 @@ function openBridge({ needsGesture = false, contextRate = SAMPLE_RATE, streamRat
         report: sandbox.__audioReport,
         volume: nodes.gains[0],
         visibility: nodes.gains[1],
-        pan: nodes.pans[0],
+        sides: nodes.gains.slice(2, 4),
         mark: (event) => log.log(`dxaudio-web-smoke ${JSON.stringify(event)}`),
         push: () => library.DxAudioWebPushInterleaved(handle, 0, CHUNK_FRAMES, 1),
-        fill() {
+        // The rules of DspLiveVoice and LiveAudioPump.
+        fill(change = false) {
+            if (library.DxAudioWebIsPaused()) {
+                return -1.0;
+            }
+            if (change) {
+                assert(library.DxAudioWebFlushAfter(handle, 0.01) >= 0.0);
+            }
             let buffered = library.DxAudioWebGetBufferedSeconds(handle);
             while (buffered >= 0.0 && buffered < 0.1) {
                 buffered = this.push();
@@ -238,8 +246,7 @@ function assertHides(bridge, label) {
     for (const source of bridge.nodes.sources) {
         assert(source.endTime <= now + FADE_SECONDS + 1e-9 || source.startTime >= source.endTime, `${label}: a source plays on`);
     }
-    assert.equal(bridge.library.DxAudioWebNeedsResume(bridge.handle), 1);
-    assert.equal(bridge.library.DxAudioWebBeginResume(bridge.handle), 0, `${label}: resumes while hidden`);
+    assert.equal(bridge.library.DxAudioWebIsPaused(), 1);
     assert.equal(bridge.push(), -1.0);
 }
 
@@ -247,10 +254,8 @@ function assertShows(bridge, label) {
     const now = bridge.context.currentTime;
     const before = bridge.nodes.sources.length;
     bridge.setHidden(false);
-    assert.equal(bridge.library.DxAudioWebNeedsResume(bridge.handle), 1);
-    assert.equal(bridge.library.DxAudioWebBeginResume(bridge.handle), 1);
-    assert.equal(bridge.library.DxAudioWebNeedsResume(bridge.handle), 0);
     assert.equal(bridge.context.state, "running");
+    assert.equal(bridge.library.DxAudioWebIsPaused(), 0);
     assert(bridge.fill() >= 0.1);
     const first = bridge.nodes.sources[before];
     assert(first.startTime - now <= 0.2, `${label}: resumes after ${first.startTime - now} s`);
@@ -314,7 +319,6 @@ for (const pushes of [false, true]) {
         () => {
             bridge.setHidden(false);
             if (pushes) {
-                assert.equal(bridge.library.DxAudioWebBeginResume(bridge.handle), 1);
                 bridge.fill();
             }
         },
@@ -333,9 +337,14 @@ for (const pushes of [false, true]) {
     const bridge = openBridge();
     const setVolume = (value) => () => assert.equal(bridge.library.DxAudioWebSetVolume(bridge.handle, value), 1);
     const setPan = (value) => () => assert.equal(bridge.library.DxAudioWebSetPan(bridge.handle, value), 1);
+    const at = (level) => level.valueAt(bridge.context.currentTime);
     setVolume(0.5)();
-    assert.equal(bridge.volume.valueAt(0.0), 0.5, "a stream with no sound takes its level at once");
-    for (let second = 0; second < 2; ++second) {
+    bridge.fill();
+    assert.equal(bridge.volume.valueAt(bridge.nodes.sources[0].startTime), 0.5, "a new queue starts at its level");
+    for (const [pan, left, right] of [
+        [0.7, 0.3, 1.0],
+        [-0.1, 1.0, 0.9],
+    ]) {
         for (let frame = 0; frame < 60; ++frame) {
             bridge.wait(1.0 / 60.0);
             bridge.fill();
@@ -344,22 +353,91 @@ for (const pushes of [false, true]) {
         bridge.wait(0.012);
         assertNoJump(bridge, bridge.volume, LEVEL_STEP, setVolume(0.2), "volume during a ramp");
         assertNoJump(bridge, bridge.volume, LEVEL_STEP, setVolume(0.9), "volume twice in one frame");
-        assertNoJump(bridge, bridge.pan, LEVEL_STEP, setPan(second === 0 ? 0.7 : -0.1), "pan");
+        for (const side of bridge.sides) {
+            assertNoJump(bridge, side, LEVEL_STEP, setPan(pan), "pan");
+        }
         bridge.wait(0.02);
-        assert(Math.abs(bridge.volume.valueAt(bridge.context.currentTime) - 0.9) < 1e-9);
-        assert(Math.abs(bridge.pan.valueAt(bridge.context.currentTime) - (second === 0 ? 0.7 : -0.1)) < 1e-9);
+        assert(Math.abs(at(bridge.volume) - 0.9) < 1e-9);
+        assert(Math.abs(at(bridge.sides[0]) - left) < 1e-6 && Math.abs(at(bridge.sides[1]) - right) < 1e-6, `pan ${pan} is not the native balance`);
     }
+
+    // A ramp can end after the last source of a hide, where Chrome skips it. The next queue sets the level again.
+    bridge.setHidden(true);
+    bridge.wait(0.045);
+    setVolume(0.2)();
+    bridge.wait(1.0);
+    bridge.volume.events = [{ time: 0.0, kind: "set", value: 0.9 }];
+    assertShows(bridge, "volume after a hide");
+    assert.equal(at(bridge.volume), 0.2);
 }
 
-// A browser refuses audio before the first gesture, and forgets a resume() from before it.
+// A change in each frame replaces the queue before its first chunk plays. The voice must play anyway, without a gap.
+for (const frameRate of [30, 60, 144]) {
+    const bridge = openBridge();
+    const play = (frames) => {
+        const before = bridge.nodes.sources.length;
+        let played = null;
+        for (let frame = 0; frame < frames; ++frame) {
+            bridge.fill(true);
+            bridge.wait(1.0 / frameRate);
+            for (const source of bridge.nodes.sources.slice(before).filter((item) => item.startTime < item.endTime && item.startTime <= bridge.context.currentTime)) {
+                if (played !== null && source.startTime > played.startTime) {
+                    assert(Math.abs(source.startTime - played.endTime) < 1e-9, `${frameRate} fps: a gap at ${source.startTime}`);
+                }
+                played = played === null || source.startTime > played.startTime ? source : played;
+            }
+        }
+        assert(played !== null && played.endTime >= bridge.context.currentTime, `${frameRate} fps: a change in each frame makes the voice silent`);
+    };
+    play(2 * frameRate);
+    bridge.setHidden(true);
+    bridge.wait(1.0);
+    bridge.setHidden(false);
+    play(frameRate);
+    assert.equal(bridge.library.DxAudioWebGetUnderrunCount(bridge.handle), 0);
+
+    // A long frame is an underrun, also when that frame changes a parameter.
+    bridge.wait(0.5);
+    bridge.fill(true);
+    assert.equal(bridge.library.DxAudioWebGetUnderrunCount(bridge.handle), 1);
+}
+
+// The frame count goes on over a hide, so that a flush afterwards finds its place.
+{
+    const bridge = openBridge();
+    bridge.fill();
+    const queued = bridge.nodes.sources.length * CHUNK_FRAMES;
+    bridge.setHidden(true);
+    bridge.wait(1.0);
+    bridge.setHidden(false);
+    assert.equal(bridge.library.DxAudioWebFlushAfter(bridge.handle, 0.01), queued);
+}
+
+// Only a voice that sounded fades in. The first sound of an idle voice keeps its attack.
+for (const stops of [false, true]) {
+    const bridge = openBridge();
+    if (stops) {
+        bridge.fill();
+    }
+    bridge.setHidden(true);
+    bridge.wait(0.3);
+    if (stops) {
+        bridge.library.DxAudioWebStopStream(bridge.handle);
+    }
+    bridge.setHidden(false);
+    const before = bridge.nodes.sources.length;
+    bridge.fill();
+    assert.equal(bridge.visibility.valueAt(bridge.nodes.sources[before].startTime), 1.0);
+}
+
+// A browser refuses audio before the first gesture, and forgets a resume() from before it. The graph waits for it.
 for (const gesture of ["pointerdown", "pointerup", "mousedown", "touchend", "keydown"]) {
     const bridge = openBridge({ needsGesture: true });
-    assert(bridge.fill() >= 0.1);
+    assert.equal(bridge.fill(), -1.0);
     bridge.wait(1.0);
     assert.equal(bridge.context.state, "suspended");
     bridge.gesture(gesture);
     assert.equal(bridge.context.state, "running", `${gesture} does not start the stream`);
-    bridge.wait(0.05);
-    bridge.fill();
+    assert(bridge.fill() >= 0.1);
     assert.equal(bridge.library.DxAudioWebGetUnderrunCount(bridge.handle), 0);
 }

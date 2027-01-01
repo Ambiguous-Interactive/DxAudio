@@ -1884,7 +1884,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(voice.StartLive(), Is.True);
                 Assert.That(sink != null, Is.True);
 
-                // Hide the tab: Update and Pump stop pushing, and queued parameter changes wait for resume.
+                // A hidden tab stops the graph, and a parameter change waits.
                 sink.Hide();
                 int pushesAtHide = sink.PushCount;
                 long frameAtHide = voice.NextSchedulableFrame;
@@ -1899,24 +1899,20 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 Assert.That(voice.NextSchedulableFrame, Is.EqualTo(frameAtHide), "the graph waits for the tab");
                 Assert.That(voice.UnderrunCount, Is.EqualTo(0));
 
-                // Show the tab: next Update calls TryBeginResume, drains hidden-time parameter, and refills to target lead without a stale splice flush.
-                int flushesBeforeShow = voice.FlushCount;
+                // The graph goes on with the change in a new queue.
                 sink.Show();
                 voice.Update();
-
-                Assert.That(sink.BeginResumeCalls, Is.EqualTo(1));
-                Assert.That(sink.NeedsResume, Is.False);
                 Assert.That(pushesAtHide < sink.PushCount, Is.True);
                 Assert.That(voice.BufferedSeconds, Is.GreaterThanOrEqualTo(voice.TargetLeadSeconds));
-                Assert.That(voice.FlushCount, Is.EqualTo(flushesBeforeShow), "resume refills fresh audio directly without splicing stale pre-hide audio");
-                Assert.That(sink.LastChunkPeak, Is.GreaterThan(0.5f), "parameter written while hidden took effect on the resumed audio");
+                Assert.That(sink.LastChunkPeak, Is.GreaterThan(0.5f), "the change from the hidden time is in the new queue");
                 Assert.That(voice.UnderrunCount, Is.EqualTo(0));
 
-                // A later parameter update joins the new queue, and not the audio from before the hide.
+                // A later change joins this queue, and not the audio from before the hide.
                 sink.Advance(1.0d / 60.0d);
+                int flushes = voice.FlushCount;
                 Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.25f), Is.True);
                 voice.Update();
-                Assert.That(voice.FlushCount, Is.EqualTo(flushesBeforeShow + 1));
+                Assert.That(voice.FlushCount, Is.EqualTo(flushes + 1));
                 Assert.That(sink.LargestStep(), Is.LessThan(0.05f));
 
                 // Starting while hidden arms playback without pushing until visible.
@@ -1933,6 +1929,58 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
             finally
             {
+                LiveAudioSinks.Register(null);
+            }
+        }
+
+        [Test]
+        public void LiveVoiceOnAPlatformSinkFollowsTheVolumeThatUnityAppliesToANativeVoice()
+        {
+            using MadeObjects made = new();
+            FakePlatformSink sink = null;
+            float listenerVolume = AudioListener.volume;
+            LiveAudioSinks.Register(
+                (int sampleRate, int channels, double leadSeconds, out ILiveAudioSink created) =>
+                {
+                    sink = new FakePlatformSink(sampleRate, channels, leadSeconds);
+                    created = sink;
+                    return true;
+                }
+            );
+            try
+            {
+                DspPolyBlepOscillatorAsset oscAsset = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.10f }));
+                DspGraphAsset graphAsset = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("osc", oscAsset) }, OutputNode = "osc" }));
+                DspLiveVoice voice = CreateVoice(made);
+                AudioSource source = voice.GetComponent<AudioSource>();
+                AudioListener.volume = 0.5f;
+                Assert.That(voice.TryPrepare(graphAsset, 29UL, long.MaxValue, out string error), Is.True, error);
+                Assert.That(sink.Volume, Is.EqualTo(0.5f).Within(1e-5f), "prepare");
+                Assert.That(voice.TrySetVolume(0.8f), Is.True);
+                Assert.That(sink.Volume, Is.EqualTo(0.4f).Within(1e-5f), "set volume");
+
+                AudioListener.volume = 0.25f;
+                Assert.That(voice.StartLive(), Is.True);
+                Assert.That(sink.Volume, Is.EqualTo(0.2f).Within(1e-5f), "start");
+
+                AssertFollows(0.1f, "source volume", () => source.volume = 0.5f);
+                AssertFollows(0.4f, "a source that ignores the listener", () => source.ignoreListenerVolume = true);
+                AssertFollows(0f, "mute", () => source.mute = true);
+                AssertFollows(0.4f, "no mute", () => source.mute = false);
+                AssertFollows(0f, "pause", () => AudioListener.pause = true);
+                AssertFollows(0.4f, "a source that ignores the pause", () => source.ignoreListenerPause = true);
+
+                void AssertFollows(float expected, string label, Action change)
+                {
+                    change();
+                    voice.Update();
+                    Assert.That(sink.Volume, Is.EqualTo(expected).Within(1e-5f), label);
+                }
+            }
+            finally
+            {
+                AudioListener.pause = false;
+                AudioListener.volume = listenerVolume;
                 LiveAudioSinks.Register(null);
             }
         }
@@ -2190,26 +2238,25 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
-        private sealed class FakePlatformSink : ILiveAudioSink, ILiveAudioVisibilitySink, IDisposable
+        private sealed class FakePlatformSink : ILiveAudioSink, IPausableLiveAudioSink, IDisposable
         {
             public bool IsOpen => !Disposed;
             public int SampleRate { get; }
             public int Channels { get; }
             public double BufferedSeconds => IsOpen ? Math.Max(0d, (_queue.Count / (double)SampleRate) - _playedSeconds) : -1d;
             public int UnderrunCount { get; private set; }
-            public bool NeedsResume { get; private set; }
+            public bool IsPaused { get; private set; }
             public bool Disposed { get; private set; }
             public float Volume { get; private set; } = 1f;
             public float Pan { get; private set; }
             public int PushCount { get; private set; }
-            public int BeginResumeCalls { get; private set; }
             public double LastFlushKeepSeconds { get; private set; }
             public float LastChunkPeak { get; private set; }
 
             // The left channel from the start of this queue. The capacity keeps an allocation check clean.
             private readonly List<float> _queue = new(1 << 18);
             private double _playedSeconds;
-            private bool _hidden;
+            private long _firstFrame;
 
             public FakePlatformSink(int sampleRate, int channels, double leadSeconds)
             {
@@ -2220,7 +2267,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             public bool TryPush(float[] interleavedBuffer, int frameCount, out double bufferedSeconds)
             {
-                if (!IsOpen || _hidden || interleavedBuffer == null || frameCount <= 0)
+                if (!IsOpen || IsPaused || interleavedBuffer == null || frameCount <= 0)
                 {
                     bufferedSeconds = -1d;
                     return false;
@@ -2273,14 +2320,14 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 LastFlushKeepSeconds = keepSeconds;
                 int kept = Math.Min(_queue.Count, AudioMath.CeilingToInt((_playedSeconds + keepSeconds) * SampleRate, 0, int.MaxValue));
                 _queue.RemoveRange(kept, _queue.Count - kept);
-                keptEndFrame = kept;
+                keptEndFrame = _firstFrame + kept;
                 return true;
             }
 
             public void Stop()
             {
-                _queue.Clear();
-                _playedSeconds = 0d;
+                DropQueue();
+                _firstFrame = 0L;
             }
 
             public float LargestStep()
@@ -2297,27 +2344,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             public void Hide()
             {
-                _hidden = true;
-                NeedsResume = true;
-                Stop();
+                IsPaused = true;
+                DropQueue();
             }
 
             public void Show()
             {
-                _hidden = false;
-            }
-
-            public bool TryBeginResume()
-            {
-                if (!IsOpen || _hidden)
-                {
-                    return false;
-                }
-
-                ++BeginResumeCalls;
-                NeedsResume = false;
-                Stop();
-                return true;
+                IsPaused = false;
             }
 
             public void Advance(double seconds)
@@ -2333,6 +2366,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 Disposed = true;
                 Stop();
+            }
+
+            private void DropQueue()
+            {
+                _firstFrame += _queue.Count;
+                _queue.Clear();
+                _playedSeconds = 0d;
             }
         }
     }

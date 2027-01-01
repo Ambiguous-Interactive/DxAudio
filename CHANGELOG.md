@@ -16,7 +16,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Play an optional non-looping intro clip into a seamless loop with `MusicTrack.IntroClip` and `MusicTrackOptions.WithIntroClip`, keeping crossfades, ducks, mute, pause, pitch and stop continuous across the hand-off ([#466](https://github.com/Ambiguous-Interactive/DxAudio/issues/466)).
 - Add the optional `WallstopStudios.DxAudio.Components` assembly with allocation-free `SfxEmitter`, `MusicTriggerZone` and `MusicDuckZone` scene trigger components ([#467](https://github.com/Ambiguous-Interactive/DxAudio/issues/467)).
 - Add `DspRenderer.RenderVersion` to `DspAssetBaker` hashes so cached WAVs re-bake once when rendered audio changes ([#580](https://github.com/Ambiguous-Interactive/DxAudio/issues/580)).
-- Play `DspLiveVoice` in WebGL builds through the auto-registered `LiveAudioSinks` Web Audio bridge with click-free 50 ms tab hide/show fading ([#538](https://github.com/Ambiguous-Interactive/DxAudio/issues/538)).
+- Play `DspLiveVoice` in WebGL builds with the same calls as in a native player, and fade it out and in when the browser tab hides and shows ([#538](https://github.com/Ambiguous-Interactive/DxAudio/issues/538)).
 
 ### Changed
 
@@ -24,6 +24,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - **Breaking:** Replace `StopLoop` with `Stop`, `TrySetLoopPosition` with `TrySetPosition` and `TrySetLoopGain` with `TrySetVolume`, which each work for a loop and a one-shot ([#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
 - Move a paused or waiting one-shot with `TrySetPosition`, which returned `false` for it ([#594](https://github.com/Ambiguous-Interactive/DxAudio/issues/594)).
 - **Breaking:** Stack `MusicPlayer.Override` leases in last-in, first-out order so releasing the top override returns to the previous live override instead of dropping directly to the context ([#465](https://github.com/Ambiguous-Interactive/DxAudio/issues/465)).
+- Update `DspLiveVoice` after scripts with the default execution order, so that a change from their `Update` is heard one frame sooner ([#538](https://github.com/Ambiguous-Interactive/DxAudio/issues/538)).
 
 ### Fixed
 
@@ -36,6 +37,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Keep a non-looping `MusicTrack` alive when the game pauses its `AudioSource` directly instead of ending it on the next update ([#596](https://github.com/Ambiguous-Interactive/DxAudio/issues/596)).
 - Let modes that leave a `DspResonatorBank` fade smoothly without bow pull or new strikes instead of cutting to zero and clicking ([#587](https://github.com/Ambiguous-Interactive/DxAudio/issues/587)).
 - Start a `WebLiveAudioSink` stream on the first click, touch or key when it opened before one, and change its volume and pan without a click ([#538](https://github.com/Ambiguous-Interactive/DxAudio/issues/538)).
+- Play a `WebLiveAudioSink` stream that gets a flush in each frame, which stayed silent, and give it the level and balance of a native player ([#538](https://github.com/Ambiguous-Interactive/DxAudio/issues/538)).
 
 ## [0.9.0] - 2026-12-27
 

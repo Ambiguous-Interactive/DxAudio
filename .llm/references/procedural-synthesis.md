@@ -13,12 +13,12 @@ so future sessions do not relitigate it.
 **Decision:** sound reaches the player through four sinks: a baked clip asset, a clip rendered at
 warm-up, a live native voice, and a live Web stream.
 
-| Sink                     | Platforms   | Notes                                                                                                                                                     |
-| ------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Baked clip asset         | all         | zero runtime cost; build-time or editor command                                                                                                           |
-| Rendered clip at warm-up | all         | `AudioClip.Create(stream: false)` plus `SetData`; Web support is partial and gated by the capability report (R5)                                          |
-| Live voice               | native, Web | `DspLiveVoice`: `NativeLiveAudioRingSink` (`OnAudioFilterRead`) on native, auto-registered `WebLiveAudioSink` via `LiveAudioSinks` on Web (Stage 1, #538) |
-| Live stream              | Web         | `.jslib` Web Audio bridge on one clock (`WallstopStudios.DxAudio.WebGL`, Option B; decided by W1), with 50 ms click-free tab hide/show fade               |
+| Sink                     | Platforms   | Notes                                                                                                                                       |
+| ------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Baked clip asset         | all         | zero runtime cost; build-time or editor command                                                                                             |
+| Rendered clip at warm-up | all         | `AudioClip.Create(stream: false)` plus `SetData`; Web support is partial and gated by the capability report (R5)                            |
+| Live voice               | native, Web | `DspLiveVoice`: `NativeLiveAudioRingSink` (`OnAudioFilterRead`) on native, `WebLiveAudioSink` on Web (Stage 1, #538)                        |
+| Live stream              | Web         | `.jslib` Web Audio bridge on one clock (`WallstopStudios.DxAudio.WebGL`, Option B; decided by W1), with 50 ms click-free tab hide/show fade |
 
 **Reason:** on Web, `OnAudioFilterRead` and the Scriptable Audio Pipeline are unsupported, streaming
 clips are unsupported, non-streaming `AudioClip.Create` with `SetData` is partially supported, and
@@ -62,10 +62,13 @@ latency.
 
 - Keep each gain's schedule in the bridge. `AudioParam.value` is late, and `cancelAndHoldAtTime` adds no event when no
   ramp runs, so the next ramp starts at the last event and the level jumps. That click was -9.6 dBFS at a tab hide.
-- Call `resume()` from a gesture listener. A call from before the first click or key has no later effect, and the pump
-  stops at its lead while the clock stands still.
-- Judge clicks with `scripts/unity/webgl_bridge_render.js`, which renders the bridge in the browser's own engine. A model
-  of Web Audio passed the click above. The drive runs with autoplay allowed, so only the Node test covers gestures.
+- Call `resume()` from a gesture listener. A call from before the first click or key has no later effect.
+- Render nothing while `IPausableLiveAudioSink.IsPaused`. A graph cannot render a frame again, so audio that no one hears
+  moves it on.
+- After a flush, continue at the first frame that was cut. A new queue for each flush starts 30 ms ahead and is cut again
+  in the next frame, so a voice with a change in each frame stayed silent.
+- Judge the output with `scripts/unity/webgl_bridge_render.js`, which renders the bridge in the browser's own engine. A
+  model of Web Audio passed the click above. The drive runs with autoplay allowed, so only the Node test covers gestures.
 
 ### Drum loop parity
 

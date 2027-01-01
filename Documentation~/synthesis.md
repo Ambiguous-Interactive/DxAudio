@@ -355,9 +355,8 @@ step to leave the first 0.125 seconds silent. A kick with its default trigger st
 - **At load time.** Use a recipe for short sounds that depend on game settings. Native and Web players can reuse the
   rendered clip. On Web the renderer writes the whole clip at once. Keep clips short and start browser playback
   from a click or tap.
-- **During play.** For continuous parameter changes, use `DspLiveVoice` on native players and WebGL. On native
-  players it streams into `OnAudioFilterRead`. On WebGL, `WebLiveAudioSink` registers itself with `LiveAudioSinks`
-  at startup so `DspLiveVoice` pumps through the Web Audio bridge automatically from `Update`.
+- **During play.** For continuous parameter changes, use `DspLiveVoice`. It plays in native players and in
+  [WebGL](#play-a-live-voice-on-webgl).
 
 ## Name a node or a parameter
 
@@ -616,9 +615,7 @@ and try again. The minimum lead is 10 ms.
 
 ## Play a live voice on WebGL
 
-`DspLiveVoice` uses the same public calls on native and WebGL builds. On WebGL, `WebLiveAudioSink`
-registers with `LiveAudioSinks` before the first scene loads, and `DspLiveVoice.Update` tops up the
-Web Audio bridge each frame:
+`DspLiveVoice` needs no setup in a WebGL build, and you use the same calls as in a native player:
 
 <!-- snippet: unity statements DspLiveVoice voice, DspGraphAsset graph -->
 
@@ -645,6 +642,13 @@ code for it.
 
 When the browser tab hides, the voice fades out over 50 ms and pauses. When the tab shows again, the voice
 fades back in and goes on. It drops the audio that waited in the queue, up to the render lead.
+
+The voice plays through Web Audio, beside Unity's mixer:
+
+- It follows the volume and mute of its `AudioSource`, `AudioListener.volume` and `AudioListener.pause`. A pause
+  makes the voice silent, but its graph goes on.
+- Mixer groups, audio filters and 3D settings have no effect. Use `TrySetVolume` and `TrySetPan`.
+- Keep the render chunk at 1024 frames or less. A parameter change waits for the chunk that plays.
 
 The voice renders on the main thread, so a long frame beyond the render lead (100 ms by default)
 causes an audible gap. Watch `UnderrunCount`, `LastPumpMilliseconds` and `PeakPumpMilliseconds` to

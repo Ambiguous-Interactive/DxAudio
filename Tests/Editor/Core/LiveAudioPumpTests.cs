@@ -377,35 +377,6 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(LiveAudioSinks.HasFactory, Is.False);
         }
 
-        [Test]
-        public void ResetQueueRewindsCursorWithoutClearingCumulativeCounters()
-        {
-            LiveAudioPump pump = new();
-            Assert.That(pump.TryPrepare(48_000, 1, chunkFrames: 512, targetLeadSeconds: 0.100d), Is.True);
-            StubSink sink = new(48_000, 1);
-            RampProducer producer = new(gain: 0.25f);
-
-            int pushed = pump.Pump(producer, sink, () => 0.75d);
-            Assert.That(0 < pushed, Is.True);
-            Assert.That(pump.TryNotifyParameterChanged(producer, sink, () => 0.5d), Is.True);
-            long chunksBefore = pump.ChunksPushed;
-            int flushesBefore = pump.FlushCount;
-            double peakBefore = pump.PeakPumpMilliseconds;
-
-            sink.Stop();
-            pump.ResetQueue();
-
-            Assert.That(pump.FrameCursor, Is.EqualTo(0L));
-            Assert.That(pump.LastBufferedSeconds, Is.EqualTo(0d));
-            Assert.That(pump.ChunksPushed, Is.EqualTo(chunksBefore));
-            Assert.That(pump.FlushCount, Is.EqualTo(flushesBefore));
-            Assert.That(pump.PeakPumpMilliseconds, Is.EqualTo(peakBefore));
-
-            int refilled = pump.Pump(producer, sink, () => 0.25d);
-            Assert.That(0 < refilled, Is.True);
-            Assert.That(pump.ChunksPushed, Is.EqualTo(chunksBefore + refilled));
-        }
-
         private sealed class DisposableStubSink : ILiveAudioSink, IDisposable
         {
             public bool IsOpen { get; }

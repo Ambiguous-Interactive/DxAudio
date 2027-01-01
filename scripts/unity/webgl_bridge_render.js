@@ -5,8 +5,9 @@
     listener would hear, stops at each game frame, and lets the bridge act there, so no device or slow frame changes the
     result. Do not judge a click from a model of Web Audio instead: one passed a hide that clicked at -9.6 dBFS (#538).
 
-    `window.__renderBridge(source)` resolves to one entry for each case, with the loudest step after each event. The
-    step is the second difference, which for the 440 Hz tone alone is under -48 dBFS.
+    `window.__renderBridge(source)` resolves to one entry for each case, with the loudest step after each event and the
+    quietest 50 ms of the time that must sound. The step is the second difference, which for the 440 Hz tone alone is
+    under -48 dBFS.
 */
 window.__renderBridge = async function (source) {
     "use strict";
@@ -29,10 +30,15 @@ window.__renderBridge = async function (source) {
         [2.9, "volume", 0.3],
         [2.9, "volume", 1.0],
     ];
+    var sounding = [
+        [0.1, 1.1],
+        [1.65, 1.9],
+        [2.45, 3.2],
+    ];
     var seconds = 3.3;
     var readTime = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, "currentTime").get;
 
-    async function renderCase(name, sampleRate, channels, lagSeconds) {
+    async function renderCase(name, sampleRate, channels, lagSeconds, changesEachFrame) {
         var heap = new Float32Array(chunkFrames * channels);
         var listeners = [];
         var page = {
@@ -65,8 +71,12 @@ window.__renderBridge = async function (source) {
 
         // The rules of DspLiveVoice and LiveAudioPump.
         function pump() {
-            if (library.DxAudioWebNeedsResume(handle) && !library.DxAudioWebBeginResume(handle)) {
+            if (library.DxAudioWebIsPaused()) {
                 return;
+            }
+            if (changesEachFrame) {
+                // The tone depends only on its frame, so the output must not show where the old queue ends.
+                cursor = library.DxAudioWebFlushAfter(handle, 0.01);
             }
             var buffered = library.DxAudioWebGetBufferedSeconds(handle);
             while (buffered >= 0.0 && buffered < leadSeconds) {
@@ -125,11 +135,17 @@ window.__renderBridge = async function (source) {
         }
 
         var end = seconds - leadSeconds;
+        var quietest = Infinity;
+        sounding.forEach(function (span) {
+            for (var from = span[0]; from + 0.05 <= span[1]; from += 0.05) {
+                quietest = Math.min(quietest, measure(from, from + 0.05).rms);
+            }
+        });
         return {
             name: name,
             underruns: library.DxAudioWebGetUnderrunCount(handle),
             steadyDbfs: measure(0.1, marks[0].time).stepDbfs,
-            playingRms: measure(end - 0.1, end).rms,
+            playingRms: quietest,
             events: marks.map(function (mark, index) {
                 var next = index + 1 < marks.length ? marks[index + 1].time : end;
                 // A short hide has no time to become silent, and the two changes in one frame share a window.
@@ -140,8 +156,10 @@ window.__renderBridge = async function (source) {
     }
 
     return [
-        await renderCase("48 kHz mono", 48000, 1, 0.0),
-        await renderCase("48 kHz mono, clock 8 ms late", 48000, 1, 0.008),
-        await renderCase("44.1 kHz stereo, clock 5 ms late", 44100, 2, 0.005),
+        await renderCase("48 kHz mono", 48000, 1, 0.0, false),
+        await renderCase("48 kHz mono, clock 8 ms late", 48000, 1, 0.008, false),
+        await renderCase("44.1 kHz stereo, clock 5 ms late", 44100, 2, 0.005, false),
+        await renderCase("48 kHz stereo, a change in each frame", 48000, 2, 0.0, true),
+        await renderCase("44.1 kHz mono, a change in each frame, clock 5 ms late", 44100, 1, 0.005, true),
     ];
 };

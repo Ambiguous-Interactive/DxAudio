@@ -3,11 +3,8 @@ namespace WallstopStudios.DxAudio
     using System;
     using System.Threading;
 
-    /// <summary>
-    /// Registry for the platform live audio sink factory (for example, the WebGL Web Audio bridge).
-    /// Native players leave this unset and use <see cref="NativeLiveAudioRingSink"/>.
-    /// </summary>
-    public static class LiveAudioSinks
+    /// <summary>The sink that a platform assembly supplies, such as the Web Audio bridge. Native players have none.</summary>
+    internal static class LiveAudioSinks
     {
         /// <summary>Creates a platform <see cref="ILiveAudioSink"/> for the requested stream format and render lead.</summary>
         public delegate bool Factory(int sampleRate, int channels, double leadSeconds, out ILiveAudioSink sink);

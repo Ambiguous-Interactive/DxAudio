@@ -87,7 +87,6 @@
             report.live = {
                 ok: false,
                 option: "",
-                hasFactory: null,
                 started: 0,
                 canceled: 0,
                 underruns: 0,
@@ -700,9 +699,6 @@
                         liveSummary.ok = parsed.ok === true;
                         if (typeof parsed.option === "string") {
                             liveSummary.option = parsed.option;
-                        }
-                        if (typeof parsed.hasFactory === "boolean") {
-                            liveSummary.hasFactory = parsed.hasFactory;
                         }
                         if (typeof parsed.p95CpuMs === "number") {
                             liveSummary.p95CpuMs = parsed.p95CpuMs;

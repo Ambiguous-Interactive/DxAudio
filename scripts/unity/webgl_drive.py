@@ -331,13 +331,6 @@ def evaluate_live_report(live: Mapping[str, object], minimum_seconds: float = 0.
     option = str(live.get("option") or "?")
     if live.get("ok") is not True:
         findings.append(_fail(f"the WebGL live stream (option {option}) did not report ok:true"))
-    if "hasFactory" in live and live.get("hasFactory") is not True:
-        findings.append(
-            _fail(
-                "LiveAudioSinks.HasFactory was not true in WebGL; WebLiveAudioSink did not "
-                "auto-register on startup"
-            )
-        )
     duration = _optional_finite_float(live.get("durationSeconds"))
     if minimum_seconds > 0.0 and (duration is None or duration < minimum_seconds):
         findings.append(
@@ -532,7 +525,7 @@ def evaluate_bridge_render(cases: object) -> list[Finding]:
         if silenced == 0:
             findings.append(_fail(f"the rendered bridge ({name}) measured no silence after a hide"))
         if _coerce_float(case.get("playingRms")) < SILENT_RMS:
-            findings.append(_fail(f"the rendered bridge ({name}) ended silent"))
+            findings.append(_fail(f"the rendered bridge ({name}) was silent while it played"))
     if count == 0:
         findings.append(_fail("the browser did not render the Web Audio bridge"))
     if not findings:
