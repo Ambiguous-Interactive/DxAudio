@@ -34,7 +34,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(output, Is.EqualTo(Path.GetFullPath(_folder)));
             string[] files = Directory.GetFiles(output);
-            for (int i = 0; i < files.Length; ++i)
+            int fileCount = files.Length;
+            for (int i = 0; i < fileCount; ++i)
             {
                 files[i] = Path.GetFileName(files[i]);
             }

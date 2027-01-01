@@ -6,7 +6,7 @@ namespace WallstopStudios.DxAudio.Worklet
     using System.Text;
 
     /// <summary>The functions that <c>dxaudio-worklet.js</c> calls. Each voice of a page is a handle in one instance of the module.</summary>
-    internal static unsafe class WorkletExports
+    internal static class WorkletExports
     {
         /// <summary>Changes with each change to these functions, because a browser can hold an old file of one half.</summary>
         private const int Version = 1;
@@ -24,21 +24,21 @@ namespace WallstopStudios.DxAudio.Worklet
         }
 
         [UnmanagedCallersOnly(EntryPoint = "dx_alloc")]
-        public static byte* Allocate(int bytes)
+        public static IntPtr Allocate(int bytes)
         {
-            return (byte*)NativeMemory.Alloc((nuint)bytes);
+            return Marshal.AllocHGlobal(bytes);
         }
 
         [UnmanagedCallersOnly(EntryPoint = "dx_free")]
-        public static void Free(byte* memory)
+        public static void Free(IntPtr memory)
         {
-            NativeMemory.Free(memory);
+            Marshal.FreeHGlobal(memory);
         }
 
         /// <summary>Returns a handle from 0, or -1 with a reason for <see cref="CopyError"/>.</summary>
         [UnmanagedCallersOnly(EntryPoint = "dx_open")]
         public static int Open(
-            byte* document,
+            IntPtr document,
             int documentBytes,
             int sampleRate,
             int channels,
@@ -51,7 +51,7 @@ namespace WallstopStudios.DxAudio.Worklet
         {
             try
             {
-                string text = Encoding.UTF8.GetString(document, documentBytes);
+                string text = Marshal.PtrToStringUTF8(document, documentBytes);
                 long frames = totalFrames < EndlessFrames ? (long)totalFrames : long.MaxValue;
                 ulong seed = ((ulong)seedHigh << 32) | seedLow;
                 if (!WorkletVoice.TryOpen(text, sampleRate, channels, blockFrames, seed, frames, parameterCapacity, AllocateBlock, out WorkletVoice voice, out _error))
@@ -77,10 +77,12 @@ namespace WallstopStudios.DxAudio.Worklet
         }
 
         [UnmanagedCallersOnly(EntryPoint = "dx_error")]
-        public static int CopyError(byte* target, int capacity)
+        public static int CopyError(IntPtr target, int capacity)
         {
-            ReadOnlySpan<char> text = _error;
-            return Encoding.UTF8.GetBytes(text.Slice(0, Math.Min(text.Length, capacity / 3)), new Span<byte>(target, capacity));
+            byte[] bytes = Encoding.UTF8.GetBytes(_error);
+            int length = Math.Min(bytes.Length, capacity);
+            Marshal.Copy(bytes, 0, target, length);
+            return length;
         }
 
         [UnmanagedCallersOnly(EntryPoint = "dx_close")]
@@ -90,15 +92,15 @@ namespace WallstopStudios.DxAudio.Worklet
         }
 
         [UnmanagedCallersOnly(EntryPoint = "dx_block")]
-        public static float* GetBlock(int handle)
+        public static IntPtr GetBlock(int handle)
         {
-            return (float*)Marshal.UnsafeAddrOfPinnedArrayElement(Voices[handle].Block, 0);
+            return Marshal.UnsafeAddrOfPinnedArrayElement(Voices[handle].Block, 0);
         }
 
         [UnmanagedCallersOnly(EntryPoint = "dx_parameter")]
-        public static int AddParameter(int handle, byte* node, int nodeBytes, byte* key, int keyBytes)
+        public static int AddParameter(int handle, IntPtr node, int nodeBytes, IntPtr key, int keyBytes)
         {
-            return Voices[handle].AddParameter(new(Encoding.UTF8.GetString(node, nodeBytes), Encoding.UTF8.GetString(key, keyBytes)));
+            return Voices[handle].AddParameter(new(Marshal.PtrToStringUTF8(node, nodeBytes), Marshal.PtrToStringUTF8(key, keyBytes)));
         }
 
         [UnmanagedCallersOnly(EntryPoint = "dx_post")]

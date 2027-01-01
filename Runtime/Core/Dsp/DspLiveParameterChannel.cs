@@ -287,11 +287,11 @@ namespace WallstopStudios.DxAudio
         /// <summary>Takes the pending value of a slot, and the value that it replaced on the other side of 0.5, for a graph that plays elsewhere.</summary>
         internal bool TryTake(int slot, out float? edge, out float value)
         {
-            edge = null;
-            value = 0f;
             int bits = _drainThread == 0 && Volatile.Read(ref _clearing) == 0 ? Consume(slot) : Empty;
             if (bits == Empty)
             {
+                edge = null;
+                value = 0f;
                 return false;
             }
 

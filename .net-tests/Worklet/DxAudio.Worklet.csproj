@@ -5,7 +5,6 @@
     <OutputType>Library</OutputType>
     <AssemblyName>dxaudio-worklet</AssemblyName>
     <LangVersion>9.0</LangVersion>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <!-- The compiler package replaces the WebAssembly workload of the SDK. -->
