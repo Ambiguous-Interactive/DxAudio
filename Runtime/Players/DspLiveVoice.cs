@@ -138,7 +138,6 @@ namespace WallstopStudios.DxAudio
         private readonly NativeLiveAudioRingSink _sink = new();
         private readonly DspLiveGraphProducer _producer = new();
         private ILiveAudioSink _platformSink;
-        private IPausableLiveAudioSink _pausableSink;
         private DspLiveParameterChannel _channel;
         private float _volume = 1f;
         private float _pan;
@@ -568,11 +567,6 @@ namespace WallstopStudios.DxAudio
 
         private int PumpCore()
         {
-            if (_pausableSink?.IsPaused == true)
-            {
-                return 0;
-            }
-
             int applied = _producer.DrainParameters(_channel);
             if (Interrupted())
             {
@@ -1107,7 +1101,6 @@ namespace WallstopStudios.DxAudio
         {
             ILiveAudioSink platformSink = Volatile.Read(ref _platformSink);
             Volatile.Write(ref _platformSink, null);
-            _pausableSink = null;
             _listenerVolume = 1f;
             if (platformSink != null)
             {
@@ -1139,7 +1132,6 @@ namespace WallstopStudios.DxAudio
                 }
 
                 Volatile.Write(ref _platformSink, platformSink);
-                _pausableSink = platformSink as IPausableLiveAudioSink;
                 _listenerVolume = ReadListenerVolume();
                 _ = _pump.TrySetVolume(platformSink, _volume * _listenerVolume);
                 _ = _pump.TrySetPan(platformSink, _pan);

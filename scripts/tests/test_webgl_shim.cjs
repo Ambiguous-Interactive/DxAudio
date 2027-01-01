@@ -424,19 +424,23 @@ for (const frameRate of [30, 60, 144]) {
 }
 
 // A phone call stops the clock, and the browser can refuse the first resume() after it.
-for (const state of ["suspended", "interrupted"]) {
+for (const [state, refusals] of [
+    ["suspended", 2],
+    ["interrupted", 2],
+    ["suspended", Infinity],
+]) {
     const bridge = openBridge();
     bridge.fill();
     bridge.setHidden(true);
     bridge.context.state = state;
     bridge.wait(1.0);
-    bridge.refuse(2);
+    bridge.refuse(refusals);
     bridge.setHidden(false);
     for (let frame = 0; frame < 60; ++frame) {
         bridge.fill();
         bridge.wait(1.0 / 60.0);
     }
-    assert.equal(bridge.context.state, "running", `${state}: no second resume()`);
+    assert.equal(bridge.context.state, refusals === 2 ? "running" : state, `${state}: no second resume()`);
     assert(bridge.resumes() <= 6, `${state}: ${bridge.resumes()} calls`);
 }
 
