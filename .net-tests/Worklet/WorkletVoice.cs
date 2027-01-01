@@ -20,6 +20,7 @@ namespace WallstopStudios.DxAudio.Worklet
         private readonly DspLiveGraphProducer _producer = new();
         private readonly DspLiveParameterChannel _channel;
         private readonly List<DspParameterAddress> _parameters = new();
+        private readonly List<long> _lastFrames = new();
 
         private WorkletVoice(float[] block, int parameterCapacity)
         {
@@ -67,6 +68,7 @@ namespace WallstopStudios.DxAudio.Worklet
         public int AddParameter(in DspParameterAddress address)
         {
             _parameters.Add(address);
+            _lastFrames.Add(-1L);
             return _parameters.Count - 1;
         }
 
@@ -89,7 +91,16 @@ namespace WallstopStudios.DxAudio.Worklet
         /// <summary>Schedules a change. One that comes late applies to the audio that renders next.</summary>
         public void Schedule(int parameter, long frame, float value)
         {
-            _ = _producer.TryScheduleParameter(Math.Max(frame, _producer.NextSchedulableFrame), _parameters[parameter], value);
+            long next = _producer.NextSchedulableFrame;
+            long last = _lastFrames[parameter];
+            if (frame < last && last < next)
+            {
+                // Both frames have passed, and the value of the later one stays.
+                return;
+            }
+
+            _lastFrames[parameter] = Math.Max(frame, last);
+            _ = _producer.TryScheduleParameter(Math.Max(frame, next), _parameters[parameter], value);
         }
 
         /// <summary>Goes back to the first frame and the first levels. The schedule stays, as on the main thread.</summary>

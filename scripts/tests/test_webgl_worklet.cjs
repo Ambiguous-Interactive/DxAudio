@@ -390,6 +390,21 @@ const tests = {
         assert.deepEqual(play(true), play(false));
     },
 
+    async "counts a graph that starts its own note as active from the start"() {
+        const note = { ...TONE, nodes: [{ name: "tone", type: "source.envelope" }, TONE.nodes[1]], parameters: [{ nodePath: "tone", parameterKey: "gate", value: 1 }] };
+        for (const document of [note, { ...note, parameters: [] }]) {
+            const worklet = loadWorklet();
+            const voice = worklet.open({ document: JSON.stringify(document) });
+            assert.equal(voice.last().isActive, false);
+            voice.send(["start"]);
+            assert.equal(voice.last().isActive, true, "the first block decides");
+            worklet.render([voice]);
+            assert.equal(voice.last().isActive, document === note);
+            voice.send(["stop", 1]);
+            assert.equal(voice.last().isActive, false);
+        }
+    },
+
     async "tells when the last source ends"() {
         const drum = { ...TONE, nodes: [{ name: "tone", type: "source.kick-drum" }, TONE.nodes[1]] };
         const worklet = loadWorklet();

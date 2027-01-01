@@ -28,9 +28,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         [Test]
         public void ABuildGetsTheScriptTheModuleAndItsNotices()
         {
-            // A second build writes over the files of the first one.
-            _ = DxAudioWebWorkletBuild.WriteFiles(_folder);
-            string output = DxAudioWebWorkletBuild.WriteFiles(_folder);
+            string output = DxAudioWebWorkletBuild.WriteFiles(DxAudioWebWorkletBuild.FindSourceFolder(), _folder);
 
             Assert.That(output, Is.EqualTo(Path.GetFullPath(_folder)));
             string[] files = Directory.GetFiles(output);
@@ -49,6 +47,35 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             using GZipStream module = new(packed, CompressionMode.Decompress);
             Assert.That(module.Read(header, 0, header.Length), Is.EqualTo(header.Length));
             Assert.That(header, Is.EqualTo(new byte[] { 0, (byte)'a', (byte)'s', (byte)'m' }));
+        }
+
+        [Test]
+        public void ASecondBuildWritesOverTheFilesOfAReadOnlyPackage()
+        {
+            string source = Path.Combine(_folder, "source");
+            string output = Path.Combine(_folder, "output");
+            _ = Directory.CreateDirectory(source);
+            string[] names = { "LICENSES.txt", "dxaudio-worklet.js", "dxaudio-worklet.wasm.bytes" };
+            try
+            {
+                foreach (string name in names)
+                {
+                    string file = Path.Combine(source, name);
+                    File.WriteAllText(file, name);
+                    File.SetAttributes(file, FileAttributes.ReadOnly);
+                }
+
+                _ = DxAudioWebWorkletBuild.WriteFiles(source, output);
+                _ = DxAudioWebWorkletBuild.WriteFiles(source, output);
+                Assert.That(File.ReadAllText(Path.Combine(output, "dxaudio-worklet.js")), Is.EqualTo("dxaudio-worklet.js"));
+            }
+            finally
+            {
+                foreach (string name in names)
+                {
+                    File.SetAttributes(Path.Combine(source, name), FileAttributes.Normal);
+                }
+            }
         }
     }
 }

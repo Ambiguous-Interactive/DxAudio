@@ -234,7 +234,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.TryScheduleParameter(0L, gain, 0.5f), Is.True);
             Assert.That(voice.StartLive(), Is.True);
             Sink.GraphFrame = 4_800L;
+            _ = voice.Pump();
             long next = voice.NextSchedulableFrame;
+            // The sound goes on while a script schedules its notes from one frame.
+            Sink.GraphFrame += 128L;
 
             Assert.That(voice.TryScheduleParameter(next - 1L, gain, 0.6f), Is.False);
             Assert.That(voice.TryScheduleParameter(next, gain, 0.7f), Is.True);

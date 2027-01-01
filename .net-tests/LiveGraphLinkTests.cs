@@ -423,12 +423,80 @@ namespace WallstopStudios.DxAudio.Tests
                 sink.Voice.Render(BlockFrames);
             }
 
+            link.Pump(copy, channel);
             long next = (10 * BlockFrames) + 480L;
             Assert.That(link.NextSchedulableFrame(copy), Is.EqualTo(next));
+            sink.Voice.Render(BlockFrames);
             Assert.That(link.TrySchedule(copy, next - 1L, gain, 0.5f), Is.False, "A message could come too late for this frame.");
             Assert.That(link.TrySchedule(copy, next, gain, 0.6f), Is.True);
             Assert.That(link.TrySchedule(copy, next, new("osc", "missing"), 1f), Is.False);
             Assert.That(sink.Calls, Is.EqualTo(new[] { "add osc gain", "schedule 0 0 0.5", "start", $"schedule 0 {next} 0.6" }));
+        }
+
+        [Test]
+        public void AVoiceThatWaitsForItsStartOrAChangeIsActive()
+        {
+            DspModuleDefinition pulse = new(
+                "Pulse",
+                new[] { DspModuleNodeDefinition.ForSource("env", () => new DspEnvelope()), DspModuleNodeDefinition.ForJunction("out") },
+                new[] { DspModuleEdgeDefinition.ForAudio("env", "out") },
+                string.Empty,
+                "out"
+            );
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(pulse);
+            DspLiveParameterChannel channel = new(Capacity);
+            HostedSink sink = new();
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            Assert.That(link.HasActiveSources(copy, channel), Is.False);
+
+            link.Start();
+            Assert.That(link.HasActiveSources(copy, channel), Is.True, "The asset can start its own notes.");
+
+            sink.GraphState = LiveGraphState.Ready;
+            link.Pump(copy, channel);
+            Assert.That(link.HasActiveSources(copy, channel), Is.False);
+
+            sink.IsPaused = true;
+            Assert.That(channel.TryWrite(new("env", "gate"), 1f), Is.True);
+            link.Pump(copy, channel);
+            Assert.That(link.HasActiveSources(copy, channel), Is.True, "A hit that waits for the first click.");
+
+            sink.IsPaused = false;
+            link.Pump(copy, channel);
+            Assert.That(sink.HasActiveSources, Is.True);
+            Assert.That(link.HasActiveSources(copy, channel), Is.True);
+        }
+
+        [Test]
+        public void OfTwoLateChangesTheOneForTheLaterFrameStays()
+        {
+            for (int lateBlocks = 0; lateBlocks <= 4; lateBlocks += 2)
+            {
+                (_, DspGraph graph) = Prepare(CreateTone());
+                HostedSink sink = new();
+                Assert.That(new LiveGraphLink().TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+                WorkletVoice voice = sink.Voice;
+                int gain = voice.AddParameter(new("osc", "gain"));
+                int pulseWidth = voice.AddParameter(new("osc", "pulseWidth"));
+                for (int block = 0; block < lateBlocks; ++block)
+                {
+                    voice.Render(BlockFrames);
+                }
+
+                voice.Schedule(gain, 200L, 0.9f);
+                voice.Schedule(gain, 100L, 0.1f);
+                voice.Schedule(pulseWidth, 100L, 0.25f);
+                for (int block = 0; block < 8; ++block)
+                {
+                    voice.Render(BlockFrames);
+                }
+
+                Assert.That(Capture(voice.Producer), Has.Some.EqualTo(("osc", -1, "gain", 0.9f, false)), $"{lateBlocks} blocks late");
+                voice.Schedule(gain, 200L, 0.7f);
+                voice.Render(BlockFrames);
+                Assert.That(Capture(voice.Producer), Has.Some.EqualTo(("osc", -1, "gain", 0.7f, false)), "The same frame again: the last call stays.");
+            }
         }
 
         [Test]
@@ -486,7 +554,7 @@ namespace WallstopStudios.DxAudio.Tests
             sink.GraphState = LiveGraphState.Failed;
             Assert.That(link.HasFailed, Is.True);
             Assert.That(link.HasPlayed, Is.True);
-            Assert.That(link.HasActiveSources(copy), Is.EqualTo(copy.HasActiveSources));
+            Assert.That(link.HasActiveSources(copy, new DspLiveParameterChannel(Capacity)), Is.EqualTo(copy.HasActiveSources));
             link.Close();
             Assert.That(link.HasFailed, Is.False);
             Assert.That(link.HasPlayed, Is.False);

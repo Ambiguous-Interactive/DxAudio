@@ -149,6 +149,7 @@
             this.isClosed = false;
             this.isPlaying = false;
             this.isHeld = false;
+            this.isStarting = false;
             this.level = 1.0;
             this.pass = 0;
             this.received = 0;
@@ -205,7 +206,8 @@
         }
 
         report(state) {
-            this.wasActive = wasm.dx_active(this.handle) !== 0;
+            // A graph can start its own notes, and it does so with the first block.
+            this.wasActive = this.isStarting || wasm.dx_active(this.handle) !== 0;
             this.port.postMessage({
                 state: state || "position",
                 pass: this.pass,
@@ -265,6 +267,7 @@
                     break;
                 case "start":
                     this.isPlaying = true;
+                    this.isStarting = true;
                     this.isHeld = false;
                     this.level = 1.0;
                     this.resetClock();
@@ -272,6 +275,7 @@
                 case "stop":
                     wasm.dx_reset(this.handle);
                     this.isPlaying = false;
+                    this.isStarting = false;
                     this.pass = call[1];
                     this.gaps = 0;
                     break;
@@ -346,6 +350,7 @@
 
         render(output) {
             this.watchClock();
+            this.isStarting = false;
             var length = output[0].length;
             for (var start = 0; start < length; start += this.blockFrames) {
                 var frames = Math.min(this.blockFrames, length - start);

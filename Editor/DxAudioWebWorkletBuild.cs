@@ -19,16 +19,15 @@ namespace WallstopStudios.DxAudio.Editor
         private const string LicensesName = "LICENSES.txt";
         private const string OutputFolder = "Library/DxAudioWorklet";
 
-        /// <summary>Writes the script and the packed module to <paramref name="folder"/> and returns its full path.</summary>
-        internal static string WriteFiles(string folder)
+        /// <summary>Writes the files of <paramref name="source"/> to <paramref name="folder"/>, with the module packed, and returns its full path.</summary>
+        internal static string WriteFiles(string source, string folder)
         {
             string output = Path.GetFullPath(folder);
-            string source = FindSourceFolder();
             _ = Directory.CreateDirectory(output);
-            File.Copy(Path.Combine(source, ScriptName), Path.Combine(output, ScriptName), overwrite: true);
+            CopyBytes(source, output, ScriptName);
 
             // The module holds code of the .NET runtime, whose license asks for its notice in each copy.
-            File.Copy(Path.Combine(source, LicensesName), Path.Combine(output, LicensesName), overwrite: true);
+            CopyBytes(source, output, LicensesName);
 
             // Few servers pack a .wasm file from this folder, and it is three times as large.
             using FileStream module = File.OpenRead(Path.Combine(source, ModuleName));
@@ -39,7 +38,7 @@ namespace WallstopStudios.DxAudio.Editor
         }
 
         // The package can be in Packages or in Assets.
-        private static string FindSourceFolder()
+        internal static string FindSourceFolder()
         {
             string definition = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(WebAssemblyName);
             string folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(definition)) ?? string.Empty, "Worklet");
@@ -51,12 +50,18 @@ namespace WallstopStudios.DxAudio.Editor
             return folder;
         }
 
+        // File.Copy also copies a read-only mark, such as Perforce sets, and then the next build cannot write over the file.
+        private static void CopyBytes(string source, string output, string name)
+        {
+            File.WriteAllBytes(Path.Combine(output, name), File.ReadAllBytes(Path.Combine(source, name)));
+        }
+
         /// <inheritdoc />
         public override void PrepareForBuild(BuildPlayerContext buildPlayerContext)
         {
             if (buildPlayerContext.BuildPlayerOptions.target == BuildTarget.WebGL)
             {
-                buildPlayerContext.AddAdditionalPathToStreamingAssets(WriteFiles(OutputFolder), "DxAudio");
+                buildPlayerContext.AddAdditionalPathToStreamingAssets(WriteFiles(FindSourceFolder(), OutputFolder), "DxAudio");
             }
         }
     }

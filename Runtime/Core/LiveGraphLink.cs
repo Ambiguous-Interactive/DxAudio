@@ -127,9 +127,12 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Schedules a change on both graphs, when <paramref name="copy"/> accepts it.</summary>
+        /// <remarks>
+        /// The copy moves only with <see cref="Pump"/>, so a frame from <see cref="NextSchedulableFrame"/> stays good for the whole update.
+        /// The sound goes on in that time. A change that comes too late for its frame applies to the next one.
+        /// </remarks>
         public bool TrySchedule(DspLiveGraphProducer copy, long frame, in DspParameterAddress address, float value)
         {
-            Follow(copy);
             if (!copy.TryScheduleParameter(frame, address, value))
             {
                 return false;
@@ -145,10 +148,10 @@ namespace WallstopStudios.DxAudio
             _sink?.RestoreParameter(FindParameter(address), value);
         }
 
-        /// <summary>Whether the platform's graph has an active source. Before it loads, the copy knows.</summary>
-        public bool HasActiveSources(DspLiveGraphProducer copy)
+        /// <summary>Whether the platform's graph has an active source, or waits for a start or for a change that can begin one.</summary>
+        public bool HasActiveSources(DspLiveGraphProducer copy, DspLiveParameterChannel channel)
         {
-            return IsReady ? _sink.HasActiveSources : copy.HasActiveSources;
+            return _startPending || (IsOpen && 0 < channel.PendingCount) || (IsReady ? _sink.HasActiveSources : copy.HasActiveSources);
         }
 
         // A change that waits in the channel is replaced by the next one. A message to a paused audio thread would only pile up.

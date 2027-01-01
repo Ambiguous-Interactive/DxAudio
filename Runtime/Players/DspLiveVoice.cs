@@ -47,7 +47,7 @@ namespace WallstopStudios.DxAudio
         public bool RendersOnAudioThread => _link.IsReady;
 
         /// <summary>Whether any source node in the prepared graph still reports active output.</summary>
-        public bool HasActiveSources => IsPrepared && _link.HasActiveSources(_producer);
+        public bool HasActiveSources => IsPrepared && _link.HasActiveSources(_producer, _channel);
 
         /// <summary>Prepared output sample rate in hertz; zero until prepared.</summary>
         public int SampleRate => ActiveSink.SampleRate;

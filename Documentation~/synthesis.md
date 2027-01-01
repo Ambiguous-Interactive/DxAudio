@@ -652,12 +652,15 @@ The voice plays through Web Audio, beside Unity's mixer:
 A voice with a `DspGraphAsset` renders on the browser's audio thread, so a slow frame or a garbage collection
 does not interrupt it. You do nothing for this. `RendersOnAudioThread` tells where a voice renders:
 
-| The voice renders on | When                                                                | A long frame                                       |
-| -------------------- | ------------------------------------------------------------------- | -------------------------------------------------- |
-| The audio thread     | The graph is an asset, and the page comes from `https` or localhost | Does not interrupt the sound                       |
-| The main thread      | In each other case                                                  | Makes a gap after the render lead (100 ms default) |
+| The voice renders on | When                                                                                                  | A long frame                                       |
+| -------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| The audio thread     | The graph is an asset with only nodes from this package, and the page comes from `https` or localhost | Does not interrupt the sound                       |
+| The main thread      | In each other case                                                                                    | Makes a gap after the render lead (100 ms default) |
 
-- A graph that your code builds stays on the main thread, because your code can change its nodes at any time.
+- A graph that your code builds stays on the main thread, because your code can change its nodes at any time. So does
+  an asset with a source or an effect of your own.
+- Firefox before 113, Safari before 16.4 and a browser that refuses the sample rate of the voice also use the main
+  thread.
 - Call `TryPrepare` while the game loads. The first voice downloads the renderer, which is 0.6 MB. `StartLive`
   waits for it. If the download fails or takes over 10 seconds, the voice renders on the main thread.
 - A build holds the renderer in `StreamingAssets/DxAudio`, with the licenses of the code in it. Keep that folder
