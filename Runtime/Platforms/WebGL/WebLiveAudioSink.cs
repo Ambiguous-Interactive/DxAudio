@@ -2,11 +2,15 @@ namespace WallstopStudios.DxAudio.WebGL
 {
     using System;
     using System.Runtime.InteropServices;
+    using UnityEngine;
+    using UnityEngine.Scripting;
 
     /// <summary>
-    /// WebGL live-audio sink backed by a single-clock Web Audio <c>.jslib</c> bridge (PLAN W1, Option B).
+    /// WebGL live-audio sink backed by a single-clock Web Audio <c>.jslib</c> bridge.
+    /// <see cref="DspLiveVoice"/> uses it in WebGL players without any setup.
     /// </summary>
-    public sealed class WebLiveAudioSink : ILiveAudioSink, IDisposable
+    [Preserve]
+    public sealed class WebLiveAudioSink : ILiveAudioSink, IPausableLiveAudioSink, IDisposable
     {
         /// <summary>Whether the underlying Web Audio stream handle is open.</summary>
         public bool IsOpen => 0 < _handle;
@@ -25,6 +29,8 @@ namespace WallstopStudios.DxAudio.WebGL
 
         /// <summary>Current Web Audio <c>AudioContext.currentTime</c>, or negative when closed.</summary>
         public double ContextTime => IsOpen ? DxAudioWebGetContextTime(_handle) : -1d;
+
+        bool IPausableLiveAudioSink.IsPaused => DxAudioWebIsPaused() != 0;
 
         private int _handle;
 
@@ -62,6 +68,25 @@ namespace WallstopStudios.DxAudio.WebGL
             return true;
         }
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        [Preserve]
+        private static void RegisterPlatformSink()
+        {
+            LiveAudioSinks.Register(TryCreatePlatformSink);
+        }
+
+        private static bool TryCreatePlatformSink(int sampleRate, int channels, double leadSeconds, out ILiveAudioSink sink)
+        {
+            if (TryCreate(sampleRate, channels, leadSeconds, out WebLiveAudioSink webSink))
+            {
+                sink = webSink;
+                return true;
+            }
+
+            sink = null;
+            return false;
+        }
+
         [DllImport("__Internal")]
         private static extern int DxAudioWebCreateStream(int sampleRate, int channels, double leadSeconds);
 
@@ -76,6 +101,9 @@ namespace WallstopStudios.DxAudio.WebGL
 
         [DllImport("__Internal")]
         private static extern double DxAudioWebGetContextTime(int handle);
+
+        [DllImport("__Internal")]
+        private static extern int DxAudioWebIsPaused();
 
         [DllImport("__Internal")]
         private static extern int DxAudioWebSetVolume(int handle, float volume);
@@ -123,7 +151,7 @@ namespace WallstopStudios.DxAudio.WebGL
             return DxAudioWebSetVolume(_handle, AudioMath.Clamp01(volume)) != 0;
         }
 
-        /// <summary>Ramps the stream's <c>StereoPannerNode</c> directly on the audio thread.</summary>
+        /// <summary>Turns one side down on the audio thread. The center keeps both sides at full level, as in a native player.</summary>
         public bool TrySetPan(float pan)
         {
             if (!IsOpen || !AudioMath.IsFinite(pan))

@@ -355,8 +355,8 @@ step to leave the first 0.125 seconds silent. A kick with its default trigger st
 - **At load time.** Use a recipe for short sounds that depend on game settings. Native and Web players can reuse the
   rendered clip. On Web the renderer writes the whole clip at once. Keep clips short and start browser playback
   from a click or tap.
-- **During play.** For continuous parameter changes, use `DspLiveVoice` on native players. On Web, use the
-  `WebLiveAudioSink` bridge to Web Audio. The native audio filter callback is unavailable there.
+- **During play.** For continuous parameter changes, use `DspLiveVoice`. It plays in native players and in
+  [WebGL](#play-a-live-voice-on-webgl).
 
 ## Name a node or a parameter
 
@@ -612,6 +612,47 @@ must fit even if playback is just one frame short of the target lead.
 
 Check the error from `TryPrepare` if the voice cannot start. Reduce the lead or chunk size
 and try again. The minimum lead is 10 ms.
+
+## Play a live voice on WebGL
+
+`DspLiveVoice` needs no setup in a WebGL build, and you use the same calls as in a native player:
+
+<!-- snippet: unity statements DspLiveVoice voice, DspGraphAsset graph -->
+
+```csharp
+if (voice.TryPrepare(graph, seed: 17UL) && voice.StartLive())
+{
+    DspParameterAddress cutoff = new DspParameterAddress("tone", "frequencyHz", 0);
+    if (voice.TryBindParameter(cutoff, out int cutoffSlot))
+    {
+        voice.TrySetBoundParameter(cutoffSlot, 1_200f);
+    }
+
+    voice.TrySetVolume(0.85f);
+    voice.TrySetPan(0f);
+    int underruns = voice.UnderrunCount;
+    double lastPumpMs = voice.LastPumpMilliseconds;
+    double peakPumpMs = voice.PeakPumpMilliseconds;
+}
+```
+
+A browser allows no sound before the first click, touch or key press. A voice that starts earlier, such
+as one with **Play On Enable**, waits for that input and then plays from its beginning. Your game needs no
+code for it.
+
+When the browser tab hides, the voice fades out over 50 ms and pauses. When the tab shows again, the voice
+fades back in and goes on. It drops the audio that waited in the queue, up to the render lead.
+
+The voice plays through Web Audio, beside Unity's mixer:
+
+- It follows `AudioListener.volume` and `AudioListener.pause`. A pause makes the voice silent, but its graph goes on.
+- Of the `AudioSource` settings, only `ignoreListenerVolume` and `ignoreListenerPause` have an effect. Mixer groups,
+  audio filters and 3D sound have none. Use `TrySetVolume` and `TrySetPan`.
+- Keep the render chunk at 1024 frames or less. A parameter change waits for the chunk that plays.
+
+The voice renders on the main thread, so a long frame beyond the render lead (100 ms by default)
+causes an audible gap. Watch `UnderrunCount`, `LastPumpMilliseconds` and `PeakPumpMilliseconds` to
+keep frame cost within budget, or bake long beds at build time.
 
 ## Compare a take across platforms
 

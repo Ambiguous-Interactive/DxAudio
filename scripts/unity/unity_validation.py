@@ -2835,6 +2835,12 @@ def drive(options: argparse.Namespace) -> int:
     timeout_seconds = float(options.timeout_seconds)
     if timeout_seconds <= 0.0:
         raise ValidationFailure("The WebGL drive needs a positive --timeout-seconds.")
+    live_seconds = float(options.live_seconds)
+    if live_seconds <= 0.0:
+        raise ValidationFailure("The WebGL drive needs a positive --live-seconds.")
+    hide_seconds = float(options.hide_seconds)
+    if hide_seconds < 0.0:
+        raise ValidationFailure("The WebGL drive needs a non-negative --hide-seconds.")
     report_dir = options.report_dir or str(Path(options.build_dir).parent / "webgl-drive")
     try:
         return webgl_drive.run_drive(
@@ -2845,6 +2851,8 @@ def drive(options: argparse.Namespace) -> int:
                 port=int(options.port),
                 cdp_port=int(options.cdp_port),
                 timeout_seconds=timeout_seconds,
+                live_seconds=live_seconds,
+                hide_seconds=hide_seconds,
                 redact=safe_report,
             )
         )
@@ -2925,6 +2933,8 @@ def build_parser() -> argparse.ArgumentParser:
     drive_parser.add_argument("--port", type=int, default=0)
     drive_parser.add_argument("--cdp-port", type=int, default=0)
     drive_parser.add_argument("--timeout-seconds", type=int, default=120)
+    drive_parser.add_argument("--live-seconds", type=float, default=3.0)
+    drive_parser.add_argument("--hide-seconds", type=float, default=30.0)
     drive_parser.set_defaults(handler=drive)
     compare_parser = subparsers.add_parser(
         "compare-graph-canvas",

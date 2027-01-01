@@ -41,6 +41,10 @@ on:
         description: Build an Android ARMv7 IL2CPP player
         type: boolean
         default: false
+      webgl_soak:
+        description: Run the 10-minute headless WebGL live-voice endurance soak
+        type: boolean
+        default: false
 
 concurrency:
   # The organization enrollment contract (build-lock #274) requires literal
@@ -764,12 +768,13 @@ jobs:
             github.event.pull_request.head.repo.full_name == github.repository))
       }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout
         timeout-minutes: 10
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Install Python runner for the drive harness
@@ -786,13 +791,56 @@ jobs:
           name: dxaudio-webgl-build-6000.5.2f1
           path: webgl-build
 
+      - name: Select WebGL live duration
+        id: soak
+        timeout-minutes: 2
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WEBGL_SOAK: ${{ inputs.webgl_soak }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          live_seconds=3
+          timeout_seconds=180
+          if [ "${EVENT_NAME}" = "schedule" ] || [ "${WEBGL_SOAK}" = "true" ]; then
+            live_seconds=600
+            timeout_seconds=780
+          elif [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${PR_BASE}" ] && [ -n "${PR_HEAD}" ]; then
+            changed="$(
+              git diff --name-only "${PR_BASE}...${PR_HEAD}" -- \
+                Runtime/Platforms/WebGL \
+                Runtime/Players/DspLiveVoice.cs \
+                Runtime/Core/LiveAudioPump.cs \
+                Runtime/Core/LiveAudioSinks.cs \
+                Runtime/Core/ILiveAudioSink.cs \
+                Runtime/Core/ILiveAudioVisibilitySink.cs \
+                Runtime/Core/DspLiveGraphProducer.cs \
+                Runtime/Core/Dsp/DspLiveParameterChannel.cs \
+                scripts/unity/webgl_drive.py \
+                scripts/unity/webgl_shim.js \
+                scripts/unity/webgl_bridge_render.js \
+                .net-tests/UnityValidation/WebGlSmokePlayer.cs
+            )"
+            if [ -n "${changed}" ]; then
+              live_seconds=600
+              timeout_seconds=780
+            fi
+          fi
+          echo "live_seconds=${live_seconds}" >> "${GITHUB_OUTPUT}"
+          echo "timeout_seconds=${timeout_seconds}" >> "${GITHUB_OUTPUT}"
+
       - name: Drive the build in headless Chromium
         id: drive
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           uv run --no-project scripts/unity/unity_validation.py drive \
             --build-dir "$PWD/webgl-build" \
-            --report-dir "${{ runner.temp }}/webgl-drive"
+            --report-dir "${{ runner.temp }}/webgl-drive" \
+            --live-seconds "${{ steps.soak.outputs.live_seconds }}" \
+            --hide-seconds 30 \
+            --timeout-seconds "${{ steps.soak.outputs.timeout_seconds }}"
 
       - name: Report the drive log tail
         if: ${{ failure() && steps.drive.outcome == 'failure' }}

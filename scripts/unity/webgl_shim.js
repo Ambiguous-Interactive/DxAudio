@@ -1,5 +1,5 @@
 /*
-    Web Audio shim for the WebGL drive lane (PLAN.md W-CI and W1, spec map 01).
+    Web Audio shim for the WebGL drive lane (PLAN.md W-CI, W1, and E6).
     The drive step injects this file before Unity's loader, and it records every
     Web Audio surface the player touches into `window.__audioReport`:
 
@@ -8,15 +8,16 @@
       - `AudioBufferSourceNode.start` and `.stop` calls with the scheduled time,
         lead, buffer RMS, active phase, and cancellation state
       - script-processor output blocks, worklet modules, and worklet nodes
-      - live-control metrics during the W1 `live` phase (gaps, overlaps,
+      - live-control metrics during the `live` phase (gaps, overlaps,
         underruns, lead, parameter-change onset latency on the live clock)
+      - tab hide/show metrics during the `live-visibility` phase (stale
+        pre-hide audio, hidden pushes, resume latency and the level after it)
 
     Measured limitation: buffer-source and script-processor levels read the
     PCM Unity hands to Web Audio (Unity mixes voices, including per-voice
     volume, inside its WASM audio engine), not samples captured after the graph.
     A hypothetical downstream mute this shim cannot see would read as audible.
-    Destination capture needs graph-changing instrumentation and stays with the
-    spec's later tolerance runs.
+    `webgl_bridge_render.js` measures the bridge's output after its level nodes.
 
     It also watches the console for the smoke player's `dxaudio-web-smoke`
     markers, so the driver can read which cues played, phase transitions, live
@@ -46,6 +47,7 @@
             synthetic: null,
             drums: {},
             live: null,
+            visibility: null,
             done: false,
             errors: [],
         };
@@ -53,6 +55,9 @@
         var eventLimit = 8192;
         var liveStarts = [];
         var liveContext = null;
+        var visSources = [];
+        var visRingLimit = 64;
+        var visActive = false;
 
         function ensureSyntheticReport() {
             if (report.synthetic) {
@@ -96,12 +101,88 @@
                 paramAudibleTime: -1.0,
                 paramLatencyMs: -1.0,
                 p95CpuMs: -1.0,
+                peakCpuMs: -1.0,
+                durationSeconds: 0.0,
                 reportedLeadMs: -1.0,
                 reportedUnderruns: 0,
                 reportedFlushes: 0,
                 reportedChunks: 0,
             };
             return report.live;
+        }
+
+        function ensureVisibilityReport() {
+            if (report.visibility) {
+                return report.visibility;
+            }
+            report.visibility = {
+                ok: false,
+                ready: false,
+                triggered: false,
+                mode: "",
+                hideSeconds: 0.0,
+                hideCount: 0,
+                showCount: 0,
+                hideContextTime: -1.0,
+                showContextTime: -1.0,
+                hiddenWallSeconds: 0.0,
+                pushedWhileHidden: 0,
+                preHideAudioAfterShow: 0,
+                resumeLatencyMs: -1.0,
+                postShowRms: 0.0,
+                underrunsBefore: 0,
+                underrunsAfter: 0,
+                underrunsDelta: 0,
+            };
+            return report.visibility;
+        }
+
+        function nowWallMs() {
+            if (typeof performance !== "undefined" && typeof performance.now === "function") {
+                return performance.now();
+            }
+            return Date.now();
+        }
+
+        function finalizeVisibilityReport() {
+            var vis = report.visibility;
+            if (!vis) {
+                return;
+            }
+            vis.underrunsDelta = Math.max(0, vis.underrunsAfter - vis.underrunsBefore);
+            var showT = vis.showContextTime;
+            var preAfterShow = 0;
+            var firstPost = null;
+            var postPeakRms = 0.0;
+            for (var index = 0; index < visSources.length; ++index) {
+                var item = visSources[index];
+                if (item.preHide && showT >= 0.0) {
+                    var endTime = Math.min(item.when + item.duration, item.stopTime);
+                    var disconnectedBeforeShow = typeof item.disconnectedAt === "number" && item.disconnectedAt <= showT + 1e-4;
+                    if (!disconnectedBeforeShow && endTime > showT + 1e-4) {
+                        preAfterShow += 1;
+                    }
+                }
+                if (item.postShow && !item.canceled) {
+                    if (firstPost === null || item.when < firstPost.when) {
+                        firstPost = item;
+                    }
+                    if (item.rms > postPeakRms) {
+                        postPeakRms = item.rms;
+                    }
+                }
+            }
+            vis.preHideAudioAfterShow = preAfterShow;
+            if (firstPost !== null && showT >= 0.0) {
+                var ctxLatencyMs = (firstPost.when - showT) * 1000.0;
+                var wallLatencyMs = ctxLatencyMs;
+                if (typeof vis.__showWallMs === "number" && typeof firstPost.pushWallMs === "number") {
+                    wallLatencyMs = firstPost.pushWallMs - vis.__showWallMs + Math.max(0.0, (firstPost.when - firstPost.pushCtxNow) * 1000.0);
+                }
+                vis.resumeLatencyMs = Math.max(ctxLatencyMs, wallLatencyMs);
+            }
+            vis.postShowRms = postPeakRms;
+            delete vis.__showWallMs;
         }
 
         var lastDrum = null;
@@ -163,6 +244,9 @@
         }
 
         function note(event) {
+            if ((event.phase === "live" || event.phase === "live-visibility") && (event.kind === "buffer" || event.kind === "start") && report.events.length >= 512) {
+                return;
+            }
             if (report.events.length >= eventLimit) {
                 report.droppedEvents += 1;
                 return;
@@ -304,6 +388,18 @@
             live.postChangeRms = postRms;
         }
 
+        var audioNodeProto = window.AudioNode ? AudioNode.prototype : null;
+        if (audioNodeProto && audioNodeProto.disconnect) {
+            var nativeDisconnect = audioNodeProto.disconnect;
+            audioNodeProto.disconnect = function () {
+                var result = nativeDisconnect.apply(this, arguments);
+                if (this.__dxVisEntry && this.context && typeof this.__dxVisEntry.disconnectedAt !== "number") {
+                    this.__dxVisEntry.disconnectedAt = this.context.currentTime;
+                }
+                return result;
+            };
+        }
+
         if (window.AudioContext) {
             var NativeAudioContext = window.AudioContext;
             window.AudioContext = class extends NativeAudioContext {
@@ -394,6 +490,31 @@
                         liveStarts.push(entry);
                     }
                 }
+                if ((phase === "live" || phase === "live-visibility") && this.buffer && (!liveContext || context === liveContext)) {
+                    if (liveContext === null && context) {
+                        liveContext = context;
+                    }
+                    var visItem = {
+                        when: scheduled,
+                        duration: duration,
+                        rms: rms,
+                        stopTime: Infinity,
+                        disconnectedAt: null,
+                        canceled: false,
+                        preHide: false,
+                        postShow: Boolean(report.visibility && report.visibility.showCount > 0),
+                        pushWallMs: nowWallMs(),
+                        pushCtxNow: now,
+                    };
+                    this.__dxVisEntry = visItem;
+                    visSources.push(visItem);
+                    if (!visActive && visSources.length > visRingLimit) {
+                        visSources.shift();
+                    }
+                    if (phase === "live-visibility" && typeof document !== "undefined" && document.hidden) {
+                        ensureVisibilityReport().pushedWhileHidden += 1;
+                    }
+                }
                 // start(0) and start() both request immediate playback; only
                 // an explicit time in the past is a late schedule.
                 if (typeof when === "number" && when > 0 && context && when < now - 0.005) {
@@ -408,21 +529,53 @@
 
         if (sourcePrototype && sourcePrototype.stop) {
             var nativeStop = sourcePrototype.stop;
-            sourcePrototype.stop = function () {
+            sourcePrototype.stop = function (when) {
                 var entry = this.__dxAudioEvent;
+                var visItem = this.__dxVisEntry;
                 var context = this.context;
                 var result = nativeStop.apply(this, arguments);
+                var stopTime = typeof when === "number" ? when : context ? context.currentTime : 0.0;
+                if (visItem && stopTime < visItem.stopTime) {
+                    visItem.stopTime = stopTime;
+                }
                 if (lastDrum && lastDrum.source === this && context) {
                     lastDrum.stopped = (arguments[0] || 0) <= context.currentTime && context.currentTime < entry.when + entry.duration;
                 }
-                if (entry && !entry.canceled && context && context.currentTime < entry.when) {
+                if (entry && !entry.canceled && context && context.currentTime < entry.when && stopTime <= entry.when) {
                     entry.canceled = true;
+                    if (visItem) {
+                        visItem.canceled = true;
+                    }
                     if (entry.phase === "live" && (!liveContext || context === liveContext)) {
                         ensureLiveReport().canceled += 1;
                     }
                 }
                 return result;
             };
+        }
+
+        if (typeof document !== "undefined" && document.addEventListener) {
+            document.addEventListener("visibilitychange", function () {
+                if (report.phase !== "live-visibility") {
+                    return;
+                }
+                var vis = ensureVisibilityReport();
+                var now = liveContext ? liveContext.currentTime : 0.0;
+                if (document.hidden) {
+                    vis.hideCount += 1;
+                    if (vis.hideContextTime < 0.0) {
+                        vis.hideContextTime = now;
+                    }
+                    for (var index = 0; index < visSources.length; ++index) {
+                        visSources[index].preHide = true;
+                        visSources[index].postShow = false;
+                    }
+                } else {
+                    vis.showCount += 1;
+                    vis.showContextTime = now;
+                    vis.__showWallMs = nowWallMs();
+                }
+            });
         }
 
         if (base && base.createScriptProcessor) {
@@ -517,6 +670,10 @@
                         if (parsed.name === "live") {
                             ensureLiveReport();
                         }
+                        if (parsed.name === "live-visibility") {
+                            visActive = true;
+                            ensureVisibilityReport();
+                        }
                     } else if (parsed && parsed.event === "played" && parsed.cue === "synthetic") {
                         var synthSummary = ensureSyntheticReport();
                         synthSummary.played = parsed.ok === true;
@@ -546,6 +703,12 @@
                         if (typeof parsed.p95CpuMs === "number") {
                             liveSummary.p95CpuMs = parsed.p95CpuMs;
                         }
+                        if (typeof parsed.peakCpuMs === "number") {
+                            liveSummary.peakCpuMs = parsed.peakCpuMs;
+                        }
+                        if (typeof parsed.durationSeconds === "number") {
+                            liveSummary.durationSeconds = parsed.durationSeconds;
+                        }
                         if (typeof parsed.maxLeadMs === "number") {
                             liveSummary.reportedLeadMs = parsed.maxLeadMs;
                         }
@@ -557,6 +720,21 @@
                         }
                         if (typeof parsed.chunks === "number") {
                             liveSummary.reportedChunks = parsed.chunks;
+                        }
+                    } else if (parsed && parsed.event === "visibility-ready") {
+                        var visReady = ensureVisibilityReport();
+                        visReady.ready = true;
+                        if (typeof parsed.hideSeconds === "number") {
+                            visReady.hideSeconds = parsed.hideSeconds;
+                        }
+                        if (typeof parsed.underrunsBefore === "number") {
+                            visReady.underrunsBefore = parsed.underrunsBefore;
+                        }
+                    } else if (parsed && parsed.event === "live-visibility") {
+                        var visSummary = ensureVisibilityReport();
+                        visSummary.ok = parsed.ok === true;
+                        if (typeof parsed.underrunsAfter === "number") {
+                            visSummary.underrunsAfter = parsed.underrunsAfter;
                         }
                     }
                     // The player logs ok:false when Play refuses a cue, so a
@@ -570,6 +748,7 @@
                     }
                     if (text.indexOf('"event":"done"') >= 0) {
                         finalizeLiveReport();
+                        finalizeVisibilityReport();
                         report.done = true;
                     }
                     note({ kind: "marker", text: text.slice(0, 400) });

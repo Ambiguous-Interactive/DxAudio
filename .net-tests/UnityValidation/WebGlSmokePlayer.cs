@@ -12,11 +12,11 @@ namespace WallstopStudios.DxAudio.Validation
 #endif
 
     /*
-        The player-side half of the WebGL smoke scene (PLAN.md W-CI and W1, spec map 01). Phase 1 preserves the W-CI
-        inertness measurement: one dry cue (amplitude 0.5) and one cue shaped through a chain plus graph (amplitude
-        0.25) play in sequence with a silent gap so the shim measures ratio 0.500 on Web. Phase 2 exercises the
-        guarded WebGL live-control bridge (Option B: WebLiveAudioSink + LiveAudioPump) with a flush-ahead parameter
-        step and live GainNode/StereoPannerNode updates.
+        The player-side half of the WebGL smoke scene. Phase 1 preserves the inertness measurement: one dry cue
+        (amplitude 0.5) and one cue shaped through a chain plus graph (amplitude 0.25) play in sequence with a
+        silent gap so the shim measures ratio 0.500 on Web. Phase 2 verifies warmed synthetic clip playback.
+        Phase 3 runs DspLiveVoice through the auto-registered WebLiveAudioSink bridge, measuring parameter-change
+        latency, pump cost per frame, underruns, and click-free tab hide/show recovery.
     */
     [AddComponentMenu("Wallstop Studios/DxAudio/Validation/Web GL Smoke Player")]
     public sealed class WebGlSmokePlayer : MonoBehaviour
@@ -24,6 +24,8 @@ namespace WallstopStudios.DxAudio.Validation
         private const int SampleRate = 44100;
         private const float GapSeconds = 1.2f;
         private const string LogPrefix = "dxaudio-web-smoke";
+        private const double DefaultLiveSeconds = 3.0d;
+        private const double DefaultHideSeconds = 30.0d;
 
         private readonly RuntimeObjectScope _ownedObjects = new();
         private SfxCue _dryCue;
@@ -31,6 +33,15 @@ namespace WallstopStudios.DxAudio.Validation
         private SfxCue _syntheticCue;
         private float _syntheticExpectedRms;
         private double _syntheticExpectedSeconds;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        private DspLiveVoice _activeLiveVoice;
+        private double _liveStartWall;
+        private bool _liveParamChanged;
+        private bool _liveOutputChanged;
+        private DspLiveVoice _visVoice;
+        private bool _visSawHidden;
+        private double _visResumedAt = -1d;
+#endif
 
         private static AudioClip MakeTone(string name, float frequencyHz, float amplitude, float seconds)
         {
@@ -50,16 +61,45 @@ namespace WallstopStudios.DxAudio.Validation
         }
 
 #if UNITY_WEBGL && !UNITY_EDITOR
-        private static double Percentile95(double[] values, int count)
+        private static double QuerySeconds(string key, double fallback)
         {
-            if (count <= 0)
+            string url = Application.absoluteURL;
+            int query = url.IndexOf('?');
+            string prefix = key + "=";
+            foreach (string field in url.Substring(query + 1).Split('&'))
+            {
+                if (
+                    field.StartsWith(prefix, StringComparison.Ordinal)
+                    && double.TryParse(field.Substring(prefix.Length), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
+                )
+                {
+                    return seconds;
+                }
+            }
+
+            return fallback;
+        }
+
+        private static double HistogramPercentile95(int[] buckets, int totalSamples, double binWidthMs)
+        {
+            if (totalSamples <= 0)
             {
                 return 0d;
             }
 
-            System.Array.Sort(values, 0, count);
-            int index = Mathf.Clamp(Mathf.CeilToInt(count * 0.95f) - 1, 0, count - 1);
-            return values[index];
+            int target = Mathf.Clamp(Mathf.CeilToInt(totalSamples * 0.95f), 1, totalSamples);
+            int seen = 0;
+            int count = buckets.Length;
+            for (int index = 0; index < count; ++index)
+            {
+                seen += buckets[index];
+                if (target <= seen)
+                {
+                    return index * binWidthMs;
+                }
+            }
+
+            return (count - 1) * binWidthMs;
         }
 
         private static string FormatInvariant(double value)
@@ -274,77 +314,157 @@ namespace WallstopStudios.DxAudio.Validation
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
             Debug.Log($"{LogPrefix} {{\"event\":\"phase\",\"name\":\"live\"}}");
-            LiveAudioPump pump = new LiveAudioPump();
-            bool prepared = pump.TryPrepare(
-                SampleRate,
-                channels: 1,
-                chunkFrames: LiveAudioPump.DefaultChunkFrames,
-                targetLeadSeconds: LiveAudioPump.DefaultTargetLeadSeconds,
-                frameBudgetMilliseconds: LiveAudioPump.DefaultFrameBudgetMilliseconds,
-                flushKeepSeconds: LiveAudioPump.DefaultFlushKeepSeconds
+            double liveSeconds = QuerySeconds("liveSeconds", DefaultLiveSeconds);
+            double hideSeconds = QuerySeconds("hideSeconds", DefaultHideSeconds);
+
+            DspPolyBlepOscillatorAsset liveOsc = _ownedObjects.Track(
+                DspPolyBlepOscillatorAsset.Create(
+                    new DspPolyBlepOscillatorOptions
+                    {
+                        Waveform = DspWaveform.Sine,
+                        FrequencyHz = 440f,
+                        Gain = 0.20f,
+                    }
+                )
             );
-            if (!prepared || !WebLiveAudioSink.TryCreate(SampleRate, 1, LiveAudioPump.DefaultTargetLeadSeconds, out WebLiveAudioSink sink))
+            DspGraphAsset liveGraph = _ownedObjects.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("osc", liveOsc), new DspGraphNode("out", null) },
+                        Edges = new[] { new DspGraphEdge("osc", "out") },
+                        OutputNode = "out",
+                    }
+                )
+            );
+
+            GameObject voiceObject = new("WebLiveVoice");
+            DspLiveVoice voice = voiceObject.AddComponent<DspLiveVoice>();
+            if (!voice.TryPrepare(liveGraph, 17UL, long.MaxValue, out string prepareError) || !voice.StartLive())
             {
-                Debug.Log($"{LogPrefix} {{\"event\":\"live\",\"ok\":false,\"option\":\"B\"}}");
+                if (!string.IsNullOrEmpty(prepareError))
+                {
+                    Debug.LogError($"WebGlSmokePlayer live voice prepare failed: {prepareError}");
+                }
+
+                Destroy(voiceObject);
+                Debug.Log($"{LogPrefix} {{\"event\":\"live\",\"ok\":false,\"option\":\"DspLiveVoice\"}}");
                 yield break;
             }
 
-            SineLiveProducer producer = new SineLiveProducer(SampleRate, 440d, 0.20f);
-            double[] cpuSamples = new double[512];
-            int cpuCount = 0;
-            bool changedParam = false;
-            bool changedOutput = false;
+            const double binWidthMs = 0.01d;
+            int[] cpuHistogram = new int[4096];
+            int cpuSampleCount = 0;
+            double maxLeadMs = voice.BufferedSeconds * 1000d;
             double startWall = Time.realtimeSinceStartupAsDouble;
+            _activeLiveVoice = voice;
+            _liveStartWall = startWall;
+            _liveParamChanged = false;
+            _liveOutputChanged = false;
 
             try
             {
-                while (Time.realtimeSinceStartupAsDouble - startWall < 3.0d)
+                while (Time.realtimeSinceStartupAsDouble - startWall < liveSeconds)
                 {
-                    double elapsed = Time.realtimeSinceStartupAsDouble - startWall;
-                    if (!changedParam && 1.0d <= elapsed)
+                    double bufferedMs = voice.BufferedSeconds * 1000d;
+                    if (maxLeadMs < bufferedMs)
                     {
-                        changedParam = true;
-                        producer.Amplitude = 0.75f;
-                        Debug.Log($"{LogPrefix} {{\"event\":\"live-param-change\"}}");
-                        pump.TryNotifyParameterChanged(producer, sink);
-                    }
-                    else
-                    {
-                        pump.Pump(producer, sink);
+                        maxLeadMs = bufferedMs;
                     }
 
-                    if (!changedOutput && 2.0d <= elapsed)
-                    {
-                        changedOutput = true;
-                        pump.TrySetVolume(sink, 0.85f);
-                        pump.TrySetPan(sink, 0.25f);
-                    }
-
-                    if (cpuCount < cpuSamples.Length)
-                    {
-                        cpuSamples[cpuCount] = pump.LastPumpMilliseconds;
-                        ++cpuCount;
-                    }
+                    int bucket = Mathf.Clamp(Mathf.FloorToInt((float)(voice.LastPumpMilliseconds / binWidthMs)), 0, 4095);
+                    ++cpuHistogram[bucket];
+                    ++cpuSampleCount;
 
                     yield return null;
                 }
 
-                double maxLeadMs = pump.PeakBufferedSeconds * 1000d;
-                double p95CpuMs = Percentile95(cpuSamples, cpuCount);
-                int underruns = sink.UnderrunCount;
-                sink.Stop();
+                _activeLiveVoice = null;
+                double durationSeconds = Time.realtimeSinceStartupAsDouble - startWall;
+                double p95CpuMs = HistogramPercentile95(cpuHistogram, cpuSampleCount, binWidthMs);
+                int underruns = voice.UnderrunCount;
                 Debug.Log(
-                    $"{LogPrefix} {{\"event\":\"live\",\"ok\":true,\"option\":\"B\",\"chunks\":{pump.ChunksPushed},\"underruns\":{underruns},\"flushes\":{pump.FlushCount},\"maxLeadMs\":{FormatInvariant(maxLeadMs)},\"p95CpuMs\":{FormatInvariant(p95CpuMs)}}}"
+                    $"{LogPrefix} {{\"event\":\"live\",\"ok\":true,\"option\":\"DspLiveVoice\",\"underruns\":{underruns},\"flushes\":{voice.FlushCount},\"maxLeadMs\":{FormatInvariant(maxLeadMs)},\"p95CpuMs\":{FormatInvariant(p95CpuMs)},\"peakCpuMs\":{FormatInvariant(voice.PeakPumpMilliseconds)},\"durationSeconds\":{FormatInvariant(durationSeconds)}}}"
                 );
+
+                if (0d < hideSeconds)
+                {
+                    Debug.Log($"{LogPrefix} {{\"event\":\"phase\",\"name\":\"live-visibility\"}}");
+                    _visVoice = voice;
+                    _visSawHidden = false;
+                    _visResumedAt = -1d;
+                    Debug.Log($"{LogPrefix} {{\"event\":\"visibility-ready\",\"hideSeconds\":{FormatInvariant(hideSeconds)},\"underrunsBefore\":{underruns}}}");
+                    double visStart = Time.realtimeSinceStartupAsDouble;
+                    double maxVisWindow = hideSeconds + 15.0d;
+                    while (Time.realtimeSinceStartupAsDouble - visStart < maxVisWindow)
+                    {
+                        if (0d <= _visResumedAt && 1.2d <= Time.realtimeSinceStartupAsDouble - _visResumedAt)
+                        {
+                            break;
+                        }
+
+                        yield return null;
+                    }
+
+                    bool visOk = _visSawHidden && 0d <= _visResumedAt;
+                    _visVoice = null;
+                    Debug.Log(
+                        $"{LogPrefix} {{\"event\":\"live-visibility\",\"ok\":{(visOk ? "true" : "false")},\"underrunsAfter\":{voice.UnderrunCount},\"peakCpuMs\":{FormatInvariant(voice.PeakPumpMilliseconds)},\"bufferedMs\":{FormatInvariant(voice.BufferedSeconds * 1000d)}}}"
+                    );
+                }
+
+                voice.StopLive();
             }
             finally
             {
-                sink.Dispose();
+                _activeLiveVoice = null;
+                _visVoice = null;
+                Destroy(voiceObject);
             }
 #else
             yield break;
 #endif
         }
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        private void Update()
+        {
+            if (_visVoice != null)
+            {
+                // A change in each frame, as from a slider, replaces the queue before its first chunk plays.
+                _ = _visVoice.TrySetParameter(new DspParameterAddress("osc", "gain"), 0.70f + (0.05f * (Time.frameCount & 1)));
+                double buffered = _visVoice.BufferedSeconds;
+                if (!_visSawHidden && buffered <= 0.001d)
+                {
+                    _visSawHidden = true;
+                }
+                else if (_visSawHidden && _visResumedAt < 0d && 0.05d <= buffered)
+                {
+                    _visResumedAt = Time.realtimeSinceStartupAsDouble;
+                }
+            }
+
+            if (_activeLiveVoice == null)
+            {
+                return;
+            }
+
+            double elapsed = Time.realtimeSinceStartupAsDouble - _liveStartWall;
+            if (!_liveParamChanged && 1.0d <= elapsed)
+            {
+                _liveParamChanged = true;
+                Debug.Log($"{LogPrefix} {{\"event\":\"live-param-change\"}}");
+                _ = _activeLiveVoice.TrySetParameter(new DspParameterAddress("osc", "gain"), 0.75f);
+            }
+
+            if (!_liveOutputChanged && 2.0d <= elapsed)
+            {
+                _liveOutputChanged = true;
+                _ = _activeLiveVoice.TrySetVolume(0.85f);
+                _ = _activeLiveVoice.TrySetPan(0.25f);
+            }
+        }
+#endif
 
         private void OnDestroy()
         {
@@ -389,34 +509,5 @@ namespace WallstopStudios.DxAudio.Validation
                 _tracked.Clear();
             }
         }
-
-#if UNITY_WEBGL && !UNITY_EDITOR
-        private sealed class SineLiveProducer : ILiveAudioProducer
-        {
-            public float Amplitude { get; set; }
-
-            private readonly double _phaseStep;
-
-            public SineLiveProducer(int sampleRate, double frequencyHz, float amplitude)
-            {
-                _phaseStep = (2d * System.Math.PI * frequencyHz) / sampleRate;
-                Amplitude = amplitude;
-            }
-
-            public void Render(float[] interleavedBuffer, int frameCount, int channels, long startFrame)
-            {
-                float gain = Amplitude;
-                for (int frame = 0; frame < frameCount; ++frame)
-                {
-                    float sample = (float)(System.Math.Sin((startFrame + frame) * _phaseStep) * gain);
-                    int offset = frame * channels;
-                    for (int channel = 0; channel < channels; ++channel)
-                    {
-                        interleavedBuffer[offset + channel] = sample;
-                    }
-                }
-            }
-        }
-#endif
     }
 }

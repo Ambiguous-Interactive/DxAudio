@@ -253,6 +253,12 @@ namespace WallstopStudios.DxAudio
                     return false;
                 }
 
+                if (sink is IPausableLiveAudioSink pausable && pausable.IsPaused)
+                {
+                    pushed = 0;
+                    return false;
+                }
+
                 long startTimestamp = readElapsedMilliseconds == null ? Stopwatch.GetTimestamp() : 0L;
                 bool rendered = false;
                 if (flush)
