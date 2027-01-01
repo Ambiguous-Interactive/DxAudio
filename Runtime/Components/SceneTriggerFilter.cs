@@ -131,11 +131,12 @@ namespace WallstopStudios.DxAudio.Components
             Vector3 actorPosition = actorTransform.position;
             Quaternion actorRotation = actorTransform.rotation;
             Bounds actorBounds = actor.bounds;
+            int actorLayer = actor.gameObject.layer;
             bool actorSupportsPenetration = SupportsComputePenetration(actor);
             int overlaps = 0;
             foreach (Collider trigger in activeTriggers)
             {
-                if (trigger == null)
+                if (trigger == null || Physics.GetIgnoreLayerCollision(trigger.gameObject.layer, actorLayer) || Physics.GetIgnoreCollision(trigger, actor))
                 {
                     continue;
                 }
@@ -190,10 +191,11 @@ namespace WallstopStudios.DxAudio.Components
             }
 
             Bounds actorBounds = actor.bounds;
+            int actorLayer = actor.gameObject.layer;
             int overlaps = 0;
             foreach (Collider2D trigger in activeTriggers)
             {
-                if (trigger == null)
+                if (trigger == null || Physics2D.GetIgnoreLayerCollision(trigger.gameObject.layer, actorLayer) || Physics2D.GetIgnoreCollision(trigger, actor))
                 {
                     continue;
                 }

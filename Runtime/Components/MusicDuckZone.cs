@@ -181,6 +181,17 @@ namespace WallstopStudios.DxAudio.Components
                     SnapshotZoneTriggerColliders();
                 }
             }
+            else if (_hadZoneTriggerCollider && alreadyTracked)
+            {
+                _ = CollectActiveZoneTriggerColliders();
+#if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
+                int maxOverlaps = CountOverlappingActiveZoneTriggers(occupant);
+                if (0 < maxOverlaps)
+                {
+                    _occupants.CapOverlapCount(occupant, maxOverlaps);
+                }
+#endif
+            }
 
             MusicPlayer player = _player;
             MusicDuck duck = _duck;
@@ -194,10 +205,29 @@ namespace WallstopStudios.DxAudio.Components
 
         internal void HandleTriggerExit(Object occupant)
         {
-            if (_occupants.TryExit(occupant, out bool becameEmpty) && becameEmpty)
+            if (!_occupants.TryExit(occupant, out bool becameEmpty))
+            {
+                return;
+            }
+
+            if (becameEmpty)
             {
                 ClearZoneTriggerTracking();
                 ReleaseDuck();
+                return;
+            }
+
+            if (_hadZoneTriggerCollider && _occupants.Contains(occupant))
+            {
+                _ = CollectActiveZoneTriggerColliders();
+#if DXAUDIO_PHYSICS_3D || DXAUDIO_PHYSICS_2D
+                _overlapCounter ??= CountOverlappingActiveZoneTriggers;
+                if (_occupants.ReconcileOverlaps(_overlapCounter, out bool becameEmptyAfterExit) && becameEmptyAfterExit)
+                {
+                    ClearZoneTriggerTracking();
+                    ReleaseDuck();
+                }
+#endif
             }
         }
 

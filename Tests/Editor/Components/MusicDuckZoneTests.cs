@@ -337,6 +337,28 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(sphereZone.IsHoldingDuck, Is.True);
             sphereZone.HandleTriggerExit(cornerCollider);
             Assert.That(sphereZone.IsHoldingDuck, Is.False);
+
+            // Repeated enter on a 1-trigger zone (missed exit from collider toggle) caps overlap to 1 so a single exit releases.
+            sphereZone.RequiredTag = string.Empty;
+            sphereTrigger.enabled = false;
+            sphereZone.HandleTriggerEnter(cornerCollider, cornerActor);
+            sphereZone.HandleTriggerEnter(cornerCollider, cornerActor);
+            Assert.That(sphereZone.IsHoldingDuck, Is.True);
+            sphereZone.HandleTriggerExit(cornerCollider);
+            Assert.That(sphereZone.IsHoldingDuck, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+
+            // Physics.IgnoreCollision excludes trigger B during reconciliation so disabling trigger A releases the lease.
+            BoxCollider ignoredTriggerB = sphereZoneObj.AddComponent<BoxCollider>();
+            ignoredTriggerB.isTrigger = true;
+            Physics.IgnoreCollision(ignoredTriggerB, cornerCollider, ignore: true);
+            sphereZone.HandleTriggerEnter(cornerCollider, cornerActor);
+            Assert.That(sphereZone.IsHoldingDuck, Is.True);
+            realTrigger.enabled = false;
+            sphereZone.Tick();
+            Assert.That(sphereZone.IsOccupied, Is.False);
+            Assert.That(sphereZone.IsHoldingDuck, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
         }
 #endif
     }

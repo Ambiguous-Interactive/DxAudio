@@ -451,6 +451,16 @@ namespace WallstopStudios.DxAudio.Tests.Components
             Assert.That(disabledHigh.TryTrigger(), Is.False);
             Assert.That(singleVoicePlayer.IsPlaying(existingOneShot), Is.True);
             singleVoicePlayer.Stop(existingOneShot);
+
+            // Inactive GameObject refuses looping cues even with StopOnDisable=false so never-activated GameObjects cannot leak loops.
+            GameObject inactiveHost = made.Track(new GameObject("inactive-loop-host"));
+            inactiveHost.SetActive(false);
+            SfxEmitter inactiveLoopEmitter = inactiveHost.AddComponent<SfxEmitter>();
+            inactiveLoopEmitter.Player = playerA;
+            inactiveLoopEmitter.Cue = loopCue;
+            inactiveLoopEmitter.StopOnDisable = false;
+            Assert.That(inactiveLoopEmitter.TryTrigger(), Is.False);
+            Assert.That(playerA.HeldVoiceCount, Is.Zero);
         }
 
         private sealed class CallbackRandom : ISfxRandom

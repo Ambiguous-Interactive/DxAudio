@@ -131,6 +131,27 @@ namespace WallstopStudios.DxAudio.Components
             return removedAny;
         }
 
+        public void CapOverlapCount(TOccupant occupant, int maxOverlaps)
+        {
+            if (ReferenceEquals(occupant, null) || maxOverlaps <= 0)
+            {
+                return;
+            }
+
+            for (int index = 0; index < _count; ++index)
+            {
+                if (ReferenceEquals(_entries[index].occupant, occupant))
+                {
+                    if (maxOverlaps < _entries[index].overlapCount)
+                    {
+                        _entries[index].overlapCount = maxOverlaps;
+                    }
+
+                    return;
+                }
+            }
+        }
+
         public bool ReconcileOverlaps(Func<TOccupant, int> maxOverlapsForOccupant, out bool becameEmpty)
         {
             if (_count == 0 || maxOverlapsForOccupant == null)

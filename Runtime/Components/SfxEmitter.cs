@@ -439,6 +439,13 @@ namespace WallstopStudios.DxAudio.Components
                     return false;
                 }
 
+                bool isLoop = targetCue.IsLooping;
+                if (isLoop && !gameObject.activeInHierarchy)
+                {
+                    // Unity does not invoke OnDestroy on never-activated GameObjects, so refuse loops that could leak forever.
+                    return false;
+                }
+
                 if (_activeOwner != null && _activeOwner.IsLoopHeld(_activeHandle))
                 {
                     // Release any held loop before overwriting _activeHandle so cue switches and loop-limit re-triggers never leak voices.
@@ -448,7 +455,6 @@ namespace WallstopStudios.DxAudio.Components
                 }
 
                 int generation = _lifecycleGeneration;
-                bool isLoop = targetCue.IsLooping;
                 SfxVoiceHandle handle;
                 bool started = isLoop ? player.TryPlayLooping(targetCue, options, out handle) : player.TryPlay(targetCue, options, out handle);
                 if (!started)
