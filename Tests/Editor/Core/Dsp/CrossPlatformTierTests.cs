@@ -15,6 +15,9 @@ namespace WallstopStudios.DxAudio.Tests
     [TestFixture]
     public sealed class CrossPlatformTierTests
     {
+        private const int ExpectedRenderVersion = 2;
+        private const ulong ExpectedPinnedRenderDigest = 0x1B2C6223CD354E5FUL;
+
         private static readonly object EvaluationLock = new();
         private static CrossPlatformFixtureCatalog.TierTwoEvaluation[] _cachedTierTwoEvaluations;
 
@@ -64,6 +67,42 @@ namespace WallstopStudios.DxAudio.Tests
                 _cachedTierTwoEvaluations = results;
                 return _cachedTierTwoEvaluations;
             }
+        }
+
+        [Test]
+        public void PinnedRenderReferencesMatchRenderVersion()
+        {
+            Assert.That(
+                CrossPlatformFixtureReferences.RenderVersion,
+                Is.EqualTo(DspRenderer.RenderVersion),
+                $"CrossPlatformFixtureReferences.RenderVersion ({CrossPlatformFixtureReferences.RenderVersion}) does not match DspRenderer.RenderVersion ({DspRenderer.RenderVersion})."
+            );
+            Assert.That(
+                DspRenderer.RenderVersion,
+                Is.EqualTo(ExpectedRenderVersion),
+                $"DspRenderer.RenderVersion ({DspRenderer.RenderVersion}) changed; update ExpectedRenderVersion and ExpectedPinnedRenderDigest together."
+            );
+
+            DspBakeHash digest = DspBakeHash.Create();
+            foreach (CrossPlatformFixtureReferences.TierTwoReference reference in CrossPlatformFixtureReferences.TierTwo)
+            {
+                digest.AddString(reference.Id);
+                digest.AddUInt64(reference.Hash);
+                digest.AddInt32(reference.SampleCount);
+            }
+
+            Assert.That(
+                digest.Value,
+                Is.EqualTo(ExpectedPinnedRenderDigest),
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Pinned Tier 2 render references changed (digest 0x{0:X16} != 0x{1:X16}) while DspRenderer.RenderVersion stayed at {2}. "
+                        + "Raise DspRenderer.RenderVersion so DspAssetBaker re-bakes stored WAVs, or update ExpectedPinnedRenderDigest if only new fixtures were added.",
+                    digest.Value,
+                    ExpectedPinnedRenderDigest,
+                    DspRenderer.RenderVersion
+                )
+            );
         }
 
         [Test]
@@ -184,7 +223,8 @@ namespace WallstopStudios.DxAudio.Tests
                 Is.True,
                 string.Format(
                     CultureInfo.InvariantCulture,
-                    "Tier 2 fixture \"{0}\" exceeded bound {1:e3}: maxDiff={2:e3} at sample {3} ({4}/{5} samples differ, hash={6:x16}, ref={7:x16}).",
+                    "Tier 2 fixture \"{0}\" exceeded bound {1:e3}: maxDiff={2:e3} at sample {3} ({4}/{5} samples differ, hash={6:x16}, ref={7:x16}). "
+                        + "If this render change is intentional, regenerate CrossPlatformFixtureReferences and raise DspRenderer.RenderVersion (currently {8}).",
                     evaluation.Id,
                     evaluation.Bound,
                     evaluation.MaxDifference,
@@ -192,7 +232,8 @@ namespace WallstopStudios.DxAudio.Tests
                     evaluation.DiffSampleCount,
                     evaluation.ActualLength,
                     evaluation.ActualHash,
-                    evaluation.ExpectedHash
+                    evaluation.ExpectedHash,
+                    DspRenderer.RenderVersion
                 )
             );
         }

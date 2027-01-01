@@ -20,6 +20,12 @@ namespace WallstopStudios.DxAudio
         /// <summary>Maximum number of scheduled parameter events one renderer instance accepts.</summary>
         public const int MaximumScheduledEvents = 65_536;
 
+        /// <summary>
+        /// Incremented whenever a DSP source, effect, or renderer change alters the audio rendered for saved assets.
+        /// Included in <c>DspAssetBaker</c> hashes so cached WAV bakes re-render once after such a change.
+        /// </summary>
+        public const int RenderVersion = 2;
+
         /// <summary>Maximum number of distinct parameter baseline entries retained across <see cref="ClearEvents"/> cycles.</summary>
         public const int MaximumParameterBaselines = 1_024;
 

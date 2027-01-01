@@ -11,6 +11,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         internal const int WarmupPasses = 64;
         private const int Channels = 2;
 
+        // Covers DSP effect chains plus the modal resonator source (strike and bow) hot paths.
         internal static readonly (int Voices, string Effect, bool Bursts)[] Cases =
         {
             (1, "Delay", false),
@@ -32,6 +33,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             (8, "Reverb", true),
             (1, "Stereo Width", false),
             (8, "Stereo Width", false),
+            (1, "Resonator", false),
+            (8, "Resonator", false),
+            (1, "Resonator Bank", false),
+            (1, "Resonator Bow", false),
         };
 
         internal ReadOnlySpan<float> Output => _block;
@@ -39,24 +44,43 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         private readonly float[] _input = new float[Frames * Channels];
         private readonly float[] _block = new float[Frames * Channels];
         private readonly DspChain[] _chains;
+        private readonly DspSource[] _sources;
 
         internal DspRenderWorkload(int voices, string effect, bool bursts, bool enabled, Func<DspEffect> createEffect = null)
         {
-            _chains = new DspChain[voices];
-            for (int voice = 0; voice < voices; ++voice)
+            if (enabled && createEffect == null && IsSourceCase(effect))
             {
-                DspChain chain = new();
-                if (enabled)
+                _sources = new DspSource[voices];
+                for (int voice = 0; voice < voices; ++voice)
                 {
-                    chain.Add(createEffect == null ? CreateEffect(effect) : createEffect());
-                }
+                    DspSource source = CreateSource(effect);
+                    if (!source.TryPrepare(Rate, Frames, Channels))
+                    {
+                        throw new InvalidOperationException("Could not prepare the DSP render source.");
+                    }
 
-                if (!chain.TryPrepare(Rate, Frames, Channels))
+                    StartSource(effect, source);
+                    _sources[voice] = source;
+                }
+            }
+            else
+            {
+                _chains = new DspChain[voices];
+                for (int voice = 0; voice < voices; ++voice)
                 {
-                    throw new InvalidOperationException("Could not prepare the DSP render chain.");
-                }
+                    DspChain chain = new();
+                    if (enabled)
+                    {
+                        chain.Add(createEffect == null ? CreateEffect(effect) : createEffect());
+                    }
 
-                _chains[voice] = chain;
+                    if (!chain.TryPrepare(Rate, Frames, Channels))
+                    {
+                        throw new InvalidOperationException("Could not prepare the DSP render chain.");
+                    }
+
+                    _chains[voice] = chain;
+                }
             }
 
             bool gate = string.Equals(effect, "Noise Gate", StringComparison.Ordinal);
@@ -77,6 +101,41 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             }
         }
 
+        private static bool IsSourceCase(string name)
+        {
+            return string.Equals(name, "Resonator Bank", StringComparison.Ordinal) || string.Equals(name, "Resonator Bow", StringComparison.Ordinal);
+        }
+
+        private static DspSource CreateSource(string name)
+        {
+            return name switch
+            {
+                "Resonator Bank" => new DspResonatorBank
+                {
+                    ModeCount = DspResonatorBank.MaximumModeCount,
+                    DecaySeconds = DspResonatorBank.MaximumDecaySeconds,
+                    DampingSpread = 0f,
+                },
+                "Resonator Bow" => new DspResonatorBank { ModeCount = DspResonatorBank.MaximumModeCount, BowVelocity = 1f },
+                _ => throw new ArgumentOutOfRangeException(nameof(name)),
+            };
+        }
+
+        private static void StartSource(string name, DspSource source)
+        {
+            if (source is DspResonatorBank bank)
+            {
+                if (string.Equals(name, "Resonator Bow", StringComparison.Ordinal))
+                {
+                    bank.SetGate(true);
+                }
+                else
+                {
+                    bank.Trigger(0, 1f);
+                }
+            }
+        }
+
         private static DspEffect CreateEffect(string effect)
         {
             return effect switch
@@ -89,6 +148,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 "Reverb" => new DspReverb { DecaySeconds = DspReverb.MaximumDecaySeconds, WetLevel = 1f },
                 "Stereo Width" => new DspStereoWidth { Width = DspStereoWidth.MaximumWidth },
                 "Noise Gate" => new DspNoiseGate(),
+                "Resonator" => new DspResonatorFilter { ModeCount = DspResonatorBank.MaximumModeCount, Mix = 1f },
                 _ => throw new ArgumentOutOfRangeException(nameof(effect)),
             };
         }
@@ -100,6 +160,12 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
         internal void Process(int voice)
         {
+            if (_sources != null)
+            {
+                _sources[voice].Process(_block, 0, _block.Length, Channels);
+                return;
+            }
+
             _chains[voice].Process(_block, 0, _block.Length, Channels);
         }
     }

@@ -110,6 +110,11 @@ namespace WallstopStudios.DxAudio.Tests
 
         internal static float[] RenderTierTwo(string id)
         {
+            if (string.Equals(id, "source.resonator-bank.leaving-mode", StringComparison.Ordinal))
+            {
+                return RenderResonatorBankLeavingModeFixture();
+            }
+
             if (string.Equals(id, "effect.limiter.true-peak", StringComparison.Ordinal))
             {
                 return RenderEffectFixture("effect.limiter", true);
@@ -401,6 +406,7 @@ namespace WallstopStudios.DxAudio.Tests
                 list.Add(new TierTwoSpec(typeId, NodeChannels, editorFeedback));
             }
 
+            list.Add(new TierTwoSpec("source.resonator-bank.leaving-mode", NodeChannels, false));
             list.Add(new TierTwoSpec("effect.limiter.true-peak", NodeChannels, false));
             list.Add(new TierTwoSpec("sink.native-live-ring", NodeChannels, false));
             list.Add(new TierTwoSpec("loop.drum-pattern", DrumLoopChannels, true));
@@ -856,6 +862,46 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             return new TierOneOutcome("tier1.attenuation-nan-guard", hash.Value, cases.Length);
+        }
+
+        private static float[] RenderResonatorBankLeavingModeFixture()
+        {
+            DspGraph graph = new();
+            DspResonatorBank bank = new()
+            {
+                ModeCount = 3,
+                RatioSet = DspResonatorRatioSet.Glass,
+                BaseFrequencyHz = 2_000f,
+                DecaySeconds = 0.2f,
+                Excitation = DspResonatorExcitation.Click,
+            };
+            if (!graph.TryAddSource(bank, "src", out int sourceId))
+            {
+                throw new InvalidOperationException("Failed to add source.resonator-bank.leaving-mode.");
+            }
+
+            if (!graph.TryPrepare(NodeSampleRate, NodeBlockFrames, NodeChannels, -1, sourceId, out string graphError))
+            {
+                throw new InvalidOperationException($"source.resonator-bank.leaving-mode: {graphError}");
+            }
+
+            DspRenderer renderer = new();
+            if (!renderer.TryPrepare(graph, NodeSampleRate, NodeBlockFrames, NodeChannels, Seed, StandardNodeFrames, out string renderError))
+            {
+                throw new InvalidOperationException($"source.resonator-bank.leaving-mode: {renderError}");
+            }
+
+            // Strike at 2 kHz, then jump baseFrequencyHz to 8 kHz so Glass mode 2 (ratio 2.81 -> 22.48 kHz) leaves above 45% of the sample rate and fades.
+            if (
+                !renderer.TryScheduleParameter(0L, new("src", "trigger"), 1f)
+                || !renderer.TryScheduleParameter(120L, new("src", "baseFrequencyHz"), 8_000f)
+                || !renderer.TryScheduleParameter(240L, new("src", "gate"), 1f)
+                || !renderer.TryScheduleParameter(420L, new("src", "gate"), 0f)
+            )
+            {
+                throw new InvalidOperationException("Failed to schedule source.resonator-bank.leaving-mode parameters.");
+            }
+            return RenderInNonAlignedCalls(renderer, StandardNodeFrames, NodeChannels, NodeCallFrames);
         }
 
         private static float[] RenderSourceFixture(string typeId)

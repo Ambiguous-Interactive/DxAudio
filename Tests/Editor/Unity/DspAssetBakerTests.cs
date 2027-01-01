@@ -502,14 +502,128 @@ namespace WallstopStudios.DxAudio.Tests
                 }
             );
 
-            // A new value re-bakes every stored WAV: change one only with a HashFormatVersion bump.
-            Assert.That(DspBakeHash.FormatHex(DspAssetBaker.ComputeGraphHash(graph)), Is.EqualTo("bc99ad39c1f7b511"));
-            Assert.That(DspBakeHash.FormatHex(DspAssetBaker.ComputeChainHash(chain)), Is.EqualTo("2e2781a3d7b5fd74"));
-            Assert.That(DspBakeHash.FormatHex(DspAssetBaker.ComputeRecipeHash(recipe, DspWavBitDepth.Pcm24)), Is.EqualTo("82870b4005188c90"));
+            // A new value re-bakes every stored WAV: change one only with a HashFormatVersion or DspRenderer.RenderVersion bump.
+            Assert.That(DspBakeHash.FormatHex(DspAssetBaker.ComputeGraphHash(graph)), Is.EqualTo("ee8ee136ae07a16b"));
+            Assert.That(DspBakeHash.FormatHex(DspAssetBaker.ComputeChainHash(chain)), Is.EqualTo("07f653c56049da82"));
+            Assert.That(DspBakeHash.FormatHex(DspAssetBaker.ComputeRecipeHash(recipe, DspWavBitDepth.Pcm24)), Is.EqualTo("be86a9cbf52b02ce"));
             Assert.That(
                 DspBakeHash.FormatHex(DspAssetBaker.ComputeWebClipHash(new[] { 0.5f, -0.25f, 0f, 1f }, 2, 48_000, chain, graph, DspWavBitDepth.Pcm16)),
-                Is.EqualTo("4828cbd4bee22f70")
+                Is.EqualTo("4cefca53a533361a")
             );
+        }
+
+        [Test]
+        public void ARaisedRenderVersionBakesEachAssetOnceAndThenSkips()
+        {
+            string folder = CreateTempAssetFolder();
+            List<DspAssetBaker.WebClipSwap> swaps = new();
+            try
+            {
+                DspGraphAsset graph = CreateSavedSynthGraph(folder, out _);
+                SfxRenderRecipe recipe = new(
+                    new(graph)
+                    {
+                        Seed = 19UL,
+                        LengthSeconds = 0.2f,
+                        SampleRate = 48_000,
+                        Channels = 1,
+                    }
+                );
+                SfxCue synthCue = SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(recipe) }) { Key = "render-version-synth" });
+                AssetDatabase.CreateAsset(synthCue, $"{folder}/RenderVersionSynthCue.asset");
+
+                const int DryFrames = 2_400;
+                float[] drySamples = new float[DryFrames];
+                for (int index = 0; index < DryFrames; ++index)
+                {
+                    drySamples[index] = Mathf.Sin((2f * Mathf.PI * 440f * index) / 48_000f) * 0.5f;
+                }
+
+                string dryWavPath = $"{folder}/RenderVersionDry.wav";
+                Assert.That(DspWavWriter.TryWriteBytes(drySamples, DryFrames, 1, 48_000, DspWavBitDepth.Pcm16, out byte[] dryWavBytes, out string dryError), Is.True, dryError);
+                File.WriteAllBytes(ToFullPath(dryWavPath), dryWavBytes);
+                AssetDatabase.ImportAsset(dryWavPath, ImportAssetOptions.ForceSynchronousImport);
+                AudioClip dryClip = AssetDatabase.LoadAssetAtPath<AudioClip>(dryWavPath);
+                Assert.That(dryClip != null, Is.True);
+
+                DspFilterAsset webFilter = DspFilterAsset.Create(new DspFilterOptions { FrequencyHz = 800f });
+                AssetDatabase.CreateAsset(webFilter, $"{folder}/RenderVersionWebFilter.asset");
+                DspChainAsset webChain = DspChainAsset.Create(new(webFilter));
+                AssetDatabase.CreateAsset(webChain, $"{folder}/RenderVersionWebChain.asset");
+                SfxCue webCue = SfxCue.Create(new SfxCueOptions(new[] { new SfxVariant(dryClip) }) { Key = "render-version-web", Chain = webChain });
+                AssetDatabase.CreateAsset(webCue, $"{folder}/RenderVersionWebCue.asset");
+                AssetDatabase.SaveAssets();
+
+                ulong graphHashBefore = DspAssetBaker.ComputeGraphHash(graph);
+                ulong chainHashBefore = DspAssetBaker.ComputeChainHash(webChain);
+                ulong recipeHashBefore = DspAssetBaker.ComputeRecipeHash(recipe, DspWavBitDepth.Pcm16);
+                ulong webHashBefore = DspAssetBaker.ComputeWebClipHash(drySamples, 1, 48_000, webChain, null, DspWavBitDepth.Pcm16);
+
+                Assert.That(DspAssetBaker.TryBakeGraph(graph, out _, out DspBakeLogEntry graphFirst, out string error, lengthSeconds: 0.2f), Is.True, error);
+                Assert.That(graphFirst.Action, Is.EqualTo(DspBakeAction.Baked));
+                Assert.That(DspAssetBaker.TryBakeGraph(graph, out _, out DspBakeLogEntry graphSkip, out error, lengthSeconds: 0.2f), Is.True, error);
+                Assert.That(graphSkip.Action, Is.EqualTo(DspBakeAction.Skipped));
+
+                List<DspBakeLogEntry> log = new();
+                Assert.That(DspAssetBaker.TryBakeCueSyntheticVariants(synthCue, log, out error), Is.True, error);
+                Assert.That(log[0].Action, Is.EqualTo(DspBakeAction.Baked));
+                log.Clear();
+                Assert.That(DspAssetBaker.TryBakeCueSyntheticVariants(synthCue, log, out error), Is.True, error);
+                Assert.That(log[0].Action, Is.EqualTo(DspBakeAction.Skipped));
+
+                log.Clear();
+                Assert.That(DspAssetBaker.TryBakeCueForWeb(webCue, log, swaps, out error), Is.True, error);
+                Assert.That(log[0].Action, Is.EqualTo(DspBakeAction.Baked));
+                DspAssetBaker.RestoreWebSwaps(swaps);
+                swaps.Clear();
+                log.Clear();
+                Assert.That(DspAssetBaker.TryBakeCueForWeb(webCue, log, swaps, out error), Is.True, error);
+                Assert.That(log[0].Action, Is.EqualTo(DspBakeAction.Skipped));
+                DspAssetBaker.RestoreWebSwaps(swaps);
+                swaps.Clear();
+
+                DspAssetBaker.CurrentRenderVersion = DspRenderer.RenderVersion + 1;
+                Assert.That(DspAssetBaker.ComputeGraphHash(graph), Is.Not.EqualTo(graphHashBefore));
+                Assert.That(DspAssetBaker.ComputeChainHash(webChain), Is.Not.EqualTo(chainHashBefore));
+                Assert.That(DspAssetBaker.ComputeRecipeHash(recipe, DspWavBitDepth.Pcm16), Is.Not.EqualTo(recipeHashBefore));
+                Assert.That(DspAssetBaker.ComputeWebClipHash(drySamples, 1, 48_000, webChain, null, DspWavBitDepth.Pcm16), Is.Not.EqualTo(webHashBefore));
+
+                // Raising RenderVersion bakes each asset once, and the next call skips it.
+                Assert.That(DspAssetBaker.TryBakeGraph(graph, out _, out DspBakeLogEntry graphRebaked, out error, lengthSeconds: 0.2f), Is.True, error);
+                Assert.That(graphRebaked.Action, Is.EqualTo(DspBakeAction.Baked));
+                Assert.That(graphRebaked.HashHex, Is.Not.EqualTo(graphFirst.HashHex));
+                Assert.That(DspAssetBaker.TryBakeGraph(graph, out _, out DspBakeLogEntry graphReSkip, out error, lengthSeconds: 0.2f), Is.True, error);
+                Assert.That(graphReSkip.Action, Is.EqualTo(DspBakeAction.Skipped));
+                Assert.That(graphReSkip.HashHex, Is.EqualTo(graphRebaked.HashHex));
+
+                log.Clear();
+                Assert.That(DspAssetBaker.TryBakeCueSyntheticVariants(synthCue, log, out error), Is.True, error);
+                Assert.That(log[0].Action, Is.EqualTo(DspBakeAction.Baked));
+                string synthRebakedHash = log[0].HashHex;
+                log.Clear();
+                Assert.That(DspAssetBaker.TryBakeCueSyntheticVariants(synthCue, log, out error), Is.True, error);
+                Assert.That(log[0].Action, Is.EqualTo(DspBakeAction.Skipped));
+                Assert.That(log[0].HashHex, Is.EqualTo(synthRebakedHash));
+
+                log.Clear();
+                Assert.That(DspAssetBaker.TryBakeCueForWeb(webCue, log, swaps, out error), Is.True, error);
+                Assert.That(log[0].Action, Is.EqualTo(DspBakeAction.Baked));
+                string webRebakedHash = log[0].HashHex;
+                DspAssetBaker.RestoreWebSwaps(swaps);
+                swaps.Clear();
+                log.Clear();
+                Assert.That(DspAssetBaker.TryBakeCueForWeb(webCue, log, swaps, out error), Is.True, error);
+                Assert.That(log[0].Action, Is.EqualTo(DspBakeAction.Skipped));
+                Assert.That(log[0].HashHex, Is.EqualTo(webRebakedHash));
+                DspAssetBaker.RestoreWebSwaps(swaps);
+                swaps.Clear();
+            }
+            finally
+            {
+                DspAssetBaker.CurrentRenderVersion = DspRenderer.RenderVersion;
+                DspAssetBaker.RestoreWebSwaps(swaps);
+                DeleteTempAssetFolder(folder);
+            }
         }
 
         [Test]
