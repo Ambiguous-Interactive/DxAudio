@@ -384,6 +384,10 @@ class EvaluateReportTests(unittest.TestCase):
             for required in (False, True):
                 found = webgl_drive.evaluate_report(missing, require_visibility=required)
                 assert ("fail" in [finding.severity for finding in found]) is required
+        # A report with no measured output at all must still fail for each phase that it lacks.
+        bare = _report(events=[], started=0, rms=0.0)
+        found = webgl_drive.evaluate_report(bare, require_visibility=True, live_seconds=3.0)
+        assert [finding.severity for finding in found].count("fail") == 2
         assert "fail" in self._findings(_report(visibility={**base, "ok": False}))
         assert "fail" in self._findings(_report(visibility={**base, "hideCount": 0}))
         assert "fail" in self._findings(_report(visibility={**base, "showCount": 0}))

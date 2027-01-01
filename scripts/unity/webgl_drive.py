@@ -675,6 +675,35 @@ def compare_drum_buffers(report: dict[str, object], build: Path) -> list[Finding
     return findings
 
 
+def _evaluate_phases(
+    report: Mapping[str, object], require_visibility: bool, live_seconds: float
+) -> list[Finding]:
+    findings: list[Finding] = []
+    if "synthetic" in report:
+        synthetic = _as_mapping(report.get("synthetic"))
+        if synthetic is None:
+            findings.append(
+                _fail(
+                    "the WebGL smoke player never entered the synthetic-cue phase "
+                    "(synthetic is null)"
+                )
+            )
+        else:
+            findings.extend(evaluate_synthetic_report(synthetic))
+    if "live" in report or live_seconds > 0.0:
+        live = _as_mapping(report.get("live"))
+        if live is None:
+            findings.append(_fail("the WebGL smoke player never entered the live-control phase"))
+        else:
+            findings.extend(evaluate_live_report(live, live_seconds))
+    visibility = _as_mapping(report.get("visibility"))
+    if visibility is not None:
+        findings.extend(evaluate_visibility_report(visibility))
+    elif require_visibility:
+        findings.append(_fail("the WebGL smoke player never entered the visibility phase"))
+    return findings
+
+
 def evaluate_report(
     report: Mapping[str, object], *, require_visibility: bool = False, live_seconds: float = 0.0
 ) -> list[Finding]:
@@ -692,6 +721,8 @@ def evaluate_report(
                 f"(dry: {dry_played}, shaped: {shaped_played})"
             )
         )
+    # A report with no measured output must still show each phase that the drive asked for.
+    findings.extend(_evaluate_phases(report, require_visibility, live_seconds))
     events = _audio_events(report)
     if not events:
         surface = _surface_inventory(report)
@@ -711,17 +742,6 @@ def evaluate_report(
                     "API-level markers and the headless output stays unverified (spec 01 fallback)"
                 )
             )
-        if "synthetic" in report:
-            synthetic = _as_mapping(report.get("synthetic"))
-            if synthetic is None:
-                findings.append(
-                    _fail(
-                        "the WebGL smoke player never entered the synthetic-cue phase "
-                        "(synthetic is null)"
-                    )
-                )
-            else:
-                findings.extend(evaluate_synthetic_report(synthetic))
         return findings
     # The silence verdict reads the output-side events only: a build could
     # create loud clip buffers it never schedules, and input RMS must not
@@ -779,28 +799,6 @@ def evaluate_report(
                 f"the shim dropped {dropped} event(s) at its record cap; the report is partial"
             )
         )
-    if "synthetic" in report:
-        synthetic = _as_mapping(report.get("synthetic"))
-        if synthetic is None:
-            findings.append(
-                _fail(
-                    "the WebGL smoke player never entered the synthetic-cue phase "
-                    "(synthetic is null)"
-                )
-            )
-        else:
-            findings.extend(evaluate_synthetic_report(synthetic))
-    if "live" in report or live_seconds > 0.0:
-        live = _as_mapping(report.get("live"))
-        if live is None:
-            findings.append(_fail("the WebGL smoke player never entered the live-control phase"))
-        else:
-            findings.extend(evaluate_live_report(live, live_seconds))
-    visibility = _as_mapping(report.get("visibility"))
-    if visibility is not None:
-        findings.extend(evaluate_visibility_report(visibility))
-    elif require_visibility:
-        findings.append(_fail("the WebGL smoke player never entered the visibility phase"))
     return findings
 
 
