@@ -20,6 +20,24 @@ namespace WallstopStudios.DxAudio.Components
             return 0 <= layer && layer < 32 && ((1 << layer) & layerMask) != 0;
         }
 
+        public bool Contains(TOccupant occupant)
+        {
+            if (ReferenceEquals(occupant, null))
+            {
+                return false;
+            }
+
+            for (int index = 0; index < _count; ++index)
+            {
+                if (ReferenceEquals(_entries[index].occupant, occupant))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         public bool TryEnter(TOccupant occupant, out bool becameOccupied, out bool isNewOccupant)
         {
             if (ReferenceEquals(occupant, null))

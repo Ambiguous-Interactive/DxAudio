@@ -127,11 +127,28 @@ namespace WallstopStudios.DxAudio.Components
                 return activeTriggers.Count;
             }
 
+            Transform actorTransform = actor.transform;
+            Vector3 actorPosition = actorTransform.position;
+            Quaternion actorRotation = actorTransform.rotation;
             Bounds actorBounds = actor.bounds;
+            bool actorSupportsPenetration = SupportsComputePenetration(actor);
             int overlaps = 0;
             foreach (Collider trigger in activeTriggers)
             {
-                if (trigger != null && trigger.bounds.Intersects(actorBounds))
+                if (trigger == null)
+                {
+                    continue;
+                }
+
+                if (actorSupportsPenetration && SupportsComputePenetration(trigger))
+                {
+                    Transform triggerTransform = trigger.transform;
+                    if (Physics.ComputePenetration(trigger, triggerTransform.position, triggerTransform.rotation, actor, actorPosition, actorRotation, out _, out _))
+                    {
+                        ++overlaps;
+                    }
+                }
+                else if (trigger.bounds.Intersects(actorBounds))
                 {
                     ++overlaps;
                 }
@@ -181,6 +198,17 @@ namespace WallstopStudios.DxAudio.Components
                     continue;
                 }
 
+                ColliderDistance2D distance = trigger.Distance(actor);
+                if (distance.isValid)
+                {
+                    if (distance.isOverlapped)
+                    {
+                        ++overlaps;
+                    }
+
+                    continue;
+                }
+
                 Bounds triggerBounds = trigger.bounds;
                 if (
                     triggerBounds.min.x <= actorBounds.max.x
@@ -215,6 +243,13 @@ namespace WallstopStudios.DxAudio.Components
             }
 
             return false;
+        }
+#endif
+
+#if DXAUDIO_PHYSICS_3D
+        private static bool SupportsComputePenetration(Collider collider)
+        {
+            return collider is BoxCollider or SphereCollider or CapsuleCollider || (collider is MeshCollider mesh && mesh.convex);
         }
 #endif
 

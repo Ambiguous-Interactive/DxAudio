@@ -287,6 +287,56 @@ namespace WallstopStudios.DxAudio.Tests.Components
             zone.Tick();
             Assert.That(zone.IsOccupied, Is.False);
             Assert.That(player.IsDucked(duck), Is.False);
+
+            // Bounds-only diagonal overlap with a SphereCollider must not retain an occupant after its real trigger is disabled.
+            GameObject sphereZoneObj = made.Track(new GameObject("sphere-zone"));
+            MusicDuckZone sphereZone = sphereZoneObj.AddComponent<MusicDuckZone>();
+            sphereZone.Player = player;
+            sphereZone.Duck = duck;
+            BoxCollider realTrigger = sphereZoneObj.AddComponent<BoxCollider>();
+            realTrigger.isTrigger = true;
+            SphereCollider sphereTrigger = sphereZoneObj.AddComponent<SphereCollider>();
+            sphereTrigger.isTrigger = true;
+            sphereTrigger.radius = 1f;
+            sphereTrigger.center = new Vector3(1.5f, 1.5f, 1.5f);
+
+            GameObject cornerActor = made.Track(new GameObject("corner-actor"));
+            cornerActor.transform.position = new Vector3(0.55f, 0.55f, 0.55f);
+            SphereCollider cornerCollider = cornerActor.AddComponent<SphereCollider>();
+            cornerCollider.radius = 0.25f;
+
+            sphereZone.HandleTriggerEnter(cornerCollider, cornerActor);
+            Assert.That(player.IsDucked(duck), Is.True);
+            realTrigger.enabled = false;
+            sphereZone.Tick();
+            Assert.That(sphereZone.IsOccupied, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+
+            // Removing trigger A then receiving a new occupant on trigger B before Tick still reconciles stale occupant A.
+            realTrigger.enabled = true;
+            GameObject secondActor = made.Track(new GameObject("second-actor"));
+            secondActor.transform.position = new Vector3(1.5f, 1.5f, 1.5f);
+            SphereCollider secondCollider = secondActor.AddComponent<SphereCollider>();
+            secondCollider.radius = 0.25f;
+
+            sphereZone.HandleTriggerEnter(cornerCollider, cornerActor);
+            realTrigger.enabled = false;
+            sphereZone.HandleTriggerEnter(secondCollider, secondActor);
+            sphereZone.HandleTriggerExit(secondCollider);
+            Assert.That(sphereZone.IsOccupied, Is.False);
+            Assert.That(player.IsDucked(duck), Is.False);
+
+            // Changing tag while inside trigger A and overlapping trigger B keeps enter/exit counts balanced.
+            realTrigger.enabled = true;
+            sphereZone.RequiredTag = "Player";
+            cornerActor.tag = "Player";
+            sphereZone.HandleTriggerEnter(cornerCollider, cornerActor);
+            cornerActor.tag = "MainCamera";
+            sphereZone.HandleTriggerEnter(cornerCollider, cornerActor);
+            sphereZone.HandleTriggerExit(cornerCollider);
+            Assert.That(sphereZone.IsHoldingDuck, Is.True);
+            sphereZone.HandleTriggerExit(cornerCollider);
+            Assert.That(sphereZone.IsHoldingDuck, Is.False);
         }
 #endif
     }
