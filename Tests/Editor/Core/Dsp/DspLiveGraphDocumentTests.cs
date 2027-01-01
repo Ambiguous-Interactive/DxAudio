@@ -119,6 +119,40 @@ namespace WallstopStudios.DxAudio.Tests.Dsp
         }
 
         [Test]
+        public void AStartOnAnEffectKeepsItsPlaceInTheChain()
+        {
+            DspChain bells = new();
+            bells.Add(new Bell());
+            bells.Add(new Bell());
+            DspModuleDefinition struck = new(
+                "Struck",
+                new[] { DspModuleNodeDefinition.ForSource("osc", () => new DspPolyBlepOscillator()), DspModuleNodeDefinition.ForChain("fx", () => bells) },
+                new[] { DspModuleEdgeDefinition.ForAudio("osc", "fx") },
+                string.Empty,
+                "fx"
+            )
+            {
+                InitialParameters = new[] { ("fx", "1.hit", 1f) },
+            };
+            (DspGraph graph, DspModuleFlattenResult flat) = Flatten(struck);
+            DspModuleDefinition definition = graph.ToFlatDefinition(flat.InputNode, flat.OutputNode);
+
+            Assert.That(definition.InitialParameters, Is.EqualTo(new[] { ("fx", "1.hit", 1f) }));
+        }
+
+        [Test]
+        public void AGraphThatFollowsAClockStopsAtItsEnd()
+        {
+            (DspGraph graph, DspModuleFlattenResult flat) = Flatten(CreateChainStart());
+            DspLiveGraphProducer producer = new();
+            Assert.That(producer.TryPrepare(graph, flat.InputNode, flat.OutputNode, SampleRate, BlockFrames, Channels, 7UL, 1_000L, out string error), Is.True, () => error);
+
+            producer.Renderer.FollowTo(5_000L);
+            Assert.That(producer.RenderedFrames, Is.EqualTo(1_000L));
+            Assert.That(producer.IsComplete, Is.True);
+        }
+
+        [Test]
         public void AGraphThatFollowsAClockAppliesTheSameEventsAsOneThatRenders()
         {
             (DspGraph graph, DspModuleFlattenResult flat) = Flatten(CreateChainStart());
@@ -146,6 +180,22 @@ namespace WallstopStudios.DxAudio.Tests.Dsp
             Assert.That(second, Is.EqualTo(300f));
             Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value, bool isGate)> changes), Is.True);
             Assert.That(changes, Has.Some.EqualTo(("osc", -1, "frequencyHz", 300f, false)), "A device change must find the scheduled level.");
+        }
+
+        private sealed class Bell : DspEffect
+        {
+            public override string DisplayName => "Bell";
+
+            public Bell()
+            {
+                RegisterWriteOnlyParameter("hit", _ => { });
+            }
+
+            public override void Reset() { }
+
+            public override void Process(float[] buffer, int offset, int count, int channels) { }
+
+            protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels) { }
         }
     }
 }

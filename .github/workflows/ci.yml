@@ -241,11 +241,17 @@ jobs:
       - name: Compare the module with .NET, sample by sample
         timeout-minutes: 3
         run: |
-          dotnet run --project .net-tests/WorkletReference -c Release -- "$RUNNER_TEMP/reference"
+          dotnet run --project .net-tests/WorkletReference -c Release -- "$RUNNER_TEMP/reference" 60
           node scripts/unity/webgl_worklet_parity.cjs "$RUNNER_TEMP/reference"
-      - name: Install Firefox and WebKit
+      - name: Install the browsers
         timeout-minutes: 5
-        run: uv run --no-project --with "$PLAYWRIGHT" python -m playwright install --with-deps firefox webkit
+        run: uv run --no-project --with "$PLAYWRIGHT" python -m playwright install --with-deps chromium firefox webkit
+      # A hosted runner has no sound device, and Firefox starts no audio without one.
+      - name: Start a virtual sound device
+        timeout-minutes: 3
+        run: |
+          sudo apt-get install --yes --no-install-recommends pulseaudio
+          pulseaudio --start --exit-idle-time=-1 --load="module-null-sink"
       - name: Play the module in each browser
         timeout-minutes: 3
         run: |

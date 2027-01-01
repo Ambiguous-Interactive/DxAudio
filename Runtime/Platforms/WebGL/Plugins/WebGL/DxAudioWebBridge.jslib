@@ -257,7 +257,7 @@ var DxAudioWebBridgeLibrary = {
         },
 
         openGraph: function (stream, ctx, settings) {
-            var graph = { state: "loading", node: null, queue: [], isQueued: false, sent: 0, received: 0, pass: 0, waited: 0.0, lastCheck: Date.now() };
+            var graph = { state: "loading", node: null, queue: [], sent: 0, received: 0, pass: 0, waited: 0.0, lastCheck: Date.now() };
             graph.report = { frame: 0, time: 0.0, isMoving: false, isActive: true, gaps: 0 };
             stream.graph = graph;
             DxAudioWebBridge.loadWorklet(ctx).then(
@@ -339,9 +339,7 @@ var DxAudioWebBridgeLibrary = {
             if (!graph || graph.state === "failed") {
                 return;
             }
-            graph.queue.push(call);
-            if (!graph.isQueued && graph.state === "ready") {
-                graph.isQueued = true;
+            if (graph.queue.push(call) === 1 && graph.state === "ready") {
                 Promise.resolve().then(function () {
                     DxAudioWebBridge.sendCalls(graph);
                 });
@@ -349,7 +347,6 @@ var DxAudioWebBridgeLibrary = {
         },
 
         sendCalls: function (graph) {
-            graph.isQueued = false;
             if (graph.node && graph.queue.length > 0) {
                 graph.node.port.postMessage({ number: ++graph.sent, calls: graph.queue });
                 graph.queue = [];
@@ -439,14 +436,12 @@ var DxAudioWebBridgeLibrary = {
             DxAudioWebBridge.rampBetween(level, target, now, start, end);
         },
 
-        rampBetween: function (level, target, now, from, end) {
-            var ctx = DxAudioWebBridge.context;
-            var start = DxAudioWebBridge.onSample(ctx, from);
+        rampBetween: function (level, target, now, start, end) {
             var value = DxAudioWebBridge.levelAt(level, start);
             // Add the start first. It is on the old line, so a block that renders between these calls does not change.
             level.param.linearRampToValueAtTime(value, start);
             // Firefox rounds each time to a sample, so a cancel from less than one sample later removes the start too.
-            level.param.cancelScheduledValues(start + 1.0 / ctx.sampleRate);
+            level.param.cancelScheduledValues(start + 1.0 / DxAudioWebBridge.context.sampleRate);
             level.param.linearRampToValueAtTime(target, end);
             var kept = [];
             for (var index = 0; index < level.points.length; ++index) {

@@ -81,6 +81,23 @@ npm run check:analysis  # C# 9 compatibility, static analysis, and Core tests
 npm run check:upstream  # pinned unity-helpers checks and analyzer fixtures
 ```
 
+### Build the WebAssembly module again
+
+`Runtime/Platforms/WebGL/Worklet` holds `Runtime/Core` as WebAssembly, so a change there needs a new module.
+`check:gate` and CI fail until you build it. This command needs the .NET SDK and downloads the WASI SDK once:
+
+```bash
+uv run scripts/web_worklet.py --build
+```
+
+Commit the module with `.net-tests/Worklet/module.json`. To hear it in a browser without Unity:
+
+```bash
+uv run --no-project --with playwright==1.66.1 python -m playwright install firefox webkit
+uv run --no-project --with playwright==1.66.1 scripts/unity/unity_validation.py listen \
+  --engine firefox --report-dir .artifacts/listen
+```
+
 See [.devcontainer/README.md](../.devcontainer/README.md) for the container lifecycle and
 [.llm/context.md](../.llm/context.md) for agent rules.
 

@@ -317,7 +317,6 @@ const tests = {
             ["a late call that loses nothing", [3], 0],
             ["a gap of 15 ms", [15], 1],
             ["a gap of 120 ms", [120], 1],
-            ["a gap that the browser makes up for", [120, -115], 1],
             ["two gaps", [30, 0, 30], 2],
         ];
         for (const [name, losses, expected] of cases) {
@@ -330,7 +329,85 @@ const tests = {
                 await page.step(600);
             }
             assert.equal(page.gaps(handle), expected, name);
+            page.library.DxAudioWebStopStream(handle);
+            await page.step(2);
+            assert.equal(page.gaps(handle), 0, `${name}, after a stop`);
         }
+    },
+
+    async "counts a gap that the browser makes up for at once"() {
+        const page = openPage();
+        const handle = await page.ready();
+        page.library.DxAudioWebStartGraph(handle);
+        await page.step(600);
+        await page.step(1, { lostMilliseconds: 120 });
+        await page.step(1, { lostMilliseconds: -120 });
+        await page.step(600);
+        assert.equal(page.gaps(handle), 1);
+    },
+
+    async "renders each block of a longer output"() {
+        const [expected, actual] = [128, 384].map((frames) => {
+            const worklet = loadWorklet();
+            const voice = worklet.open({ document: JSON.stringify(TONE) });
+            voice.send(["start"]);
+            return Array.from({ length: 3840 / frames }, () => Array.from(worklet.render([voice], { frames })[0].output[0])).flat();
+        });
+        assert(peak(expected) > 0.49);
+        assert.deepEqual(actual, expected);
+    },
+
+    async "gives each side its own samples"() {
+        const wide = {
+            ...TONE,
+            nodes: [
+                { name: "tone", type: "source.noise", properties: { gain: 0.5 } },
+                { name: "out", type: "chain", effects: [{ type: "effect.chorus", properties: { mix: 0.5 } }] },
+            ],
+        };
+        const worklet = loadWorklet();
+        const voice = worklet.open({ document: JSON.stringify(wide) });
+        assert.equal(voice.last().state, "ready", voice.last().message);
+        voice.send(["start"]);
+        const [left, right] = Array.from({ length: 50 }, () => worklet.render([voice])[0].output).at(-1);
+        assert(peak(left) > 0.01 && peak(right) > 0.01);
+        assert.notDeepEqual(Array.from(left), Array.from(right));
+    },
+
+    async "plays on when the memory of the module moves"() {
+        const play = (grows) => {
+            const worklet = loadWorklet();
+            const voice = worklet.open({ document: JSON.stringify(TONE) });
+            voice.send(["start"]);
+            const heard = Array.from({ length: 10 }, () => Array.from(worklet.render([voice])[0].output[0]));
+            const size = voice.memoryBytes();
+            for (let other = 0; grows && voice.memoryBytes() === size; ++other) {
+                assert(other < 2000, "the memory never grew");
+                worklet.open({ document: JSON.stringify(TONE) });
+            }
+            return [...heard, ...Array.from({ length: 10 }, () => Array.from(worklet.render([voice])[0].output[0]))].flat();
+        };
+        assert.deepEqual(play(true), play(false));
+    },
+
+    async "tells when the last source ends"() {
+        const drum = { ...TONE, nodes: [{ name: "tone", type: "source.kick-drum" }, TONE.nodes[1]] };
+        const worklet = loadWorklet();
+        const voice = worklet.open({ document: JSON.stringify(drum) });
+        voice.send(["parameter", "tone", "trigger"], ["post", 0, 1], ["start"]);
+        assert.equal(voice.last().isActive, true);
+        for (let block = 0; block < 3000 && voice.last().isActive; ++block) {
+            worklet.render([voice]);
+        }
+        assert.equal(voice.last().isActive, false);
+    },
+
+    async "applies the calls of one message in their order"() {
+        const worklet = loadWorklet();
+        const voice = worklet.open({ document: JSON.stringify(TONE) });
+        voice.send(["parameter", "tone", "gain"], ["post", 0, 0.1], ["restore", 0, 0.4], ["start"]);
+        const heard = Array.from({ length: 20 }, () => Array.from(worklet.render([voice])[0].output[0])).flat();
+        assert(Math.abs(peak(heard) - 0.4) < 0.001, `peak ${peak(heard)}`);
     },
 
     async "counts no gap while the browser starts or resumes its output"() {

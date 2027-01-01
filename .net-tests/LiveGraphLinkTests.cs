@@ -301,6 +301,111 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void AGateThatIsOpenForLessThanAFrameReachesBothGraphs()
+        {
+            DspModuleDefinition pulse = new(
+                "Pulse",
+                new[] { DspModuleNodeDefinition.ForSource("env", () => new DspEnvelope()), DspModuleNodeDefinition.ForJunction("out") },
+                new[] { DspModuleEdgeDefinition.ForAudio("env", "out") },
+                string.Empty,
+                "out"
+            );
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(pulse);
+            DspLiveParameterChannel channel = new(Capacity);
+            HostedSink sink = new() { GraphState = LiveGraphState.Ready };
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            Assert.That(copy.HasActiveSources, Is.False);
+
+            Assert.That(channel.TryWrite(new("env", "gate"), 1f), Is.True);
+            Assert.That(channel.TryWrite(new("env", "gate"), 0f), Is.True);
+            link.Pump(copy, channel);
+
+            Assert.That(copy.HasActiveSources, Is.True);
+            Assert.That(sink.Voice.HasActiveSources, Is.True);
+        }
+
+        [Test]
+        public void AChangeThatADrainHoldsCannotBeTaken()
+        {
+            UnregisteredSource own = new();
+            DspModuleDefinition custom = new(
+                "Custom",
+                new[]
+                {
+                    DspModuleNodeDefinition.ForSource("own", () => own),
+                    DspModuleNodeDefinition.ForSource("osc", () => new DspPolyBlepOscillator()),
+                    DspModuleNodeDefinition.ForJunction("out"),
+                },
+                new[] { DspModuleEdgeDefinition.ForAudio("own", "out"), DspModuleEdgeDefinition.ForAudio("osc", "out") },
+                string.Empty,
+                "out"
+            );
+            (DspLiveGraphProducer producer, _) = Prepare(custom);
+            DspLiveParameterChannel channel = new(Capacity);
+            List<bool> taken = new();
+            own.OnLevel = () =>
+            {
+                _ = channel.TryWrite(new("osc", "gain"), 0.5f);
+                taken.Add(channel.TryTake(1, out _, out _));
+            };
+            Assert.That(channel.TryWrite(new("own", "level"), 0.5f), Is.True);
+            Assert.That(channel.TryWrite(new("osc", "gain"), 0.25f), Is.True);
+            _ = producer.DrainParameters(channel);
+
+            Assert.That(taken, Is.EqualTo(new[] { false }));
+            Assert.That(channel.TryWrite(new("osc", "gain"), 0.75f), Is.True);
+            Assert.That(channel.TryTake(1, out float? edge, out float value), Is.True);
+            Assert.That(value, Is.EqualTo(0.75f));
+            Assert.That(edge, Is.Null);
+        }
+
+        [Test]
+        public void ANewGraphGetsItsOwnLengthAndParameters()
+        {
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreateTone());
+            DspLiveParameterChannel channel = new(Capacity);
+            LiveGraphLink link = new();
+            for (long length = 1_000L; length <= 2_000L; length += 1_000L)
+            {
+                HostedSink sink = new() { GraphState = LiveGraphState.Ready };
+                Assert.That(link.TryOpen(sink, graph, 7UL, length, Capacity, LeadSeconds), Is.True);
+                Assert.That(sink.Voice.Producer.Renderer.TotalFrames, Is.EqualTo(length));
+                Assert.That(channel.TryWrite(new("osc", "gain"), length * 0.0001f), Is.True);
+                link.Pump(copy, channel);
+                Assert.That(sink.Calls[0], Is.EqualTo("add osc gain"));
+            }
+        }
+
+        [Test]
+        public void AGraphOnTheAudioThreadKeepsEachChangeInItsPlace()
+        {
+            (_, DspGraph graph) = Prepare(CreateTone());
+            HostedSink sink = new();
+            Assert.That(new LiveGraphLink().TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            WorkletVoice voice = sink.Voice;
+            int gain = voice.AddParameter(new("osc", "gain"));
+
+            voice.Restore(gain, 0.5f);
+            Assert.That(Capture(voice.Producer), Has.Some.EqualTo(("osc", -1, "gain", 0.5f, false)));
+
+            for (int block = 0; block < 4; ++block)
+            {
+                voice.Render(BlockFrames);
+            }
+
+            voice.Schedule(gain, 10L, 0.75f);
+            voice.Render(BlockFrames);
+            Assert.That(Capture(voice.Producer), Has.Some.EqualTo(("osc", -1, "gain", 0.75f, false)), "A late change still arrives.");
+
+            voice.Post(gain, 1f);
+            voice.Reset();
+            voice.Drain();
+            Assert.That(voice.Frame, Is.Zero);
+            Assert.That(Capture(voice.Producer), Is.Null, "A change from before a stop must not reach the next start.");
+        }
+
+        [Test]
         public void TheScheduleStartsAfterTheLeadOfAGraphThatPlays()
         {
             (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreateTone());
@@ -419,6 +524,23 @@ namespace WallstopStudios.DxAudio.Tests
         private sealed class UnregisteredSource : DspSource
         {
             public override string DisplayName => "Unregistered";
+
+            public Action OnLevel { get; set; } = () => { };
+
+            private float _level;
+
+            public UnregisteredSource()
+            {
+                RegisterParameter(
+                    "level",
+                    () => _level,
+                    value =>
+                    {
+                        _level = value;
+                        OnLevel();
+                    }
+                );
+            }
 
             public override void Process(float[] buffer, int offset, int count, int channels) { }
 

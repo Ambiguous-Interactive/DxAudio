@@ -852,6 +852,14 @@ jobs:
         timeout-minutes: 5
         run: uv run --no-project --with "$PLAYWRIGHT" python -m playwright install --with-deps "${{ matrix.engine }}"
 
+      # A hosted runner has no sound device, and Firefox starts no audio without one.
+      - name: Start a virtual sound device
+        if: ${{ matrix.engine == 'firefox' }}
+        timeout-minutes: 3
+        run: |
+          sudo apt-get install --yes --no-install-recommends pulseaudio
+          pulseaudio --start --exit-idle-time=-1 --load="module-null-sink"
+
       - name: Drive the build in the browser
         id: drive
         timeout-minutes: 20

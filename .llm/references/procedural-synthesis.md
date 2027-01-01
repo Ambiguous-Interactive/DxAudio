@@ -13,12 +13,12 @@ so future sessions do not relitigate it.
 **Decision:** sound reaches the player through four sinks: a baked clip asset, a clip rendered at
 warm-up, a live native voice, and a live Web stream.
 
-| Sink                     | Platforms   | Notes                                                                                                                                       |
-| ------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Baked clip asset         | all         | zero runtime cost; build-time or editor command                                                                                             |
-| Rendered clip at warm-up | all         | `AudioClip.Create(stream: false)` plus `SetData`; Web support is partial and gated by the capability report (R5)                            |
-| Live voice               | native, Web | `DspLiveVoice`: `NativeLiveAudioRingSink` (`OnAudioFilterRead`) on native, `WebLiveAudioSink` on Web (Stage 1, #538)                        |
-| Live stream              | Web         | `.jslib` Web Audio bridge on one clock (`WallstopStudios.DxAudio.WebGL`, Option B; decided by W1), with 50 ms click-free tab hide/show fade |
+| Sink                     | Platforms   | Notes                                                                                                                                              |
+| ------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Baked clip asset         | all         | zero runtime cost; build-time or editor command                                                                                                    |
+| Rendered clip at warm-up | all         | `AudioClip.Create(stream: false)` plus `SetData`; Web support is partial and gated by the capability report (R5)                                   |
+| Live voice               | native, Web | `DspLiveVoice`: `NativeLiveAudioRingSink` (`OnAudioFilterRead`) on native, `WebLiveAudioSink` on Web, on the audio thread for a graph asset (#538) |
+| Live stream              | Web         | `.jslib` Web Audio bridge on one clock (`WallstopStudios.DxAudio.WebGL`, Option B; decided by W1), with 50 ms click-free tab hide/show fade        |
 
 **Reason:** on Web, `OnAudioFilterRead` and the Scriptable Audio Pipeline are unsupported, streaming
 clips are unsupported, non-streaming `AudioClip.Create` with `SetData` is partially supported, and
@@ -67,8 +67,29 @@ latency.
   moves it on.
 - After a flush, continue at the first frame that was cut. A new queue for each flush starts 30 ms ahead and is cut again
   in the next frame, so a voice with a change in each frame stayed silent.
+- Cancel a schedule from one whole sample after the start of a ramp. Firefox rounds event times to samples, so a cancel at the
+  same time removed the event that held the level, and the jump was -6.7 dBFS (#610).
 - Judge the output with `scripts/unity/webgl_bridge_render.js`, which renders the bridge in the browser's own engine. A
   model of Web Audio passed the click above. The drive runs with autoplay allowed, so only the Node test covers gestures.
+
+### Web audio thread (#538, Stage 2)
+
+**Decision:** a `DspLiveVoice` with a graph asset renders in an `AudioWorkletProcessor` from `Runtime/Core` itself, which
+NativeAOT-LLVM compiles to one WebAssembly module (`.net-tests/Worklet`, `scripts/web_worklet.py`). Messages carry the graph
+document and each change. `LiveGraphLink` keeps a silent copy on the main thread for reads and for a fall-back to Stage 1.
+
+**Reason:** one source gives the same samples. `scripts/unity/webgl_worklet_parity.cjs` compares 63 random graphs with .NET bit
+by bit. A second DSP in C or Rust would need its own parity tests for each kernel. Burst has no output for a worklet.
+
+**Rules:**
+
+- A module and its sources change together: run `scripts/web_worklet.py --build`. CI builds it again and compares. A new build
+  changes only the 16-byte module id when the code is the same.
+- `AudioWorkletGlobalScope` has no `TextDecoder` and no `performance`, and the worklet needs a secure context.
+- WebKit's `currentTime` stands still for about 1 s after a context starts, so the gap watch begins 0.5 s after the clock moves.
+- Run `unity_validation.py drive --engine firefox` (or `webkit`) on a build, or `unity_validation.py listen` without Unity.
+
+**Reopen if:** Unity gives a managed audio callback on Web, or the LLVM compiler for .NET is no longer published.
 
 ### Drum loop parity
 

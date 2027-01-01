@@ -470,6 +470,15 @@ def _limit(
         )
 
 
+def _silence_reason(report: Mapping[str, object]) -> str:
+    """Say why a page gave no sound, as far as the report tells."""
+    contexts = [_as_mapping(item) or {} for item in _as_list(report.get("contexts")) or []]
+    if any(context.get("state") == "suspended" for context in contexts):
+        return "its audio context never ran. Does this computer have a sound device?"
+    output = _as_mapping(report.get("output")) or {}
+    return str(output.get("error") or "no reason known")
+
+
 def evaluate_audio_thread_report(
     report: Mapping[str, object], minimum_seconds: float = 0.0, engine: str = "chromium"
 ) -> list[Finding]:
@@ -486,7 +495,7 @@ def evaluate_audio_thread_report(
         )
     blocks = _coerce_int(output.get("liveBlocks"))
     if blocks < LIVE_MINIMUM_CHUNKS:
-        findings.append(_fail(f"the shim heard only {blocks} block(s): {output.get('error')}"))
+        findings.append(_fail(f"the shim heard only {blocks} block(s): {_silence_reason(report)}"))
     silent = _coerce_int(output.get("silentLiveBlocks"))
     underruns = _coerce_int(live.get("reportedUnderruns"))
     if silent > 0 or underruns > 0:
