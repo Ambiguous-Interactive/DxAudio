@@ -375,8 +375,14 @@ namespace WallstopStudios.DxAudio.Validation
 
             GameObject voiceObject = new("WebLiveVoice");
             DspLiveVoice voice = voiceObject.AddComponent<DspLiveVoice>();
-            if (!hasFactory || !voice.TryPrepare(liveGraph, 17UL, long.MaxValue, out string prepareError) || !voice.StartLive())
+            string prepareError = string.Empty;
+            if (!hasFactory || !voice.TryPrepare(liveGraph, 17UL, long.MaxValue, out prepareError) || !voice.StartLive())
             {
+                if (!string.IsNullOrEmpty(prepareError))
+                {
+                    Debug.LogError($"WebGlSmokePlayer live voice prepare failed: {prepareError}");
+                }
+
                 Destroy(voiceObject);
                 Debug.Log($"{LogPrefix} {{\"event\":\"live\",\"ok\":false,\"option\":\"DspLiveVoice\",\"hasFactory\":{(hasFactory ? "true" : "false")}}}");
                 yield break;
@@ -425,10 +431,27 @@ namespace WallstopStudios.DxAudio.Validation
                 {
                     Debug.Log($"{LogPrefix} {{\"event\":\"phase\",\"name\":\"live-visibility\"}}");
                     Debug.Log($"{LogPrefix} {{\"event\":\"visibility-ready\",\"hideSeconds\":{FormatInvariant(hideSeconds)},\"underrunsBefore\":{underruns}}}");
+                    bool sawHidden = false;
+                    double resumedAt = -1d;
                     double visStart = Time.realtimeSinceStartupAsDouble;
-                    double visWindow = hideSeconds + 2.5d;
-                    while (Time.realtimeSinceStartupAsDouble - visStart < visWindow)
+                    double maxVisWindow = hideSeconds + 15.0d;
+                    while (Time.realtimeSinceStartupAsDouble - visStart < maxVisWindow)
                     {
+                        double nowWall = Time.realtimeSinceStartupAsDouble;
+                        double buffered = voice.BufferedSeconds;
+                        if (!sawHidden && buffered <= 0.001d)
+                        {
+                            sawHidden = true;
+                        }
+                        else if (sawHidden && resumedAt < 0d && 0.05d <= buffered)
+                        {
+                            resumedAt = nowWall;
+                        }
+                        else if (0d <= resumedAt && 1.2d <= nowWall - resumedAt)
+                        {
+                            break;
+                        }
+
                         yield return null;
                     }
 

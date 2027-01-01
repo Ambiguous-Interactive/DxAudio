@@ -467,6 +467,15 @@ def evaluate_visibility_report(visibility: Mapping[str, object]) -> list[Finding
                 f"(RMS {post_rms if post_rms is not None else -1.0:.4f} under {SILENT_RMS})"
             )
         )
+    if "preHideRms" in visibility:
+        pre_rms = _optional_finite_float(visibility.get("preHideRms"))
+        if pre_rms is None or pre_rms < SILENT_RMS:
+            findings.append(
+                _fail(
+                    "the WebGL live voice measured silent just before tab hide "
+                    f"(RMS {pre_rms if pre_rms is not None else -1.0:.4f} under {SILENT_RMS})"
+                )
+            )
     hide_click = _optional_finite_float(visibility.get("hideClickDbfs"))
     show_click = _optional_finite_float(visibility.get("showClickDbfs"))
     if hide_click is None or hide_click > VISIBILITY_MAX_CLICK_DBFS:
@@ -645,7 +654,9 @@ def compare_drum_buffers(report: dict[str, object], build: Path) -> list[Finding
     return findings
 
 
-def evaluate_report(report: Mapping[str, object]) -> list[Finding]:
+def evaluate_report(
+    report: Mapping[str, object], *, require_visibility: bool = True
+) -> list[Finding]:
     """Judge one shim report against the lane's contract and record the red finding."""
     findings: list[Finding] = []
     dry_played, shaped_played = _played_flags(report)
@@ -769,11 +780,13 @@ def evaluate_report(report: Mapping[str, object]) -> list[Finding]:
     if "visibility" in report:
         visibility = _as_mapping(report.get("visibility"))
         if visibility is None:
-            findings.append(
-                _fail(
-                    "the WebGL smoke player never entered the visibility phase (visibility is null)"
+            if require_visibility:
+                findings.append(
+                    _fail(
+                        "the WebGL smoke player never entered the visibility phase "
+                        "(visibility is null)"
+                    )
                 )
-            )
         else:
             findings.extend(evaluate_visibility_report(visibility))
     return findings
@@ -1213,15 +1226,18 @@ def _run_visibility_cycle(
     connection: CdpConnection,
     browser_process: subprocess.Popen[bytes],
     hide_seconds: float,
+    page_url_prefix: str = "",
 ) -> None:
     """Hide the page tab for ``hide_seconds`` and show it again via CDP or visibilitychange."""
     connection.evaluate("window.__audioReport.visibility.triggered = true;")
     mode = ""
     page_id = ""
     blank_id = ""
+    started = 0.0
     try:
         targets = connection.call("Target.getTargets")
         infos = _as_list(targets.get("targetInfos")) or []
+        fallback_page_id = ""
         for entry in infos:
             mapping = _as_mapping(entry)
             if (
@@ -1229,12 +1245,20 @@ def _run_visibility_cycle(
                 and mapping.get("type") == "page"
                 and isinstance(mapping.get("targetId"), str)
             ):
-                page_id = str(mapping["targetId"])
-                break
+                candidate_id = str(mapping["targetId"])
+                candidate_url = str(mapping.get("url") or "")
+                if page_url_prefix and candidate_url.startswith(page_url_prefix):
+                    page_id = candidate_id
+                    break
+                if not fallback_page_id:
+                    fallback_page_id = candidate_id
+        if not page_id:
+            page_id = fallback_page_id
         if page_id:
             created = connection.call("Target.createTarget", url="about:blank")
             blank_id = str(created.get("targetId") or "")
             if blank_id:
+                started = time.monotonic()
                 connection.call("Target.activateTarget", targetId=blank_id)
                 time.sleep(0.15)
                 if connection.evaluate("document.hidden === true") is True:
@@ -1247,9 +1271,9 @@ def _run_visibility_cycle(
     except DriveFailure:
         blank_id = ""
 
-    started = time.monotonic()
     if not mode:
         mode = "event-emulated"
+        started = time.monotonic()
         connection.evaluate(
             "(() => {"
             "Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });"
@@ -1259,7 +1283,8 @@ def _run_visibility_cycle(
         )
 
     connection.evaluate(f"window.__audioReport.visibility.mode = {json.dumps(mode)};")
-    alive = _sleep_while_alive(browser_process, hide_seconds)
+    remaining_hide = max(0.0, hide_seconds - (time.monotonic() - started))
+    alive = _sleep_while_alive(browser_process, remaining_hide)
     hidden_elapsed = time.monotonic() - started
     if not alive:
         return
@@ -1289,6 +1314,7 @@ def _poll_for_report(
     browser_process: subprocess.Popen[bytes],
     timeout_seconds: float,
     hide_seconds: float = 0.0,
+    page_url_prefix: str = "",
 ) -> tuple[dict[str, object], str]:
     """Poll until the shim records the done marker, then read the full report.
 
@@ -1321,11 +1347,13 @@ def _poll_for_report(
             if vis_ready:
                 visibility_handled = True
                 try:
-                    _run_visibility_cycle(connection, browser_process, hide_seconds)
+                    _run_visibility_cycle(
+                        connection, browser_process, hide_seconds, page_url_prefix
+                    )
                 except DriveFailure as error:
                     stall = f"the visibility cycle failed ({error})"
                     break
-        time.sleep(0.5)
+        time.sleep(0.15 if not visibility_handled and hide_seconds > 0.0 else 0.5)
     else:
         stall = f"the smoke never reached its done marker within {timeout_seconds:g} s"
     report, problem = _read_report(connection)
@@ -1395,8 +1423,9 @@ def run_drive(options: DriveOptions) -> int:
                     f"WebGL drive: the synthetic click was refused ({detail}).",
                     flush=True,
                 )
+        page_prefix = f"http://127.0.0.1:{server.port}/"
         report, stall = _poll_for_report(
-            connection, browser_process, options.timeout_seconds, options.hide_seconds
+            connection, browser_process, options.timeout_seconds, options.hide_seconds, page_prefix
         )
     finally:
         if connection is not None:
@@ -1418,7 +1447,7 @@ def run_drive(options: DriveOptions) -> int:
             flush=True,
         )
     _print_measurement(report)
-    findings = evaluate_report(report)
+    findings = evaluate_report(report, require_visibility=options.hide_seconds > 0.0)
     findings.extend(drum_findings)
     if stall:
         findings.insert(0, _fail(stall))

@@ -808,16 +808,21 @@ jobs:
             live_seconds=600
             timeout_seconds=780
           elif [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${PR_BASE}" ] && [ -n "${PR_HEAD}" ]; then
-            if git diff --name-only "${PR_BASE}..${PR_HEAD}" -- \
-              Runtime/Platforms/WebGL \
-              Runtime/Players/DspLiveVoice.cs \
-              Runtime/Core/LiveAudioPump.cs \
-              Runtime/Core/LiveAudioSinks.cs \
-              Runtime/Core/ILiveAudioSink.cs \
-              Runtime/Core/ILiveAudioVisibilitySink.cs \
-              scripts/unity/webgl_drive.py \
-              scripts/unity/webgl_shim.js \
-              .net-tests/UnityValidation/WebGlSmokePlayer.cs | grep -q .; then
+            changed="$(
+              git diff --name-only "${PR_BASE}...${PR_HEAD}" -- \
+                Runtime/Platforms/WebGL \
+                Runtime/Players/DspLiveVoice.cs \
+                Runtime/Core/LiveAudioPump.cs \
+                Runtime/Core/LiveAudioSinks.cs \
+                Runtime/Core/ILiveAudioSink.cs \
+                Runtime/Core/ILiveAudioVisibilitySink.cs \
+                Runtime/Core/DspLiveGraphProducer.cs \
+                Runtime/Core/Dsp/DspLiveParameterChannel.cs \
+                scripts/unity/webgl_drive.py \
+                scripts/unity/webgl_shim.js \
+                .net-tests/UnityValidation/WebGlSmokePlayer.cs
+            )"
+            if [ -n "${changed}" ]; then
               live_seconds=600
               timeout_seconds=780
             fi

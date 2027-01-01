@@ -371,6 +371,7 @@ class EvaluateReportTests(unittest.TestCase):
             "preHideAudioAfterShow": 0,
             "pushedWhileHidden": 0,
             "resumeLatencyMs": 42.5,
+            "preHideRms": 0.35,
             "postShowRms": 0.45,
             "hideClickDbfs": -55.0,
             "showClickDbfs": -55.6,
@@ -381,6 +382,10 @@ class EvaluateReportTests(unittest.TestCase):
             "tab hide/show passed" in msg for msg in self._messages(_report(visibility=base))
         )
         assert "fail" in self._findings(_report(visibility=None))
+        optional_vis = webgl_drive.evaluate_report(
+            _report(visibility=None), require_visibility=False
+        )
+        assert "fail" not in [finding.severity for finding in optional_vis]
         assert "fail" in self._findings(_report(visibility={**base, "ok": False}))
         assert "fail" in self._findings(_report(visibility={**base, "hideCount": 0}))
         assert "fail" in self._findings(_report(visibility={**base, "showCount": 0}))
@@ -389,6 +394,7 @@ class EvaluateReportTests(unittest.TestCase):
         assert "fail" in self._findings(_report(visibility={**base, "resumeLatencyMs": 250.0}))
         assert "fail" in self._findings(_report(visibility={**base, "resumeLatencyMs": -1.0}))
         assert "fail" in self._findings(_report(visibility={**base, "resumeLatencyMs": None}))
+        assert "fail" in self._findings(_report(visibility={**base, "preHideRms": 0.0}))
         assert "fail" in self._findings(_report(visibility={**base, "postShowRms": 0.001}))
         assert "fail" in self._findings(_report(visibility={**base, "hideClickDbfs": -25.0}))
         assert "fail" in self._findings(_report(visibility={**base, "showClickDbfs": -30.0}))

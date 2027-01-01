@@ -88,7 +88,7 @@ namespace WallstopStudios.DxAudio
         private ILiveAudioSink ActiveSink
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _platformSink ?? _sink;
+            get => Volatile.Read(ref _platformSink) ?? _sink;
         }
 
         private DspLiveParameterChannel PostingChannel
@@ -1099,8 +1099,8 @@ namespace WallstopStudios.DxAudio
         private void CloseOutput()
         {
             Volatile.Write(ref _usesPlatformSink, 0);
-            ILiveAudioSink platformSink = _platformSink;
-            _platformSink = null;
+            ILiveAudioSink platformSink = Volatile.Read(ref _platformSink);
+            Volatile.Write(ref _platformSink, null);
             _visibilitySink = null;
             if (platformSink != null)
             {
@@ -1131,7 +1131,7 @@ namespace WallstopStudios.DxAudio
                     return false;
                 }
 
-                _platformSink = platformSink;
+                Volatile.Write(ref _platformSink, platformSink);
                 _visibilitySink = platformSink as ILiveAudioVisibilitySink;
                 Volatile.Write(ref _usesPlatformSink, 1);
                 if (preserveOutput)

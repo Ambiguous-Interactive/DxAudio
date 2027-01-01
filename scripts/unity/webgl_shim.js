@@ -132,6 +132,7 @@
                 pushedWhileHidden: 0,
                 preHideAudioAfterShow: 0,
                 resumeLatencyMs: -1.0,
+                preHideRms: 0.0,
                 postShowRms: 0.0,
                 hideClickDbfs: 0.0,
                 showClickDbfs: 0.0,
@@ -190,6 +191,27 @@
             return gains;
         }
 
+        function nowWallMs() {
+            if (typeof performance !== "undefined" && typeof performance.now === "function") {
+                return performance.now();
+            }
+            return Date.now();
+        }
+
+        function sampleAt(samples, itemRate, offsetSeconds) {
+            var pos = offsetSeconds * itemRate;
+            if (pos <= 0.0) {
+                return samples[0];
+            }
+            var last = samples.length - 1;
+            if (pos >= last) {
+                return samples[last];
+            }
+            var idx = Math.floor(pos);
+            var frac = pos - idx;
+            return samples[idx] + (samples[idx + 1] - samples[idx]) * frac;
+        }
+
         function renderWindow(sources, sampleRate, t0, t1, ignoreDisconnectedAfter) {
             var f0 = Math.round(t0 * sampleRate);
             var f1 = Math.round(t1 * sampleRate);
@@ -208,24 +230,42 @@
                         effectiveStop = item.disconnectedAt;
                     }
                 }
-                var sf0 = Math.round(item.when * sampleRate);
-                var sfEnd = Math.min(sf0 + item.samples.length, isFinite(effectiveStop) ? Math.round(effectiveStop * sampleRate) : sf0 + item.samples.length);
+                var itemRate = item.sampleRate > 0 ? item.sampleRate : sampleRate;
+                var itemDuration = item.samples.length / itemRate;
+                var endSeconds = Math.min(item.when + itemDuration, isFinite(effectiveStop) ? effectiveStop : item.when + itemDuration);
+                var sf0 = Math.ceil(item.when * sampleRate - 1e-9);
+                var sfEnd = Math.ceil(endSeconds * sampleRate - 1e-9);
                 var lo = Math.max(f0, sf0);
                 var hi = Math.min(f1, sfEnd);
                 if (hi <= lo) {
                     continue;
                 }
                 var gains = item.gains || [];
+                var sameRate = itemRate === sampleRate;
                 for (var frame = lo; frame < hi; ++frame) {
                     var time = frame / sampleRate;
+                    var sample = sameRate ? item.samples[Math.min(item.samples.length - 1, Math.max(0, frame - sf0))] : sampleAt(item.samples, itemRate, time - item.when);
                     var gain = 1.0;
                     for (var gIndex = 0; gIndex < gains.length; ++gIndex) {
                         gain *= evalParamAt(gains[gIndex], time);
                     }
-                    out[frame - f0] += item.samples[frame - sf0] * gain;
+                    out[frame - f0] += sample * gain;
                 }
             }
             return out;
+        }
+
+        function sliceRms(samples, count) {
+            var limit = Math.min(samples.length, Math.max(0, count));
+            if (limit === 0) {
+                return 0.0;
+            }
+            var total = 0.0;
+            for (var index = 0; index < limit; ++index) {
+                var s = samples[index];
+                total += s * s;
+            }
+            return Math.sqrt(total / limit);
         }
 
         function measureClickDbfs(samples) {
@@ -242,6 +282,15 @@
             return 20.0 * Math.log10(Math.max(maxSecondDiff, 1e-6));
         }
 
+        function streamSampleRate() {
+            for (var index = visSources.length - 1; index >= 0; --index) {
+                if (visSources[index].sampleRate > 0) {
+                    return visSources[index].sampleRate;
+                }
+            }
+            return liveContext && liveContext.sampleRate > 0 ? liveContext.sampleRate : 48000;
+        }
+
         function finalizeVisibilityReport() {
             var vis = report.visibility;
             if (!vis) {
@@ -250,7 +299,7 @@
             vis.underrunsDelta = Math.max(0, vis.underrunsAfter - vis.underrunsBefore);
             var hideT = vis.hideContextTime;
             var showT = vis.showContextTime;
-            var sampleRate = liveContext && liveContext.sampleRate > 0 ? liveContext.sampleRate : 48000;
+            var sampleRate = streamSampleRate();
             var preAfterShow = 0;
             var firstPost = null;
             var postPeakRms = 0.0;
@@ -275,13 +324,21 @@
             vis.preHideAudioAfterShow = preAfterShow;
             vis.postShowRms = postPeakRms;
             if (firstPost !== null && showT >= 0.0) {
-                vis.resumeLatencyMs = (firstPost.when - showT) * 1000.0;
+                var ctxLatencyMs = (firstPost.when - showT) * 1000.0;
+                var wallLatencyMs = ctxLatencyMs;
+                if (typeof vis.__showWallMs === "number" && typeof firstPost.pushWallMs === "number") {
+                    wallLatencyMs = firstPost.pushWallMs - vis.__showWallMs + Math.max(0.0, (firstPost.when - firstPost.pushCtxNow) * 1000.0);
+                }
+                vis.resumeLatencyMs = Math.max(ctxLatencyMs, wallLatencyMs);
             }
             if (hideT >= 0.0 && !vis.__hideMeasured) {
-                var hideWindow = renderWindow(visSources, sampleRate, Math.max(0.0, hideT - 0.004), hideT + 0.070, hideT + 0.070);
+                var preStart = Math.max(0.0, hideT - 0.004);
+                var hideWindow = renderWindow(visSources, sampleRate, preStart, hideT + 0.070, hideT + 0.070);
+                vis.preHideRms = sliceRms(hideWindow, Math.round((hideT - preStart) * sampleRate));
                 vis.hideClickDbfs = measureClickDbfs(hideWindow);
             }
             delete vis.__hideMeasured;
+            delete vis.__showWallMs;
             if (showT >= 0.0 && firstPost !== null) {
                 var showWindow = renderWindow(visSources, sampleRate, showT, firstPost.when + 0.080, null);
                 vis.showClickDbfs = measureClickDbfs(showWindow);
@@ -688,12 +745,15 @@
                     var visItem = {
                         when: scheduled,
                         duration: duration,
+                        sampleRate: this.buffer.sampleRate,
                         rms: rms,
                         stopTime: Infinity,
                         disconnectedAt: null,
                         canceled: false,
                         preHide: false,
                         postShow: Boolean(report.visibility && report.visibility.showCount > 0),
+                        pushWallMs: nowWallMs(),
+                        pushCtxNow: now,
                         samples: copy,
                         gains: collectGainChain(this),
                     };
@@ -759,24 +819,20 @@
                     }
                     for (var index = 0; index < visSources.length; ++index) {
                         visSources[index].preHide = true;
+                        visSources[index].postShow = false;
                     }
                 } else {
                     if (vis.hideContextTime >= 0.0 && !vis.__hideMeasured) {
-                        var sr = liveContext && liveContext.sampleRate > 0 ? liveContext.sampleRate : 48000;
-                        var hideSlice = renderWindow(
-                            visSources,
-                            sr,
-                            Math.max(0.0, vis.hideContextTime - 0.004),
-                            vis.hideContextTime + 0.070,
-                            vis.hideContextTime + 0.070
-                        );
+                        var sr = streamSampleRate();
+                        var preStart = Math.max(0.0, vis.hideContextTime - 0.004);
+                        var hideSlice = renderWindow(visSources, sr, preStart, vis.hideContextTime + 0.070, vis.hideContextTime + 0.070);
+                        vis.preHideRms = sliceRms(hideSlice, Math.round((vis.hideContextTime - preStart) * sr));
                         vis.hideClickDbfs = measureClickDbfs(hideSlice);
                         vis.__hideMeasured = true;
                     }
                     vis.showCount += 1;
-                    if (vis.showContextTime < 0.0) {
-                        vis.showContextTime = now;
-                    }
+                    vis.showContextTime = now;
+                    vis.__showWallMs = nowWallMs();
                 }
             });
         }

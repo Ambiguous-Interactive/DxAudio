@@ -105,9 +105,24 @@ var DxAudioWebBridgeLibrary = {
             if (!stream) {
                 return;
             }
+            var visGain = stream.visibilityGainNode.gain;
+            // If an earlier fade-out is still running (sub-50 ms tab flicker), keep its ramp intact,
+            // drop any newly queued future sources, and cancel any fade-in scheduled after fadeOutEndTime.
+            if (stream.fadingSources.length > 0 && now < stream.fadeOutEndTime) {
+                DxAudioWebBridge.stopSources(stream.activeSources);
+                stream.activeSources = [];
+                visGain.cancelScheduledValues(stream.fadeOutEndTime);
+                visGain.setValueAtTime(0.0, stream.fadeOutEndTime);
+                stream.started = false;
+                stream.lastEnd = 0.0;
+                stream.needsResume = true;
+                stream.pendingFadeIn = true;
+                stream.hiddenWallTime = Date.now();
+                return;
+            }
             var maxFade = DxAudioWebBridge.visibilityFadeSeconds;
             var available = stream.started && stream.lastEnd > now ? stream.lastEnd - now : 0.0;
-            var fadeSeconds = available > 0.0 ? Math.min(maxFade, Math.max(0.002, available)) : maxFade;
+            var fadeSeconds = available > 0.0 ? Math.min(maxFade, available) : maxFade;
             var fadeEnd = now + fadeSeconds;
             var active = stream.activeSources;
             var hasPlaying = false;
@@ -135,7 +150,6 @@ var DxAudioWebBridgeLibrary = {
             stream.needsResume = true;
             stream.pendingFadeIn = true;
             stream.hiddenWallTime = Date.now();
-            var visGain = stream.visibilityGainNode.gain;
             if (hasPlaying) {
                 DxAudioWebBridge.rampParam(visGain, 0.0, now, fadeSeconds);
                 stream.fadeOutEndTime = fadeEnd;
