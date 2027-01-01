@@ -111,8 +111,7 @@ var DxAudioWebBridgeLibrary = {
             if (stream.fadingSources.length > 0 && now < stream.fadeOutEndTime) {
                 DxAudioWebBridge.stopSources(stream.activeSources);
                 stream.activeSources = [];
-                visGain.cancelScheduledValues(stream.fadeOutEndTime);
-                visGain.setValueAtTime(0.0, stream.fadeOutEndTime);
+                DxAudioWebBridge.rampParam(visGain, 0.0, now, stream.fadeOutEndTime - now);
                 stream.started = false;
                 stream.lastEnd = 0.0;
                 stream.needsResume = true;

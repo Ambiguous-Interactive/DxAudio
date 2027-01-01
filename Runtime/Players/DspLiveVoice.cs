@@ -622,7 +622,7 @@ namespace WallstopStudios.DxAudio
         {
             _resume = false;
             Volatile.Write(ref _isPlaying, Playing);
-            if (_platformSink != null)
+            if (Volatile.Read(ref _platformSink) != null)
             {
                 return;
             }

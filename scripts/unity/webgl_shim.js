@@ -133,6 +133,7 @@
                 preHideAudioAfterShow: 0,
                 resumeLatencyMs: -1.0,
                 preHideRms: 0.0,
+                postHideRms: 0.0,
                 postShowRms: 0.0,
                 hideClickDbfs: 0.0,
                 showClickDbfs: 0.0,
@@ -255,17 +256,32 @@
             return out;
         }
 
-        function sliceRms(samples, count) {
-            var limit = Math.min(samples.length, Math.max(0, count));
-            if (limit === 0) {
+        function sliceRangeRms(samples, startIndex, endIndex) {
+            var lo = Math.max(0, startIndex);
+            var hi = Math.min(samples.length, endIndex);
+            if (hi <= lo) {
                 return 0.0;
             }
             var total = 0.0;
-            for (var index = 0; index < limit; ++index) {
+            for (var index = lo; index < hi; ++index) {
                 var s = samples[index];
                 total += s * s;
             }
-            return Math.sqrt(total / limit);
+            return Math.sqrt(total / (hi - lo));
+        }
+
+        function measureHideMetrics(vis, sampleRate) {
+            var hideT = vis.hideContextTime;
+            var preStart = Math.max(0.0, hideT - 0.004);
+            var hideWindow = renderWindow(visSources, sampleRate, preStart, hideT + 0.070, hideT + 0.070);
+            var preFrames = Math.round((hideT - preStart) * sampleRate);
+            var tailStart = Math.round((hideT + 0.055 - preStart) * sampleRate);
+            vis.preHideRms = sliceRangeRms(hideWindow, 0, preFrames);
+            vis.postHideRms = sliceRangeRms(hideWindow, tailStart, hideWindow.length);
+            var click = measureClickDbfs(hideWindow);
+            vis.hideClickDbfs = vis.__hasHideClick ? Math.max(vis.hideClickDbfs, click) : click;
+            vis.__hasHideClick = true;
+            vis.__hideMeasured = true;
         }
 
         function measureClickDbfs(samples) {
@@ -322,7 +338,6 @@
                 }
             }
             vis.preHideAudioAfterShow = preAfterShow;
-            vis.postShowRms = postPeakRms;
             if (firstPost !== null && showT >= 0.0) {
                 var ctxLatencyMs = (firstPost.when - showT) * 1000.0;
                 var wallLatencyMs = ctxLatencyMs;
@@ -332,17 +347,19 @@
                 vis.resumeLatencyMs = Math.max(ctxLatencyMs, wallLatencyMs);
             }
             if (hideT >= 0.0 && !vis.__hideMeasured) {
-                var preStart = Math.max(0.0, hideT - 0.004);
-                var hideWindow = renderWindow(visSources, sampleRate, preStart, hideT + 0.070, hideT + 0.070);
-                vis.preHideRms = sliceRms(hideWindow, Math.round((hideT - preStart) * sampleRate));
-                vis.hideClickDbfs = measureClickDbfs(hideWindow);
+                measureHideMetrics(vis, sampleRate);
             }
-            delete vis.__hideMeasured;
-            delete vis.__showWallMs;
             if (showT >= 0.0 && firstPost !== null) {
                 var showWindow = renderWindow(visSources, sampleRate, showT, firstPost.when + 0.080, null);
+                var tailStart = Math.round((firstPost.when + 0.055 - showT) * sampleRate);
+                vis.postShowRms = sliceRangeRms(showWindow, tailStart, showWindow.length);
                 vis.showClickDbfs = measureClickDbfs(showWindow);
+            } else {
+                vis.postShowRms = postPeakRms;
             }
+            delete vis.__hideMeasured;
+            delete vis.__hasHideClick;
+            delete vis.__showWallMs;
         }
 
         var lastDrum = null;
@@ -554,7 +571,7 @@
 
         function ensureParamEvents(param) {
             if (!param.__dxEvents) {
-                var initial = typeof param.__dxInitialValue === "number" ? param.__dxInitialValue : typeof param.value === "number" ? param.value : 1.0;
+                var initial = typeof param.value === "number" ? param.value : typeof param.__dxInitialValue === "number" ? param.__dxInitialValue : 1.0;
                 param.__dxEvents = [{ t: 0.0, kind: "set", v: initial }];
             }
             return param.__dxEvents;
@@ -597,10 +614,18 @@
                     var cutoff = Number(cancelTime);
                     var held = evalParamAt(this, cutoff);
                     var events = ensureParamEvents(this);
+                    var nextCanceled = null;
+                    for (var idx = 0; idx < events.length; ++idx) {
+                        if (events[idx].t > cutoff) {
+                            nextCanceled = events[idx];
+                            break;
+                        }
+                    }
                     this.__dxEvents = events.filter(function (item) {
                         return item.t <= cutoff;
                     });
-                    this.__dxEvents.push({ t: cutoff, kind: "set", v: held });
+                    var holdKind = nextCanceled && nextCanceled.kind === "linear" ? "linear" : "set";
+                    this.__dxEvents.push({ t: cutoff, kind: holdKind, v: held });
                     return result;
                 };
             }
@@ -817,18 +842,14 @@
                     if (vis.hideContextTime < 0.0) {
                         vis.hideContextTime = now;
                     }
+                    vis.__hideMeasured = false;
                     for (var index = 0; index < visSources.length; ++index) {
                         visSources[index].preHide = true;
                         visSources[index].postShow = false;
                     }
                 } else {
                     if (vis.hideContextTime >= 0.0 && !vis.__hideMeasured) {
-                        var sr = streamSampleRate();
-                        var preStart = Math.max(0.0, vis.hideContextTime - 0.004);
-                        var hideSlice = renderWindow(visSources, sr, preStart, vis.hideContextTime + 0.070, vis.hideContextTime + 0.070);
-                        vis.preHideRms = sliceRms(hideSlice, Math.round((vis.hideContextTime - preStart) * sr));
-                        vis.hideClickDbfs = measureClickDbfs(hideSlice);
-                        vis.__hideMeasured = true;
+                        measureHideMetrics(vis, streamSampleRate());
                     }
                     vis.showCount += 1;
                     vis.showContextTime = now;

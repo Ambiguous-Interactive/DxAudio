@@ -476,6 +476,16 @@ def evaluate_visibility_report(visibility: Mapping[str, object]) -> list[Finding
                     f"(RMS {pre_rms if pre_rms is not None else -1.0:.4f} under {SILENT_RMS})"
                 )
             )
+    if "postHideRms" in visibility:
+        post_hide_rms = _optional_finite_float(visibility.get("postHideRms"))
+        if post_hide_rms is None or post_hide_rms > 0.001:
+            findings.append(
+                _fail(
+                    "the WebGL live voice did not fade to silence after tab hide "
+                    f"(post-hide RMS {post_hide_rms if post_hide_rms is not None else 1.0:.4f} "
+                    "above 0.001)"
+                )
+            )
     hide_click = _optional_finite_float(visibility.get("hideClickDbfs"))
     show_click = _optional_finite_float(visibility.get("showClickDbfs"))
     if hide_click is None or hide_click > VISIBILITY_MAX_CLICK_DBFS:

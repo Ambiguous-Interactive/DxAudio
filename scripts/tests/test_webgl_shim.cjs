@@ -254,6 +254,7 @@ function runBridgeVisibilityProbe(suspendWhileHidden) {
     assert.equal(vis.pushedWhileHidden, 0);
     assert.equal(vis.preHideAudioAfterShow, 0);
     assert(vis.preHideRms >= 0.3, `preHideRms ${vis.preHideRms}`);
+    assert(vis.postHideRms <= 0.001, `postHideRms ${vis.postHideRms}`);
     assert(vis.resumeLatencyMs >= 0 && vis.resumeLatencyMs <= 200, `resume ${vis.resumeLatencyMs}`);
     assert(vis.postShowRms >= 0.3, `postShowRms ${vis.postShowRms}`);
     assert(vis.hideClickDbfs <= -40, `hideClickDbfs ${vis.hideClickDbfs}`);
@@ -423,6 +424,8 @@ function runFlickerAndResampleProbe(pushBetweenFlicker) {
     assert(vis.hideClickDbfs <= -40, `flicker hideClickDbfs ${vis.hideClickDbfs}`);
     assert(vis.showClickDbfs <= -40, `flicker showClickDbfs ${vis.showClickDbfs}`);
     assert(vis.preHideRms >= 0.3, `flicker preHideRms ${vis.preHideRms}`);
+    assert(vis.postHideRms <= 0.001, `flicker postHideRms ${vis.postHideRms}`);
+    assert(vis.postShowRms >= 0.3, `flicker postShowRms ${vis.postShowRms}`);
     assert.equal(vis.preHideAudioAfterShow, 0);
     lib.DxAudioWebDestroyStream(handle);
 }

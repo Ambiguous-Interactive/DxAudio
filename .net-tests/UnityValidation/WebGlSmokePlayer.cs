@@ -38,6 +38,9 @@ namespace WallstopStudios.DxAudio.Validation
         private double _liveStartWall;
         private bool _liveParamChanged;
         private bool _liveOutputChanged;
+        private DspLiveVoice _visVoice;
+        private bool _visSawHidden;
+        private double _visResumedAt = -1d;
 #endif
 
         private static AudioClip MakeTone(string name, float frequencyHz, float amplitude, float seconds)
@@ -430,24 +433,15 @@ namespace WallstopStudios.DxAudio.Validation
                 if (0d < hideSeconds)
                 {
                     Debug.Log($"{LogPrefix} {{\"event\":\"phase\",\"name\":\"live-visibility\"}}");
+                    _visVoice = voice;
+                    _visSawHidden = false;
+                    _visResumedAt = -1d;
                     Debug.Log($"{LogPrefix} {{\"event\":\"visibility-ready\",\"hideSeconds\":{FormatInvariant(hideSeconds)},\"underrunsBefore\":{underruns}}}");
-                    bool sawHidden = false;
-                    double resumedAt = -1d;
                     double visStart = Time.realtimeSinceStartupAsDouble;
                     double maxVisWindow = hideSeconds + 15.0d;
                     while (Time.realtimeSinceStartupAsDouble - visStart < maxVisWindow)
                     {
-                        double nowWall = Time.realtimeSinceStartupAsDouble;
-                        double buffered = voice.BufferedSeconds;
-                        if (!sawHidden && buffered <= 0.001d)
-                        {
-                            sawHidden = true;
-                        }
-                        else if (sawHidden && resumedAt < 0d && 0.05d <= buffered)
-                        {
-                            resumedAt = nowWall;
-                        }
-                        else if (0d <= resumedAt && 1.2d <= nowWall - resumedAt)
+                        if (0d <= _visResumedAt && 1.2d <= Time.realtimeSinceStartupAsDouble - _visResumedAt)
                         {
                             break;
                         }
@@ -455,8 +449,10 @@ namespace WallstopStudios.DxAudio.Validation
                         yield return null;
                     }
 
+                    bool visOk = _visSawHidden && 0d <= _visResumedAt;
+                    _visVoice = null;
                     Debug.Log(
-                        $"{LogPrefix} {{\"event\":\"live-visibility\",\"ok\":true,\"underrunsAfter\":{voice.UnderrunCount},\"peakCpuMs\":{FormatInvariant(voice.PeakPumpMilliseconds)},\"bufferedMs\":{FormatInvariant(voice.BufferedSeconds * 1000d)}}}"
+                        $"{LogPrefix} {{\"event\":\"live-visibility\",\"ok\":{(visOk ? "true" : "false")},\"underrunsAfter\":{voice.UnderrunCount},\"peakCpuMs\":{FormatInvariant(voice.PeakPumpMilliseconds)},\"bufferedMs\":{FormatInvariant(voice.BufferedSeconds * 1000d)}}}"
                     );
                 }
 
@@ -465,6 +461,7 @@ namespace WallstopStudios.DxAudio.Validation
             finally
             {
                 _activeLiveVoice = null;
+                _visVoice = null;
                 Destroy(voiceObject);
             }
 #else
@@ -475,6 +472,19 @@ namespace WallstopStudios.DxAudio.Validation
 #if UNITY_WEBGL && !UNITY_EDITOR
         private void Update()
         {
+            if (_visVoice != null)
+            {
+                double buffered = _visVoice.BufferedSeconds;
+                if (!_visSawHidden && buffered <= 0.001d)
+                {
+                    _visSawHidden = true;
+                }
+                else if (_visSawHidden && _visResumedAt < 0d && 0.05d <= buffered)
+                {
+                    _visResumedAt = Time.realtimeSinceStartupAsDouble;
+                }
+            }
+
             if (_activeLiveVoice == null)
             {
                 return;
