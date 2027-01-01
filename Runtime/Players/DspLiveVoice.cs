@@ -567,11 +567,6 @@ namespace WallstopStudios.DxAudio
         private int PumpCore()
         {
             // A hidden browser tab takes no audio, and its queue is gone when it shows again.
-            if (_visibilitySink?.IsHidden == true)
-            {
-                return 0;
-            }
-
             bool newQueue = _visibilitySink?.NeedsResume == true;
             if (newQueue)
             {

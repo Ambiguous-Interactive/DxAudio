@@ -58,6 +58,7 @@ assert.equal(capture("tight-bridge", 0).starts, 2);
 const SAMPLE_RATE = 48000;
 const CHUNK_FRAMES = 512;
 const FADE_SECONDS = 0.05;
+const AUDIO_THREAD_LEAD_SECONDS = 0.008;
 const bridgeSource = fs.readFileSync(path.resolve(__dirname, "../../Runtime/Platforms/WebGL/Plugins/WebGL/DxAudioWebBridge.jslib"), "utf8");
 const shimSource = fs.readFileSync(path.resolve(__dirname, "../unity/webgl_shim.js"), "utf8");
 
@@ -215,9 +216,9 @@ function openBridge({ needsGesture = false, contextRate = SAMPLE_RATE, streamRat
     };
 }
 
-// Runs a change, and fails when the level leaves the line that a listener already hears.
+// Runs a change, and fails when the level leaves the line that the audio thread already rendered past currentTime.
 function assertNoJump(bridge, param, limit, change, label) {
-    const now = bridge.context.currentTime;
+    const now = bridge.context.currentTime + AUDIO_THREAD_LEAD_SECONDS;
     let last = param.valueAt(now);
     change();
     for (let frame = 0; frame < 0.2 * SAMPLE_RATE; ++frame) {
@@ -237,8 +238,8 @@ function assertHides(bridge, label) {
     for (const source of bridge.nodes.sources) {
         assert(source.endTime <= now + FADE_SECONDS + 1e-9 || source.startTime >= source.endTime, `${label}: a source plays on`);
     }
-    assert.equal(bridge.library.DxAudioWebIsHidden(bridge.handle), 1);
     assert.equal(bridge.library.DxAudioWebNeedsResume(bridge.handle), 1);
+    assert.equal(bridge.library.DxAudioWebBeginResume(bridge.handle), 0, `${label}: resumes while hidden`);
     assert.equal(bridge.push(), -1.0);
 }
 

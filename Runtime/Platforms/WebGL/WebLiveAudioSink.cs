@@ -31,8 +31,6 @@ namespace WallstopStudios.DxAudio.WebGL
         /// <summary>Current Web Audio <c>AudioContext.currentTime</c>, or negative when closed.</summary>
         public double ContextTime => IsOpen ? DxAudioWebGetContextTime(_handle) : -1d;
 
-        bool ILiveAudioVisibilitySink.IsHidden => IsOpen && DxAudioWebIsHidden(_handle) != 0;
-
         bool ILiveAudioVisibilitySink.NeedsResume => IsOpen && DxAudioWebNeedsResume(_handle) != 0;
 
         private int _handle;
@@ -104,9 +102,6 @@ namespace WallstopStudios.DxAudio.WebGL
 
         [DllImport("__Internal")]
         private static extern double DxAudioWebGetContextTime(int handle);
-
-        [DllImport("__Internal")]
-        private static extern int DxAudioWebIsHidden(int handle);
 
         [DllImport("__Internal")]
         private static extern int DxAudioWebNeedsResume(int handle);

@@ -65,7 +65,7 @@ window.__renderBridge = async function (source) {
 
         // The rules of DspLiveVoice and LiveAudioPump.
         function pump() {
-            if (library.DxAudioWebIsHidden(handle) || (library.DxAudioWebNeedsResume(handle) && !library.DxAudioWebBeginResume(handle))) {
+            if (library.DxAudioWebNeedsResume(handle) && !library.DxAudioWebBeginResume(handle)) {
                 return;
             }
             var buffered = library.DxAudioWebGetBufferedSeconds(handle);

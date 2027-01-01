@@ -397,14 +397,6 @@ var DxAudioWebBridgeLibrary = {
         return ctx.currentTime;
     },
 
-    DxAudioWebIsHidden: function (handle) {
-        var stream = DxAudioWebBridge.streams[handle];
-        if (!stream) {
-            return 0;
-        }
-        return DxAudioWebBridge.isHidden || DxAudioWebBridge.readHidden() ? 1 : 0;
-    },
-
     DxAudioWebNeedsResume: function (handle) {
         var stream = DxAudioWebBridge.streams[handle];
         return stream && stream.needsResume ? 1 : 0;
