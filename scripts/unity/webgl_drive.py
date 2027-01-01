@@ -98,6 +98,12 @@ LIVE_MAX_LEAD_MS = 150.0
 LIVE_MAX_PARAM_LATENCY_MS = 33.4
 LIVE_MAX_P95_CPU_MS = 4.0
 LIVE_PARAM_STEP_RATIO = 1.5
+VISIBILITY_MAX_RESUME_MS = 200.0
+VISIBILITY_MAX_CLICK_DBFS = -40.0
+VISIBILITY_READY_PROBE_EXPRESSION = (
+    "(() => { const r = window.__audioReport; const v = r && r.visibility; "
+    "return Boolean(v && v.ready === true && v.triggered !== true); })()"
+)
 MAX_FRAME_BYTES = 64 * 1024 * 1024
 
 
@@ -119,6 +125,8 @@ class DriveOptions:
     port: int = 0
     cdp_port: int = 0
     timeout_seconds: float = 120.0
+    live_seconds: float = 3.0
+    hide_seconds: float = 30.0
     redact: Callable[[str], str] = _identity
 
 
@@ -315,11 +323,18 @@ def _live_timing(live: Mapping[str, object]) -> tuple[int, float | None]:
 
 
 def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
-    """Judge the W1 live-control metrics against the gap, lead, latency, and CPU budgets."""
+    """Judge the live-control metrics against the gap, lead, latency, and CPU budgets."""
     findings: list[Finding] = []
     option = str(live.get("option") or "?")
     if live.get("ok") is not True:
         findings.append(_fail(f"the WebGL live stream (option {option}) did not report ok:true"))
+    if "hasFactory" in live and live.get("hasFactory") is not True:
+        findings.append(
+            _fail(
+                "LiveAudioSinks.HasFactory was not true in WebGL; WebLiveAudioSink did not "
+                "auto-register on startup"
+            )
+        )
     started = _coerce_int(live.get("started"))
     if started < LIVE_MINIMUM_CHUNKS:
         findings.append(
@@ -403,6 +418,91 @@ def evaluate_live_report(live: Mapping[str, object]) -> list[Finding]:
                 f"0 underruns, 0 gaps, max lead {max_lead_ms:.1f} ms, "
                 f"param latency {param_latency_ms:.2f} ms (RMS {pre_rms:.4f} -> {post_rms:.4f}), "
                 f"p95 CPU {p95_cpu_ms:.2f} ms"
+            )
+        )
+    return findings
+
+
+def evaluate_visibility_report(visibility: Mapping[str, object]) -> list[Finding]:
+    """Judge the WebGL tab hide/show fade, stale-audio, resume latency, and click checks."""
+    findings: list[Finding] = []
+    if visibility.get("ok") is not True:
+        findings.append(_fail("the WebGL live visibility phase did not report ok:true"))
+    hide_count = _coerce_int(visibility.get("hideCount"))
+    show_count = _coerce_int(visibility.get("showCount"))
+    if hide_count < 1 or show_count < 1:
+        findings.append(
+            _fail(
+                f"the WebGL visibility phase did not observe both hide and show "
+                f"(hideCount={hide_count}, showCount={show_count})"
+            )
+        )
+    pre_after_show = _coerce_int(visibility.get("preHideAudioAfterShow"))
+    if pre_after_show > 0:
+        findings.append(
+            _fail(
+                f"the WebGL live voice played {pre_after_show} pre-hide source(s) after the tab "
+                "became visible"
+            )
+        )
+    pushed_hidden = _coerce_int(visibility.get("pushedWhileHidden"))
+    if pushed_hidden > 0:
+        findings.append(
+            _fail(f"the WebGL live voice pushed {pushed_hidden} chunk(s) while the tab was hidden")
+        )
+    resume_ms = _optional_finite_float(visibility.get("resumeLatencyMs"))
+    if resume_ms is None or resume_ms < 0.0 or resume_ms > VISIBILITY_MAX_RESUME_MS:
+        findings.append(
+            _fail(
+                "the WebGL live voice resume latency "
+                f"({resume_ms if resume_ms is not None else -1.0:.2f} ms) failed the "
+                f"[0, {VISIBILITY_MAX_RESUME_MS:.0f}] ms budget"
+            )
+        )
+    post_rms = _optional_finite_float(visibility.get("postShowRms"))
+    if post_rms is None or post_rms < SILENT_RMS:
+        findings.append(
+            _fail(
+                "the WebGL live voice measured silent after tab show "
+                f"(RMS {post_rms if post_rms is not None else -1.0:.4f} under {SILENT_RMS})"
+            )
+        )
+    hide_click = _optional_finite_float(visibility.get("hideClickDbfs"))
+    show_click = _optional_finite_float(visibility.get("showClickDbfs"))
+    if hide_click is None or hide_click > VISIBILITY_MAX_CLICK_DBFS:
+        findings.append(
+            _fail(
+                "the WebGL tab hide fade clicked at "
+                f"{hide_click if hide_click is not None else 0.0:.2f} dBFS "
+                f"(limit {VISIBILITY_MAX_CLICK_DBFS:.0f} dBFS)"
+            )
+        )
+    if show_click is None or show_click > VISIBILITY_MAX_CLICK_DBFS:
+        findings.append(
+            _fail(
+                "the WebGL tab show fade-in clicked at "
+                f"{show_click if show_click is not None else 0.0:.2f} dBFS "
+                f"(limit {VISIBILITY_MAX_CLICK_DBFS:.0f} dBFS)"
+            )
+        )
+    underruns_delta = _coerce_int(visibility.get("underrunsDelta"))
+    if underruns_delta > 0:
+        findings.append(
+            _fail(f"the WebGL tab hide/show transition recorded {underruns_delta} underrun(s)")
+        )
+    if (
+        not findings
+        and resume_ms is not None
+        and post_rms is not None
+        and hide_click is not None
+        and show_click is not None
+    ):
+        findings.append(
+            _note(
+                "WebGL tab hide/show passed: 0 pre-hide sources after show, 0 hidden pushes, "
+                f"0 underruns, resume {resume_ms:.1f} ms (RMS {post_rms:.4f}), "
+                f"clicks hide {hide_click:.1f} dBFS / show {show_click:.1f} dBFS "
+                f"(mode {visibility.get('mode') or 'unknown'})"
             )
         )
     return findings
@@ -666,6 +766,16 @@ def evaluate_report(report: Mapping[str, object]) -> list[Finding]:
             )
         else:
             findings.extend(evaluate_live_report(live))
+    if "visibility" in report:
+        visibility = _as_mapping(report.get("visibility"))
+        if visibility is None:
+            findings.append(
+                _fail(
+                    "the WebGL smoke player never entered the visibility phase (visibility is null)"
+                )
+            )
+        else:
+            findings.extend(evaluate_visibility_report(visibility))
     return findings
 
 
@@ -893,7 +1003,10 @@ class CdpConnection:
 
     def evaluate(self, expression: str) -> object:
         result = self.call(
-            "Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=False
+            "Runtime.evaluate",
+            expression=expression,
+            returnByValue=True,
+            awaitPromise=False,
         )
         if "exceptionDetails" in result:
             raise DriveFailure(f"the page evaluation failed: {result['exceptionDetails']!s}")
@@ -909,7 +1022,14 @@ class CdpConnection:
     def click(self, x: int, y: int) -> None:
         """Dispatch one synthetic left click in case the player waits for a gesture."""
         for phase in ("mousePressed", "mouseReleased"):
-            self.call("Input.dispatchMouseEvent", type=phase, x=x, y=y, button="left", clickCount=1)
+            self.call(
+                "Input.dispatchMouseEvent",
+                type=phase,
+                x=x,
+                y=y,
+                button="left",
+                clickCount=1,
+            )
 
     def close(self) -> None:
         with contextlib.suppress(OSError, DriveFailure):
@@ -1078,10 +1198,97 @@ def _stall_summary(report: Mapping[str, object]) -> str:
     )
 
 
+def _sleep_while_alive(browser_process: subprocess.Popen[bytes], seconds: float) -> bool:
+    """Sleep up to ``seconds`` while polling for unexpected browser exit."""
+    end = time.monotonic() + max(0.0, seconds)
+    while time.monotonic() < end:
+        if browser_process.poll() is not None:
+            return False
+        remaining = end - time.monotonic()
+        time.sleep(min(0.25, max(0.01, remaining)))
+    return browser_process.poll() is None
+
+
+def _run_visibility_cycle(
+    connection: CdpConnection,
+    browser_process: subprocess.Popen[bytes],
+    hide_seconds: float,
+) -> None:
+    """Hide the page tab for ``hide_seconds`` and show it again via CDP or visibilitychange."""
+    connection.evaluate("window.__audioReport.visibility.triggered = true;")
+    mode = ""
+    page_id = ""
+    blank_id = ""
+    try:
+        targets = connection.call("Target.getTargets")
+        infos = _as_list(targets.get("targetInfos")) or []
+        for entry in infos:
+            mapping = _as_mapping(entry)
+            if (
+                mapping
+                and mapping.get("type") == "page"
+                and isinstance(mapping.get("targetId"), str)
+            ):
+                page_id = str(mapping["targetId"])
+                break
+        if page_id:
+            created = connection.call("Target.createTarget", url="about:blank")
+            blank_id = str(created.get("targetId") or "")
+            if blank_id:
+                connection.call("Target.activateTarget", targetId=blank_id)
+                time.sleep(0.15)
+                if connection.evaluate("document.hidden === true") is True:
+                    mode = "cdp-tab"
+                else:
+                    with contextlib.suppress(DriveFailure):
+                        connection.call("Target.activateTarget", targetId=page_id)
+                        connection.call("Target.closeTarget", targetId=blank_id)
+                    blank_id = ""
+    except DriveFailure:
+        blank_id = ""
+
+    started = time.monotonic()
+    if not mode:
+        mode = "event-emulated"
+        connection.evaluate(
+            "(() => {"
+            "Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });"
+            "Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });"
+            "document.dispatchEvent(new Event('visibilitychange'));"
+            "})()"
+        )
+
+    connection.evaluate(f"window.__audioReport.visibility.mode = {json.dumps(mode)};")
+    alive = _sleep_while_alive(browser_process, hide_seconds)
+    hidden_elapsed = time.monotonic() - started
+    if not alive:
+        return
+
+    if mode == "cdp-tab" and page_id:
+        with contextlib.suppress(DriveFailure):
+            connection.call("Target.activateTarget", targetId=page_id)
+        if blank_id:
+            with contextlib.suppress(DriveFailure):
+                connection.call("Target.closeTarget", targetId=blank_id)
+    else:
+        connection.evaluate(
+            "(() => {"
+            "Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });"
+            "Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });"
+            "document.dispatchEvent(new Event('visibilitychange'));"
+            "})()"
+        )
+
+    connection.evaluate(
+        f"window.__audioReport.visibility.hiddenWallSeconds = {hidden_elapsed:.3f};"
+    )
+
+
 def _poll_for_report(
     connection: CdpConnection,
     browser_process: subprocess.Popen[bytes],
     timeout_seconds: float,
+    hide_seconds: float = 0.0,
 ) -> tuple[dict[str, object], str]:
     """Poll until the shim records the done marker, then read the full report.
 
@@ -1090,6 +1297,7 @@ def _poll_for_report(
     the caller keeps whatever partial evidence exists.
     """
     deadline = time.monotonic() + timeout_seconds
+    visibility_handled = False
     while time.monotonic() < deadline:
         if browser_process.poll() is not None:
             stall = (
@@ -1105,6 +1313,18 @@ def _poll_for_report(
         if finished is True:
             stall = ""
             break
+        if not visibility_handled and hide_seconds > 0.0:
+            try:
+                vis_ready = connection.evaluate(VISIBILITY_READY_PROBE_EXPRESSION) is True
+            except DriveFailure:
+                vis_ready = False
+            if vis_ready:
+                visibility_handled = True
+                try:
+                    _run_visibility_cycle(connection, browser_process, hide_seconds)
+                except DriveFailure as error:
+                    stall = f"the visibility cycle failed ({error})"
+                    break
         time.sleep(0.5)
     else:
         stall = f"the smoke never reached its done marker within {timeout_seconds:g} s"
@@ -1149,12 +1369,16 @@ def run_drive(options: DriveOptions) -> int:
     connection: CdpConnection | None = None
     try:
         server.start()
-        url = f"http://127.0.0.1:{server.port}/{index_path.name}"
+        query = f"?liveSeconds={options.live_seconds:g}&hideSeconds={options.hide_seconds:g}"
+        url = f"http://127.0.0.1:{server.port}/{index_path.name}{query}"
         browser = find_browser(options.browser)
         cdp_port = options.cdp_port if options.cdp_port > 0 else _free_port()
         arguments = browser_arguments(cdp_port, profile_dir, url)
         print(f"WebGL drive: serving {serve_dir} on port {server.port}.", flush=True)
-        print(f"WebGL drive: launching {browser} headless on CDP port {cdp_port}.", flush=True)
+        print(
+            f"WebGL drive: launching {browser} headless on CDP port {cdp_port}.",
+            flush=True,
+        )
         browser_process = subprocess.Popen(  # noqa: S603 - browser path is resolved by find_browser.
             [browser, *arguments],
             stdout=subprocess.DEVNULL,
@@ -1167,8 +1391,13 @@ def run_drive(options: DriveOptions) -> int:
                 connection.click(20, 20)
             except DriveFailure as error:
                 detail = options.redact(str(error))
-                print(f"WebGL drive: the synthetic click was refused ({detail}).", flush=True)
-        report, stall = _poll_for_report(connection, browser_process, options.timeout_seconds)
+                print(
+                    f"WebGL drive: the synthetic click was refused ({detail}).",
+                    flush=True,
+                )
+        report, stall = _poll_for_report(
+            connection, browser_process, options.timeout_seconds, options.hide_seconds
+        )
     finally:
         if connection is not None:
             connection.close()
@@ -1253,6 +1482,19 @@ def _print_measurement(report: Mapping[str, object]) -> None:
             f"p95 CPU {_coerce_float(live.get('p95CpuMs')):.2f} ms.",
             flush=True,
         )
+    visibility = _as_mapping(report.get("visibility"))
+    if visibility is not None:
+        print(
+            f"WebGL tab visibility (mode {visibility.get('mode') or '?'}): "
+            f"hidden {_coerce_float(visibility.get('hiddenWallSeconds')):.1f} s, "
+            f"pre-hide after show {_coerce_int(visibility.get('preHideAudioAfterShow'))}, "
+            f"hidden pushes {_coerce_int(visibility.get('pushedWhileHidden'))}, "
+            f"resume {_coerce_float(visibility.get('resumeLatencyMs')):.1f} ms, "
+            f"clicks hide {_coerce_float(visibility.get('hideClickDbfs')):.1f} dBFS / "
+            f"show {_coerce_float(visibility.get('showClickDbfs')):.1f} dBFS, "
+            f"underruns delta {_coerce_int(visibility.get('underrunsDelta'))}.",
+            flush=True,
+        )
 
 
 def _write_step_summary(
@@ -1269,5 +1511,9 @@ def _write_step_summary(
 
 
 if __name__ == "__main__":
-    print("This module runs through unity_validation.py drive.", file=sys.stderr, flush=True)
+    print(
+        "This module runs through unity_validation.py drive.",
+        file=sys.stderr,
+        flush=True,
+    )
     raise SystemExit(2)

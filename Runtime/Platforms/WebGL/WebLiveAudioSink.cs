@@ -2,11 +2,16 @@ namespace WallstopStudios.DxAudio.WebGL
 {
     using System;
     using System.Runtime.InteropServices;
+    using UnityEngine;
+    using UnityEngine.Scripting;
 
     /// <summary>
-    /// WebGL live-audio sink backed by a single-clock Web Audio <c>.jslib</c> bridge (PLAN W1, Option B).
+    /// WebGL live-audio sink backed by a single-clock Web Audio <c>.jslib</c> bridge.
+    /// Registers itself with <see cref="LiveAudioSinks"/> on startup so <see cref="DspLiveVoice"/> streams live DSP
+    /// graphs through Web Audio automatically on WebGL players.
     /// </summary>
-    public sealed class WebLiveAudioSink : ILiveAudioSink, IDisposable
+    [Preserve]
+    public sealed class WebLiveAudioSink : ILiveAudioSink, ILiveAudioVisibilitySink, IDisposable
     {
         /// <summary>Whether the underlying Web Audio stream handle is open.</summary>
         public bool IsOpen => 0 < _handle;
@@ -25,6 +30,10 @@ namespace WallstopStudios.DxAudio.WebGL
 
         /// <summary>Current Web Audio <c>AudioContext.currentTime</c>, or negative when closed.</summary>
         public double ContextTime => IsOpen ? DxAudioWebGetContextTime(_handle) : -1d;
+
+        bool ILiveAudioVisibilitySink.IsHidden => IsOpen && DxAudioWebIsHidden(_handle) != 0;
+
+        bool ILiveAudioVisibilitySink.NeedsResume => IsOpen && DxAudioWebNeedsResume(_handle) != 0;
 
         private int _handle;
 
@@ -62,6 +71,25 @@ namespace WallstopStudios.DxAudio.WebGL
             return true;
         }
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        [Preserve]
+        private static void RegisterPlatformSink()
+        {
+            LiveAudioSinks.Register(TryCreatePlatformSink);
+        }
+
+        private static bool TryCreatePlatformSink(int sampleRate, int channels, double leadSeconds, out ILiveAudioSink sink)
+        {
+            if (TryCreate(sampleRate, channels, leadSeconds, out WebLiveAudioSink webSink))
+            {
+                sink = webSink;
+                return true;
+            }
+
+            sink = null;
+            return false;
+        }
+
         [DllImport("__Internal")]
         private static extern int DxAudioWebCreateStream(int sampleRate, int channels, double leadSeconds);
 
@@ -76,6 +104,15 @@ namespace WallstopStudios.DxAudio.WebGL
 
         [DllImport("__Internal")]
         private static extern double DxAudioWebGetContextTime(int handle);
+
+        [DllImport("__Internal")]
+        private static extern int DxAudioWebIsHidden(int handle);
+
+        [DllImport("__Internal")]
+        private static extern int DxAudioWebNeedsResume(int handle);
+
+        [DllImport("__Internal")]
+        private static extern int DxAudioWebBeginResume(int handle);
 
         [DllImport("__Internal")]
         private static extern int DxAudioWebSetVolume(int handle, float volume);
@@ -176,6 +213,11 @@ namespace WallstopStudios.DxAudio.WebGL
             int handle = _handle;
             _handle = 0;
             DxAudioWebDestroyStream(handle);
+        }
+
+        bool ILiveAudioVisibilitySink.TryBeginResume()
+        {
+            return IsOpen && DxAudioWebBeginResume(_handle) != 0;
         }
     }
 }

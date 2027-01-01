@@ -355,8 +355,9 @@ step to leave the first 0.125 seconds silent. A kick with its default trigger st
 - **At load time.** Use a recipe for short sounds that depend on game settings. Native and Web players can reuse the
   rendered clip. On Web the renderer writes the whole clip at once. Keep clips short and start browser playback
   from a click or tap.
-- **During play.** For continuous parameter changes, use `DspLiveVoice` on native players. On Web, use the
-  `WebLiveAudioSink` bridge to Web Audio. The native audio filter callback is unavailable there.
+- **During play.** For continuous parameter changes, use `DspLiveVoice` on native players and WebGL. On native
+  players it streams into `OnAudioFilterRead`. On WebGL, `WebLiveAudioSink` registers itself with `LiveAudioSinks`
+  at startup so `DspLiveVoice` pumps through the Web Audio bridge automatically from `Update`.
 
 ## Name a node or a parameter
 
@@ -612,6 +613,39 @@ must fit even if playback is just one frame short of the target lead.
 
 Check the error from `TryPrepare` if the voice cannot start. Reduce the lead or chunk size
 and try again. The minimum lead is 10 ms.
+
+## Play a live voice on WebGL
+
+`DspLiveVoice` uses the same public calls on native and WebGL builds. On WebGL, `WebLiveAudioSink`
+registers with `LiveAudioSinks` before the first scene loads, and `DspLiveVoice.Update` tops up the
+Web Audio bridge each frame:
+
+<!-- snippet: unity statements DspLiveVoice voice, DspGraphAsset graph -->
+
+```csharp
+if (voice.TryPrepare(graph, seed: 17UL) && voice.StartLive())
+{
+    DspParameterAddress cutoff = new DspParameterAddress("tone", "frequencyHz", 0);
+    if (voice.TryBindParameter(cutoff, out int cutoffSlot))
+    {
+        voice.TrySetBoundParameter(cutoffSlot, 1_200f);
+    }
+
+    voice.TrySetVolume(0.85f);
+    voice.TrySetPan(0f);
+    int underruns = voice.UnderrunCount;
+    double lastPumpMs = voice.LastPumpMilliseconds;
+    double peakPumpMs = voice.PeakPumpMilliseconds;
+}
+```
+
+When a browser tab hides, the Web Audio bridge fades output out over 50 ms and pauses pumping. When
+the tab becomes visible again, the voice flushes stale audio, refills to the target lead and fades
+back in without clicking.
+
+Stage 1 renders on the main thread, so a long frame beyond the render lead (100 ms by default)
+causes an audible gap. Watch `UnderrunCount`, `LastPumpMilliseconds` and `PeakPumpMilliseconds` to
+keep frame cost within budget, or bake long beds at build time.
 
 ## Compare a take across platforms
 

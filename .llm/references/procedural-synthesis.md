@@ -13,12 +13,12 @@ so future sessions do not relitigate it.
 **Decision:** sound reaches the player through four sinks: a baked clip asset, a clip rendered at
 warm-up, a live native voice, and a live Web stream.
 
-| Sink                     | Platforms | Notes                                                                                                            |
-| ------------------------ | --------- | ---------------------------------------------------------------------------------------------------------------- |
-| Baked clip asset         | all       | zero runtime cost; build-time or editor command                                                                  |
-| Rendered clip at warm-up | all       | `AudioClip.Create(stream: false)` plus `SetData`; Web support is partial and gated by the capability report (R5) |
-| Live voice               | native    | render-ahead blocks through `OnAudioFilterRead`                                                                  |
-| Live stream              | Web       | `.jslib` Web Audio bridge on one clock (`WallstopStudios.DxAudio.WebGL`, Option B; decided by W1)                |
+| Sink                     | Platforms   | Notes                                                                                                                                                     |
+| ------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Baked clip asset         | all         | zero runtime cost; build-time or editor command                                                                                                           |
+| Rendered clip at warm-up | all         | `AudioClip.Create(stream: false)` plus `SetData`; Web support is partial and gated by the capability report (R5)                                          |
+| Live voice               | native, Web | `DspLiveVoice`: `NativeLiveAudioRingSink` (`OnAudioFilterRead`) on native, auto-registered `WebLiveAudioSink` via `LiveAudioSinks` on Web (Stage 1, #538) |
+| Live stream              | Web         | `.jslib` Web Audio bridge on one clock (`WallstopStudios.DxAudio.WebGL`, Option B; decided by W1), with 50 ms click-free tab hide/show fade               |
 
 **Reason:** on Web, `OnAudioFilterRead` and the Scriptable Audio Pipeline are unsupported, streaming
 clips are unsupported, non-streaming `AudioClip.Create` with `SetData` is partially supported, and

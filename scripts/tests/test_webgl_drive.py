@@ -258,11 +258,41 @@ class EvaluateReportTests(unittest.TestCase):
     def test_live_phase_events_do_not_pollute_inert_measurement(self) -> None:
         report = _report(
             events=[
-                {"kind": "start", "phase": "inert", "when": 0.5, "rms": 0.3530, "duration": 0.4},
-                {"kind": "start", "phase": "inert", "when": 0.9, "rms": 0.3545, "duration": 0.4},
-                {"kind": "start", "phase": "inert", "when": 1.7, "rms": 0.1760, "duration": 0.4},
-                {"kind": "start", "phase": "inert", "when": 1.8, "rms": 0.1780, "duration": 0.4},
-                {"kind": "start", "phase": "live", "when": 3.0, "rms": 0.5300, "duration": 0.0116},
+                {
+                    "kind": "start",
+                    "phase": "inert",
+                    "when": 0.5,
+                    "rms": 0.3530,
+                    "duration": 0.4,
+                },
+                {
+                    "kind": "start",
+                    "phase": "inert",
+                    "when": 0.9,
+                    "rms": 0.3545,
+                    "duration": 0.4,
+                },
+                {
+                    "kind": "start",
+                    "phase": "inert",
+                    "when": 1.7,
+                    "rms": 0.1760,
+                    "duration": 0.4,
+                },
+                {
+                    "kind": "start",
+                    "phase": "inert",
+                    "when": 1.8,
+                    "rms": 0.1780,
+                    "duration": 0.4,
+                },
+                {
+                    "kind": "start",
+                    "phase": "live",
+                    "when": 3.0,
+                    "rms": 0.5300,
+                    "duration": 0.0116,
+                },
                 {
                     "kind": "start",
                     "phase": "live",
@@ -329,7 +359,40 @@ class EvaluateReportTests(unittest.TestCase):
         assert "fail" in self._findings(_report(live={**base, "p95CpuMs": 5.5}))
         assert "fail" in self._findings(_report(live={**base, "p95CpuMs": -1.0}))
         assert "fail" in self._findings(_report(live={**base, "p95CpuMs": None}))
+        assert "fail" in self._findings(_report(live={**base, "hasFactory": False}))
         assert "fail" in self._findings(_report(live=None))
+
+    def test_visibility_report_passes_and_fails_closed_on_each_violation(self) -> None:
+        base: dict[str, object] = {
+            "ok": True,
+            "mode": "cdp-tab",
+            "hideCount": 1,
+            "showCount": 1,
+            "preHideAudioAfterShow": 0,
+            "pushedWhileHidden": 0,
+            "resumeLatencyMs": 42.5,
+            "postShowRms": 0.45,
+            "hideClickDbfs": -55.0,
+            "showClickDbfs": -55.6,
+            "underrunsDelta": 0,
+        }
+        assert "fail" not in self._findings(_report(visibility=base))
+        assert any(
+            "tab hide/show passed" in msg for msg in self._messages(_report(visibility=base))
+        )
+        assert "fail" in self._findings(_report(visibility=None))
+        assert "fail" in self._findings(_report(visibility={**base, "ok": False}))
+        assert "fail" in self._findings(_report(visibility={**base, "hideCount": 0}))
+        assert "fail" in self._findings(_report(visibility={**base, "showCount": 0}))
+        assert "fail" in self._findings(_report(visibility={**base, "preHideAudioAfterShow": 1}))
+        assert "fail" in self._findings(_report(visibility={**base, "pushedWhileHidden": 1}))
+        assert "fail" in self._findings(_report(visibility={**base, "resumeLatencyMs": 250.0}))
+        assert "fail" in self._findings(_report(visibility={**base, "resumeLatencyMs": -1.0}))
+        assert "fail" in self._findings(_report(visibility={**base, "resumeLatencyMs": None}))
+        assert "fail" in self._findings(_report(visibility={**base, "postShowRms": 0.001}))
+        assert "fail" in self._findings(_report(visibility={**base, "hideClickDbfs": -25.0}))
+        assert "fail" in self._findings(_report(visibility={**base, "showClickDbfs": -30.0}))
+        assert "fail" in self._findings(_report(visibility={**base, "underrunsDelta": 1}))
 
     def test_synthetic_report_passes_when_warm_clip_is_audible_and_capability_is_false(
         self,
@@ -380,7 +443,13 @@ class EvaluateReportTests(unittest.TestCase):
         )
         # Within the band: resampling may move the level and length slightly.
         assert "fail" not in self._findings(
-            _report(synthetic={**base, "clipRms": 0.2748 * 1.008, "clipSeconds": 0.6 * 0.995})
+            _report(
+                synthetic={
+                    **base,
+                    "clipRms": 0.2748 * 1.008,
+                    "clipSeconds": 0.6 * 0.995,
+                }
+            )
         )
         assert "fail" in self._findings(_report(synthetic=None))
         assert "fail" in self._findings(
@@ -492,7 +561,10 @@ class CdpRoundTripTests(unittest.TestCase):
                 if opcode == 0x1:
                     message = json.loads(payload.decode("utf-8"))
                     reply = json.dumps(
-                        {"id": message["id"], "result": {"result": {"type": "integer", "value": 2}}}
+                        {
+                            "id": message["id"],
+                            "result": {"result": {"type": "integer", "value": 2}},
+                        }
                     )
                     connection.sendall(self._text_frame(reply))
         except OSError:

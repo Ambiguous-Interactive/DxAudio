@@ -225,6 +225,30 @@ namespace WallstopStudios.DxAudio
             PeakPumpMilliseconds = 0d;
         }
 
+        /// <summary>Clears the queued audio ring and resets <see cref="FrameCursor"/> while keeping cumulative counters.</summary>
+        internal void ResetQueue()
+        {
+            if (_pumping)
+            {
+                return;
+            }
+
+            int chunkLength = _chunkBuffer.Length;
+            if (0 < chunkLength)
+            {
+                Array.Clear(_chunkBuffer, 0, chunkLength);
+            }
+
+            int queueLength = _queue.Length;
+            if (0 < queueLength)
+            {
+                Array.Clear(_queue, 0, queueLength);
+            }
+
+            FrameCursor = 0L;
+            LastBufferedSeconds = 0d;
+        }
+
         internal int Pump(ILiveAudioProducer producer, ILiveAudioSink sink, Func<double> readElapsedMilliseconds)
         {
             return TryPump(producer, sink, readElapsedMilliseconds, false, out int pushed) ? pushed : 0;

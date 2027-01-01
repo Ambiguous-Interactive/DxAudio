@@ -1738,6 +1738,254 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.StopLive();
         }
 
+        [Test]
+        public void LiveVoiceUsesRegisteredPlatformSinkAndPumpsFromUpdateWithoutAllocating()
+        {
+            using MadeObjects made = new();
+            List<FakePlatformSink> created = new();
+            LiveAudioSinks.Register(
+                (int sampleRate, int channels, double leadSeconds, out ILiveAudioSink sink) =>
+                {
+                    FakePlatformSink createdSink = new(sampleRate, channels, leadSeconds);
+                    created.Add(createdSink);
+                    sink = createdSink;
+                    return true;
+                }
+            );
+            try
+            {
+                DspPolyBlepOscillatorAsset oscAsset = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.05f }));
+                DspGraphAsset graphAsset = made.Track(
+                    DspGraphAsset.Create(
+                        new DspGraphOptions
+                        {
+                            Nodes = new[] { DspGraphNode.ForSource("osc", oscAsset), new("out", null) },
+                            Edges = new[] { new DspGraphEdge("osc", "out") },
+                            OutputNode = "out",
+                        }
+                    )
+                );
+
+                GameObject go = made.Track(new GameObject("PlatformSinkLiveVoice"));
+                AudioSource audioSource = go.AddComponent<AudioSource>();
+                DspLiveVoice voice = go.AddComponent<DspLiveVoice>();
+
+                Assert.That(voice.TryPrepare(graphAsset, 17UL, long.MaxValue, out string error), Is.True, error);
+                Assert.That(created.Count, Is.EqualTo(1));
+                FakePlatformSink sink = created[0];
+
+                Assert.That(voice.TryBindParameter(new("osc", "gain"), out int gainSlot), Is.True);
+                Assert.That(voice.TrySetVolume(0.75f), Is.True);
+                Assert.That(voice.TrySetPan(-0.25f), Is.True);
+                Assert.That(sink.Volume, Is.EqualTo(0.75f).Within(1e-5f));
+                Assert.That(sink.Pan, Is.EqualTo(-0.25f).Within(1e-5f));
+
+                Assert.That(voice.StartLive(), Is.True);
+                Assert.That(audioSource.isPlaying, Is.False, "platform sink playback must not start Unity's AudioSource");
+                Assert.That(0 < sink.PushCount, Is.True);
+                Assert.That(voice.BufferedSeconds, Is.GreaterThanOrEqualTo(voice.TargetLeadSeconds));
+
+                // Audio-thread ProcessBuffer stays silent while the platform sink owns output.
+                float[] callbackBlock = new float[256 * voice.Channels];
+                int callbackLength = callbackBlock.Length;
+                for (int i = 0; i < callbackLength; ++i)
+                {
+                    callbackBlock[i] = 1f;
+                }
+
+                voice.ProcessBuffer(callbackBlock, voice.Channels);
+                Assert.That(AudioMeasure.MeasureLevel(callbackBlock, voice.Channels).Peak, Is.EqualTo(0f));
+
+                // Advance platform playback and verify Update pumps and delivers a parameter change within two frames.
+                sink.Advance(1.0d / 60.0d);
+                voice.Update();
+                float prePeak = sink.LastChunkPeak;
+                Assert.That(prePeak, Is.LessThan(0.1f));
+
+                Assert.That(voice.TrySetBoundParameter(gainSlot, 0.85f), Is.True);
+                voice.Update();
+                Assert.That(voice.FlushCount, Is.EqualTo(1));
+                Assert.That(sink.LastFlushKeepSeconds, Is.LessThanOrEqualTo(DspLiveVoice.MaximumFlushKeepSeconds));
+                Assert.That(sink.LastChunkPeak, Is.GreaterThan(0.5f));
+                Assert.That(voice.UnderrunCount, Is.EqualTo(0));
+                Assert.That(voice.PeakPumpMilliseconds, Is.GreaterThanOrEqualTo(0d));
+
+                // Warmed Update + bound parameter updates allocate zero GC events.
+                int step = 0;
+                Action tick = () =>
+                {
+                    sink.Advance(1.0d / 60.0d);
+                    if ((step & 7) == 0)
+                    {
+                        _ = voice.TrySetBoundParameter(gainSlot, 0.4f + ((step & 15) * 0.03f));
+                    }
+
+                    voice.Update();
+                    ++step;
+                };
+
+                for (int warmup = 0; warmup < 32; ++warmup)
+                {
+                    tick();
+                }
+
+                long allocations = AllocationTests.AllocationEvents(tick, 64);
+                Assert.That(allocations, Is.EqualTo(0L));
+
+                voice.OnDestroy();
+                Assert.That(sink.Disposed, Is.True);
+                Assert.That(voice.IsPrepared, Is.False);
+            }
+            finally
+            {
+                LiveAudioSinks.Register(null);
+            }
+        }
+
+        [Test]
+        public void LiveVoicePausesPumpingWhileHiddenAndRefillsCleanlyWhenVisible()
+        {
+            using MadeObjects made = new();
+            FakePlatformSink sink = null;
+            LiveAudioSinks.Register(
+                (int sampleRate, int channels, double leadSeconds, out ILiveAudioSink created) =>
+                {
+                    sink = new FakePlatformSink(sampleRate, channels, leadSeconds);
+                    created = sink;
+                    return true;
+                }
+            );
+            try
+            {
+                DspPolyBlepOscillatorAsset oscAsset = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.10f }));
+                DspGraphAsset graphAsset = made.Track(
+                    DspGraphAsset.Create(
+                        new DspGraphOptions
+                        {
+                            Nodes = new[] { DspGraphNode.ForSource("osc", oscAsset), new("out", null) },
+                            Edges = new[] { new DspGraphEdge("osc", "out") },
+                            OutputNode = "out",
+                        }
+                    )
+                );
+
+                DspLiveVoice voice = CreateVoice(made);
+                Assert.That(voice.TryPrepare(graphAsset, 23UL, long.MaxValue, out string error), Is.True, error);
+                Assert.That(voice.StartLive(), Is.True);
+                Assert.That(sink != null, Is.True);
+
+                // Hide the tab: Update and Pump stop pushing, and queued parameter changes wait for resume.
+                sink.Hide();
+                int pushesAtHide = sink.PushCount;
+                Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.80f), Is.True);
+                for (int frame = 0; frame < 10; ++frame)
+                {
+                    voice.Update();
+                }
+
+                Assert.That(voice.Pump(), Is.EqualTo(0));
+                Assert.That(sink.PushCount, Is.EqualTo(pushesAtHide));
+                Assert.That(voice.UnderrunCount, Is.EqualTo(0));
+
+                // Show the tab: next Update calls TryBeginResume, drains hidden-time parameter, and refills to target lead without a stale splice flush.
+                int flushesBeforeShow = voice.FlushCount;
+                sink.Show();
+                voice.Update();
+
+                Assert.That(sink.BeginResumeCalls, Is.EqualTo(1));
+                Assert.That(sink.NeedsResume, Is.False);
+                Assert.That(pushesAtHide < sink.PushCount, Is.True);
+                Assert.That(voice.BufferedSeconds, Is.GreaterThanOrEqualTo(voice.TargetLeadSeconds));
+                Assert.That(voice.FlushCount, Is.EqualTo(flushesBeforeShow), "resume refills fresh audio directly without splicing stale pre-hide audio");
+                Assert.That(sink.LastChunkPeak, Is.GreaterThan(0.5f), "parameter written while hidden took effect on the resumed audio");
+                Assert.That(voice.UnderrunCount, Is.EqualTo(0));
+
+                // A later parameter update still flushes against the freshly refilled queue cleanly.
+                Assert.That(voice.TrySetParameter(new("osc", "gain"), 0.25f), Is.True);
+                voice.Update();
+                Assert.That(voice.FlushCount, Is.EqualTo(flushesBeforeShow + 1));
+
+                // Starting while hidden arms playback without pushing until visible.
+                voice.StopLive();
+                sink.Hide();
+                int pushesBeforeHiddenStart = sink.PushCount;
+                Assert.That(voice.StartLive(), Is.True);
+                Assert.That(sink.PushCount, Is.EqualTo(pushesBeforeHiddenStart));
+                sink.Show();
+                voice.Update();
+                Assert.That(pushesBeforeHiddenStart < sink.PushCount, Is.True);
+
+                voice.OnDestroy();
+            }
+            finally
+            {
+                LiveAudioSinks.Register(null);
+            }
+        }
+
+        [Test]
+        public void LiveVoicePreservesVolumePanAndDisposesPlatformSinkOnReloadAndFailure()
+        {
+            using MadeObjects made = new();
+            List<FakePlatformSink> created = new();
+            bool allowCreate = true;
+            LiveAudioSinks.Register(
+                (int sampleRate, int channels, double leadSeconds, out ILiveAudioSink sink) =>
+                {
+                    if (!allowCreate)
+                    {
+                        sink = null;
+                        return false;
+                    }
+
+                    FakePlatformSink next = new(sampleRate, channels, leadSeconds);
+                    created.Add(next);
+                    sink = next;
+                    return true;
+                }
+            );
+            try
+            {
+                DspPolyBlepOscillatorAsset oscAsset = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions { FrequencyHz = 220f, Gain = 0.25f }));
+                DspGraphAsset graphAsset = made.Track(
+                    DspGraphAsset.Create(
+                        new DspGraphOptions
+                        {
+                            Nodes = new[] { DspGraphNode.ForSource("osc", oscAsset), new("out", null) },
+                            Edges = new[] { new DspGraphEdge("osc", "out") },
+                            OutputNode = "out",
+                        }
+                    )
+                );
+
+                DspLiveVoice voice = CreateVoice(made);
+                Assert.That(voice.TryPrepare(graphAsset, 31UL, long.MaxValue, out string error), Is.True, error);
+                Assert.That(voice.TrySetVolume(0.4f), Is.True);
+                Assert.That(voice.TrySetPan(0.6f), Is.True);
+                Assert.That(voice.StartLive(), Is.True);
+
+                // Device configuration change disposes the old platform sink and reapplies volume/pan on the new one.
+                voice.OnAudioConfigurationChanged(deviceChanged: true);
+                Assert.That(created.Count, Is.EqualTo(2));
+                Assert.That(created[0].Disposed, Is.True);
+                Assert.That(created[1].Disposed, Is.False);
+                Assert.That(created[1].Volume, Is.EqualTo(0.4f).Within(1e-5f));
+                Assert.That(created[1].Pan, Is.EqualTo(0.6f).Within(1e-5f));
+                Assert.That(voice.IsPlaying, Is.True);
+
+                // Factory refusal fails TryPrepare instead of silently falling back to the native ring sink.
+                allowCreate = false;
+                Assert.That(voice.TryPrepare(graphAsset, 32UL, long.MaxValue, out string failError), Is.False);
+                Assert.That(failError, Does.Contain("platform live audio sink"));
+                Assert.That(voice.IsPrepared, Is.False);
+                Assert.That(created[1].Disposed, Is.True);
+            }
+            finally
+            {
+                LiveAudioSinks.Register(null);
+            }
+        }
+
         public enum Reload
         {
             [Obsolete("Choose a reload case.", true)]
@@ -1925,6 +2173,154 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             protected override void PrepareCore(int sampleRate, int maxBlockSize, int channels)
             {
                 ++Preparations;
+            }
+        }
+
+        private sealed class FakePlatformSink : ILiveAudioSink, ILiveAudioVisibilitySink, IDisposable
+        {
+            public bool IsOpen => !Disposed;
+            public int SampleRate { get; }
+            public int Channels { get; }
+            public double BufferedSeconds => IsOpen ? _bufferedSeconds : -1d;
+            public int UnderrunCount { get; private set; }
+            public bool IsHidden { get; private set; }
+            public bool NeedsResume { get; private set; }
+            public bool Disposed { get; private set; }
+            public float Volume { get; private set; } = 1f;
+            public float Pan { get; private set; }
+            public int PushCount { get; private set; }
+            public int BeginResumeCalls { get; private set; }
+            public double LastFlushKeepSeconds { get; private set; }
+            public float LastChunkPeak { get; private set; }
+
+            private double _bufferedSeconds;
+            private long _queuedFrames;
+
+            public FakePlatformSink(int sampleRate, int channels, double leadSeconds)
+            {
+                SampleRate = sampleRate;
+                Channels = channels;
+                _ = leadSeconds;
+            }
+
+            public bool TryPush(float[] interleavedBuffer, int frameCount, out double bufferedSeconds)
+            {
+                if (!IsOpen || IsHidden || interleavedBuffer == null || frameCount <= 0)
+                {
+                    bufferedSeconds = -1d;
+                    return false;
+                }
+
+                float peak = 0f;
+                int total = frameCount * Channels;
+                for (int i = 0; i < total; ++i)
+                {
+                    float abs = Math.Abs(interleavedBuffer[i]);
+                    if (peak < abs)
+                    {
+                        peak = abs;
+                    }
+                }
+
+                LastChunkPeak = peak;
+                ++PushCount;
+                _queuedFrames += frameCount;
+                _bufferedSeconds += frameCount / (double)SampleRate;
+                bufferedSeconds = _bufferedSeconds;
+                return true;
+            }
+
+            public bool TrySetVolume(float volume)
+            {
+                if (!IsOpen)
+                {
+                    return false;
+                }
+
+                Volume = volume;
+                return true;
+            }
+
+            public bool TrySetPan(float pan)
+            {
+                if (!IsOpen)
+                {
+                    return false;
+                }
+
+                Pan = pan;
+                return true;
+            }
+
+            public bool TryFlushAfter(double keepSeconds, out long keptEndFrame)
+            {
+                if (!IsOpen)
+                {
+                    keptEndFrame = 0L;
+                    return false;
+                }
+
+                LastFlushKeepSeconds = keepSeconds;
+                long keepFrames = AudioMath.CeilingToInt(keepSeconds * SampleRate, 0, int.MaxValue);
+                if (_queuedFrames < keepFrames)
+                {
+                    keepFrames = _queuedFrames;
+                }
+
+                _queuedFrames = keepFrames;
+                _bufferedSeconds = keepFrames / (double)SampleRate;
+                keptEndFrame = keepFrames;
+                return true;
+            }
+
+            public void Stop()
+            {
+                _bufferedSeconds = 0d;
+                _queuedFrames = 0L;
+            }
+
+            public void Hide()
+            {
+                IsHidden = true;
+                NeedsResume = true;
+                _bufferedSeconds = 0d;
+                _queuedFrames = 0L;
+            }
+
+            public void Show()
+            {
+                IsHidden = false;
+                NeedsResume = true;
+            }
+
+            public bool TryBeginResume()
+            {
+                if (!IsOpen || IsHidden)
+                {
+                    return false;
+                }
+
+                ++BeginResumeCalls;
+                NeedsResume = false;
+                _bufferedSeconds = 0d;
+                _queuedFrames = 0L;
+                return true;
+            }
+
+            public void Advance(double seconds)
+            {
+                _bufferedSeconds -= seconds;
+                if (_bufferedSeconds < 0d)
+                {
+                    _bufferedSeconds = 0d;
+                    ++UnderrunCount;
+                }
+            }
+
+            public void Dispose()
+            {
+                Disposed = true;
+                Stop();
             }
         }
     }

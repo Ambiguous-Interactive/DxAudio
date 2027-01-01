@@ -7,17 +7,18 @@ namespace WallstopStudios.DxAudio
     using UnityEngine;
 
     /// <summary>
-    /// Native live synthesis voice that renders a <see cref="DspGraphAsset"/> ahead on the main thread through
-    /// <see cref="LiveAudioPump"/> and streams lock-free PCM into Unity's <c>OnAudioFilterRead</c> callback
-    /// (PLAN W2).
+    /// Live synthesis voice that renders a <see cref="DspGraphAsset"/> ahead on the main thread through
+    /// <see cref="LiveAudioPump"/> and streams PCM either into Unity's <c>OnAudioFilterRead</c> callback on native
+    /// players or through the registered <see cref="LiveAudioSinks"/> platform sink on WebGL.
     /// </summary>
     /// <remarks>
-    /// Reuses the W1 <see cref="LiveAudioPump"/> / <see cref="ILiveAudioSink"/> contract with
-    /// <see cref="NativeLiveAudioRingSink"/> and a bounded, latest-wins <see cref="DspLiveParameterChannel"/>. Parameter
-    /// updates flush queued audio past <see cref="FlushKeepSeconds"/> so runtime control reaches output within two
-    /// 60 fps frames while keeping the audio callback allocation-free, lock-free, and log-free.
+    /// Uses <see cref="NativeLiveAudioRingSink"/> on native players and the platform sink created by
+    /// <see cref="LiveAudioSinks.TryCreate"/> when registered, paired with a bounded, latest-wins
+    /// <see cref="DspLiveParameterChannel"/>. Parameter updates flush queued audio past <see cref="FlushKeepSeconds"/>
+    /// so runtime control reaches output within two 60 fps frames while keeping the hot path allocation-free.
     /// </remarks>
     [DisallowMultipleComponent]
+    [DefaultExecutionOrder(100)]
     [RequireComponent(typeof(AudioSource))]
     [Icon("Packages/com.wallstop-studios.dxaudio/Editor/Icons/DxAudio.png")]
     [AddComponentMenu("Wallstop Studios/DxAudio/DSP Live Voice")]
@@ -29,11 +30,11 @@ namespace WallstopStudios.DxAudio
         private const int Playing = 1;
         private const int WaitingForDevice = 2;
 
-        /// <summary>Whether the voice has a prepared graph, producer, pump, and ring sink.</summary>
+        /// <summary>Whether the voice has a prepared graph, producer, pump, and output sink.</summary>
         public bool IsPrepared
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _producer.IsPrepared && _pump.IsPrepared && _sink.IsOpen;
+            get => _producer.IsPrepared && _pump.IsPrepared && ActiveSink.IsOpen;
         }
 
         /// <summary>Whether playback is active. A pending device change outputs silence until the new layout is ready.</summary>
@@ -43,20 +44,20 @@ namespace WallstopStudios.DxAudio
         public bool HasActiveSources => IsPrepared && _producer.HasActiveSources;
 
         /// <summary>Prepared output sample rate in hertz; zero until prepared.</summary>
-        public int SampleRate => _sink.SampleRate;
+        public int SampleRate => ActiveSink.SampleRate;
 
         /// <summary>Prepared interleaved channel count (1 or 2); zero until prepared.</summary>
-        public int Channels => _sink.Channels;
+        public int Channels => ActiveSink.Channels;
 
-        /// <summary>Seconds of audio currently queued ahead of the audio callback, or negative when closed.</summary>
-        public double BufferedSeconds => _sink.BufferedSeconds;
+        /// <summary>Seconds of audio currently queued ahead of playback, or negative when closed.</summary>
+        public double BufferedSeconds => ActiveSink.BufferedSeconds;
 
         /// <summary>First graph frame beyond the render lead, or zero before preparation. Read on the main thread.</summary>
         /// <remarks>Call <see cref="TryScheduleParameter"/> between updates. A device change starts a new timeline.</remarks>
         public long NextSchedulableFrame => IsPrepared ? _producer.NextSchedulableFrame : 0L;
 
-        /// <summary>Total audio callbacks that ran out of buffered frames and emitted silence.</summary>
-        public int UnderrunCount => _sink.UnderrunCount;
+        /// <summary>Total callbacks or scheduled chunks that ran out of buffered frames.</summary>
+        public int UnderrunCount => ActiveSink.UnderrunCount;
 
         /// <summary>Total parameter flush-ahead updates issued since preparation or reset.</summary>
         public int FlushCount => _pump.FlushCount;
@@ -83,6 +84,12 @@ namespace WallstopStudios.DxAudio
         public DspGraphAsset GraphAsset => _graph;
 
         private bool IsBusy => _busy || _producer.IsBusy;
+
+        private ILiveAudioSink ActiveSink
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => _platformSink ?? _sink;
+        }
 
         private DspLiveParameterChannel PostingChannel
         {
@@ -131,7 +138,12 @@ namespace WallstopStudios.DxAudio
         private readonly LiveAudioPump _pump = new();
         private readonly NativeLiveAudioRingSink _sink = new();
         private readonly DspLiveGraphProducer _producer = new();
+        private ILiveAudioSink _platformSink;
+        private ILiveAudioVisibilitySink _visibilitySink;
         private DspLiveParameterChannel _channel;
+        private int _usesPlatformSink;
+        private float _volume = 1f;
+        private float _pan;
 
         // A failed replacement can be retried without giving it the last successful graph's slots.
         private (object owner, DspLiveParameterChannel channel) _bindings;
@@ -268,16 +280,28 @@ namespace WallstopStudios.DxAudio
             return scheduled && revision == _deviceRevision;
         }
 
-        /// <summary>Sets the live output gain in [0, 1], smoothed on the audio thread.</summary>
+        /// <summary>Sets the live output gain in [0, 1], smoothed on the audio output stage.</summary>
         public bool TrySetVolume(float volume)
         {
-            return _pump.TrySetVolume(_sink, volume);
+            if (!_pump.TrySetVolume(ActiveSink, volume))
+            {
+                return false;
+            }
+
+            _volume = AudioMath.Clamp01(volume);
+            return true;
         }
 
-        /// <summary>Sets the live stereo pan in [-1, 1], smoothed on the audio thread.</summary>
+        /// <summary>Sets the live stereo pan in [-1, 1], smoothed on the audio output stage.</summary>
         public bool TrySetPan(float pan)
         {
-            return _pump.TrySetPan(_sink, pan);
+            if (!_pump.TrySetPan(ActiveSink, pan))
+            {
+                return false;
+            }
+
+            _pan = AudioMath.Clamp(pan, -1f, 1f);
+            return true;
         }
 
         /// <summary>Primes the render-ahead ring buffer to target lead and begins live playback.</summary>
@@ -359,6 +383,12 @@ namespace WallstopStudios.DxAudio
             }
 
             // A stop or reopen after the playing check must leave the next note for its own callback.
+            if (Volatile.Read(ref _usesPlatformSink) != 0)
+            {
+                Array.Clear(data, 0, length);
+                return;
+            }
+
             int version = _sink.PlaybackVersion;
             if (Volatile.Read(ref _isPlaying) != Playing)
             {
@@ -443,6 +473,13 @@ namespace WallstopStudios.DxAudio
             StopLive();
         }
 
+        internal void OnDestroy()
+        {
+            AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
+            StopLive();
+            CloseOutput();
+        }
+
         internal void Update()
         {
             if (_deviceChanged && !_retryLayout && !IsBusy)
@@ -450,7 +487,7 @@ namespace WallstopStudios.DxAudio
                 _ = Reload();
             }
 
-            if (IsPlaying)
+            if (IsPlaying && (_visibilitySink == null || !_visibilitySink.IsHidden))
             {
                 _ = Pump();
             }
@@ -530,6 +567,32 @@ namespace WallstopStudios.DxAudio
 
         private int PumpCore()
         {
+            if (_visibilitySink != null)
+            {
+                if (_visibilitySink.IsHidden)
+                {
+                    return 0;
+                }
+
+                if (_visibilitySink.NeedsResume)
+                {
+                    if (!_visibilitySink.TryBeginResume())
+                    {
+                        return 0;
+                    }
+
+                    _pump.ResetQueue();
+                    _ = _producer.DrainParameters(_channel);
+                    if (Interrupted())
+                    {
+                        return 0;
+                    }
+
+                    _pendingFlush = false;
+                    return _pump.Pump(_producer, ActiveSink);
+                }
+            }
+
             int applied = _producer.DrainParameters(_channel);
             if (Interrupted())
             {
@@ -544,7 +607,7 @@ namespace WallstopStudios.DxAudio
             if (_pendingFlush)
             {
                 long beforeChunks = _pump.ChunksPushed;
-                if (_pump.TryNotifyParameterChanged(_producer, _sink))
+                if (_pump.TryNotifyParameterChanged(_producer, ActiveSink))
                 {
                     _pendingFlush = false;
                     long delta = _pump.ChunksPushed - beforeChunks;
@@ -552,13 +615,18 @@ namespace WallstopStudios.DxAudio
                 }
             }
 
-            return _pump.Pump(_producer, _sink);
+            return _pump.Pump(_producer, ActiveSink);
         }
 
         private void BeginPlayback()
         {
             _resume = false;
             Volatile.Write(ref _isPlaying, Playing);
+            if (_platformSink != null)
+            {
+                return;
+            }
+
             if (_audioSource == null)
             {
                 _audioSource = GetComponent<AudioSource>();
@@ -583,7 +651,7 @@ namespace WallstopStudios.DxAudio
                 _startedAudioSource = false;
                 _controls = null;
                 _pendingFlush = false;
-                _sink.Stop();
+                ActiveSink.Stop();
                 _pump.Reset();
                 // A second stop can follow a graph edit that invalidated the old buffers.
                 _rewindPending = _rewindPending || _producer.IsBusy;
@@ -890,9 +958,11 @@ namespace WallstopStudios.DxAudio
                     _retryLayout = !ready && (preserveOutput || revision != _deviceRevision);
                     if (!ready)
                     {
-                        _sink.Close();
+                        CloseOutput();
                         if (!preserveOutput)
                         {
+                            _volume = 1f;
+                            _pan = 0f;
                             _sink.ResetOutput();
                         }
                     }
@@ -1000,7 +1070,7 @@ namespace WallstopStudios.DxAudio
                 frameBudget = LiveAudioPump.DefaultFrameBudgetMilliseconds;
             }
 
-            if (!NativeLiveAudioRingSink.CanOpenVoice(sampleRate, channels, targetLead, chunkFrames))
+            if (!LiveAudioSinks.HasFactory && !NativeLiveAudioRingSink.CanOpenVoice(sampleRate, channels, targetLead, chunkFrames))
             {
                 error = "The lead time and render chunk exceed the live audio buffer. Choose a shorter lead or smaller chunk.";
                 return false;
@@ -1026,9 +1096,58 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
+        private void CloseOutput()
+        {
+            Volatile.Write(ref _usesPlatformSink, 0);
+            ILiveAudioSink platformSink = _platformSink;
+            _platformSink = null;
+            _visibilitySink = null;
+            if (platformSink != null)
+            {
+                platformSink.Stop();
+                if (platformSink is IDisposable disposable)
+                {
+                    disposable.Dispose();
+                }
+            }
+
+            _sink.Close();
+        }
+
         private bool OpenOutput(DspGraph graph, bool preserveOutput, out string error)
         {
-            if (!_sink.TryOpenVoice(_pump.SampleRate, _pump.Channels, _pump.TargetLeadSeconds, _pump.ChunkFrames, preserveOutput))
+            CloseOutput();
+            if (!preserveOutput)
+            {
+                _volume = 1f;
+                _pan = 0f;
+            }
+
+            if (LiveAudioSinks.HasFactory)
+            {
+                if (!LiveAudioSinks.TryCreate(_pump.SampleRate, _pump.Channels, _pump.TargetLeadSeconds, out ILiveAudioSink platformSink))
+                {
+                    error = "Failed to open the platform live audio sink for the requested layout.";
+                    return false;
+                }
+
+                _platformSink = platformSink;
+                _visibilitySink = platformSink as ILiveAudioVisibilitySink;
+                Volatile.Write(ref _usesPlatformSink, 1);
+                if (preserveOutput)
+                {
+                    if (_volume != 1f)
+                    {
+                        _ = _pump.TrySetVolume(platformSink, _volume);
+                    }
+
+                    if (_pan != 0f)
+                    {
+                        _ = _pump.TrySetPan(platformSink, _pan);
+                    }
+                }
+            }
+            else if (!_sink.TryOpenVoice(_pump.SampleRate, _pump.Channels, _pump.TargetLeadSeconds, _pump.ChunkFrames, preserveOutput))
             {
                 error = "The lead time and render chunk exceed the live audio buffer. Choose a shorter lead or smaller chunk.";
                 return false;

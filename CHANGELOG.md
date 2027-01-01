@@ -16,6 +16,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Play an optional non-looping intro clip into a seamless loop with `MusicTrack.IntroClip` and `MusicTrackOptions.WithIntroClip`, keeping crossfades, ducks, mute, pause, pitch and stop continuous across the hand-off ([#466](https://github.com/Ambiguous-Interactive/DxAudio/issues/466)).
 - Add the optional `WallstopStudios.DxAudio.Components` assembly with allocation-free `SfxEmitter`, `MusicTriggerZone` and `MusicDuckZone` scene trigger components ([#467](https://github.com/Ambiguous-Interactive/DxAudio/issues/467)).
 - Add `DspRenderer.RenderVersion` to `DspAssetBaker` hashes so cached WAVs re-bake once when rendered audio changes ([#580](https://github.com/Ambiguous-Interactive/DxAudio/issues/580)).
+- Play `DspLiveVoice` in WebGL builds through the auto-registered `LiveAudioSinks` Web Audio bridge with click-free 50 ms tab hide/show fading ([#538](https://github.com/Ambiguous-Interactive/DxAudio/issues/538)).
 
 ### Changed
 

@@ -310,6 +310,142 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(pump.Pump(producer, null), Is.EqualTo(0));
         }
 
+        [Test]
+        public void LiveAudioSinksValidatesLayoutsAndDisposesRejectedSinks()
+        {
+            LiveAudioSinks.Register(null);
+            try
+            {
+                Assert.That(LiveAudioSinks.HasFactory, Is.False);
+                Assert.That(LiveAudioSinks.TryCreate(48_000, 2, LiveAudioPump.DefaultTargetLeadSeconds, out ILiveAudioSink missing), Is.False);
+                Assert.That(missing == null, Is.True);
+
+                int factoryCalls = 0;
+                LiveAudioSinks.Register(
+                    (int sampleRate, int channels, double leadSeconds, out ILiveAudioSink sink) =>
+                    {
+                        ++factoryCalls;
+                        sink = new DisposableStubSink(sampleRate, channels);
+                        return true;
+                    }
+                );
+
+                Assert.That(LiveAudioSinks.HasFactory, Is.True);
+                Assert.That(LiveAudioSinks.TryCreate(0, 2, 0.1d, out _), Is.False);
+                Assert.That(LiveAudioSinks.TryCreate(48_000, 0, 0.1d, out _), Is.False);
+                Assert.That(LiveAudioSinks.TryCreate(48_000, 3, 0.1d, out _), Is.False);
+                Assert.That(LiveAudioSinks.TryCreate(48_000, 2, double.NaN, out _), Is.False);
+                Assert.That(LiveAudioSinks.TryCreate(48_000, 2, 0.001d, out _), Is.False);
+                Assert.That(LiveAudioSinks.TryCreate(48_000, 2, 1.0d, out _), Is.False);
+                Assert.That(factoryCalls, Is.EqualTo(0), "invalid layouts are refused before calling the factory");
+
+                Assert.That(LiveAudioSinks.TryCreate(48_000, 2, LiveAudioPump.DefaultTargetLeadSeconds, out ILiveAudioSink valid), Is.True);
+                Assert.That(valid != null, Is.True);
+                Assert.That(valid.SampleRate, Is.EqualTo(48_000));
+                Assert.That(valid.Channels, Is.EqualTo(2));
+                Assert.That(factoryCalls, Is.EqualTo(1));
+
+                DisposableStubSink closedSink = new(48_000, 2, isOpen: false);
+                LiveAudioSinks.Register(
+                    (int sampleRate, int channels, double leadSeconds, out ILiveAudioSink sink) =>
+                    {
+                        sink = closedSink;
+                        return true;
+                    }
+                );
+                Assert.That(LiveAudioSinks.TryCreate(48_000, 2, 0.1d, out ILiveAudioSink rejectedClosed), Is.False);
+                Assert.That(rejectedClosed == null, Is.True);
+                Assert.That(closedSink.Disposed, Is.True);
+
+                DisposableStubSink mismatchedSink = new(44_100, 2, isOpen: true);
+                LiveAudioSinks.Register(
+                    (int sampleRate, int channels, double leadSeconds, out ILiveAudioSink sink) =>
+                    {
+                        sink = mismatchedSink;
+                        return true;
+                    }
+                );
+                Assert.That(LiveAudioSinks.TryCreate(48_000, 2, 0.1d, out ILiveAudioSink rejectedRate), Is.False);
+                Assert.That(rejectedRate == null, Is.True);
+                Assert.That(mismatchedSink.Disposed, Is.True);
+            }
+            finally
+            {
+                LiveAudioSinks.Register(null);
+            }
+
+            Assert.That(LiveAudioSinks.HasFactory, Is.False);
+        }
+
+        [Test]
+        public void ResetQueueRewindsCursorWithoutClearingCumulativeCounters()
+        {
+            LiveAudioPump pump = new();
+            Assert.That(pump.TryPrepare(48_000, 1, chunkFrames: 512, targetLeadSeconds: 0.100d), Is.True);
+            StubSink sink = new(48_000, 1);
+            RampProducer producer = new(gain: 0.25f);
+
+            int pushed = pump.Pump(producer, sink, () => 0.75d);
+            Assert.That(0 < pushed, Is.True);
+            Assert.That(pump.TryNotifyParameterChanged(producer, sink, () => 0.5d), Is.True);
+            long chunksBefore = pump.ChunksPushed;
+            int flushesBefore = pump.FlushCount;
+            double peakBefore = pump.PeakPumpMilliseconds;
+
+            sink.Stop();
+            pump.ResetQueue();
+
+            Assert.That(pump.FrameCursor, Is.EqualTo(0L));
+            Assert.That(pump.LastBufferedSeconds, Is.EqualTo(0d));
+            Assert.That(pump.ChunksPushed, Is.EqualTo(chunksBefore));
+            Assert.That(pump.FlushCount, Is.EqualTo(flushesBefore));
+            Assert.That(pump.PeakPumpMilliseconds, Is.EqualTo(peakBefore));
+
+            int refilled = pump.Pump(producer, sink, () => 0.25d);
+            Assert.That(0 < refilled, Is.True);
+            Assert.That(pump.ChunksPushed, Is.EqualTo(chunksBefore + refilled));
+        }
+
+        private sealed class DisposableStubSink : ILiveAudioSink, IDisposable
+        {
+            public bool IsOpen { get; }
+            public int SampleRate { get; }
+            public int Channels { get; }
+            public double BufferedSeconds => 0d;
+            public int UnderrunCount => 0;
+            public bool Disposed { get; private set; }
+
+            public DisposableStubSink(int sampleRate, int channels, bool isOpen = true)
+            {
+                SampleRate = sampleRate;
+                Channels = channels;
+                IsOpen = isOpen;
+            }
+
+            public bool TryPush(float[] interleavedBuffer, int frameCount, out double bufferedSeconds)
+            {
+                bufferedSeconds = 0d;
+                return false;
+            }
+
+            public bool TrySetVolume(float volume) => false;
+
+            public bool TrySetPan(float pan) => false;
+
+            public bool TryFlushAfter(double keepSeconds, out long keptEndFrame)
+            {
+                keptEndFrame = 0L;
+                return false;
+            }
+
+            public void Stop() { }
+
+            public void Dispose()
+            {
+                Disposed = true;
+            }
+        }
+
         private sealed class RampProducer : ILiveAudioProducer
         {
             public float Gain { get; set; }
