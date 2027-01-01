@@ -1,0 +1,27 @@
+{
+    "name": "WallstopStudios.DxAudio.Components",
+    "rootNamespace": "WallstopStudios.DxAudio.Components",
+    "references": [
+        "WallstopStudios.DxAudio"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.modules.physics",
+            "expression": "",
+            "define": "DXAUDIO_PHYSICS_3D"
+        },
+        {
+            "name": "com.unity.modules.physics2d",
+            "expression": "",
+            "define": "DXAUDIO_PHYSICS_2D"
+        }
+    ],
+    "noEngineReferences": false
+}

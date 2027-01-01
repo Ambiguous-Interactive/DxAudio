@@ -338,5 +338,31 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(selection.Release(victory), Is.False);
             Assert.That(releasedSelections, Is.EqualTo(1));
         }
+
+        [Test]
+        public void IsHeldReportsLiveOverrideLeasesAndRejectsReleasedForeignAndClearedLeases()
+        {
+            MusicOverride<string> selection = new();
+            MusicOverride<string> other = new();
+            _ = selection.SetContextTrack("town");
+            _ = other.SetContextTrack("town");
+
+            Assert.That(selection.IsHeld(MusicOverrideLease.None), Is.False);
+
+            MusicOverrideLease first = selection.Take("boss");
+            MusicOverrideLease second = selection.Take("victory");
+            MusicOverrideLease foreign = other.Take("boss");
+
+            Assert.That(selection.IsHeld(first), Is.True);
+            Assert.That(selection.IsHeld(second), Is.True);
+            Assert.That(selection.IsHeld(foreign), Is.False);
+
+            Assert.That(selection.Release(first), Is.False);
+            Assert.That(selection.IsHeld(first), Is.False);
+            Assert.That(selection.IsHeld(second), Is.True);
+
+            _ = selection.SetContextTrack("cave");
+            Assert.That(selection.IsHeld(second), Is.False);
+        }
     }
 }

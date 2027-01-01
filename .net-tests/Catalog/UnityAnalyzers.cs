@@ -82,6 +82,8 @@ namespace WallstopStudios.DxAudio.Tooling
             "UNITY_ANDROID",
             "DXMESSAGING_PRESENT",
             "WALLSTOP_UNITY_HELPERS_PRESENT",
+            "DXAUDIO_PHYSICS_3D",
+            "DXAUDIO_PHYSICS_2D",
             "DEBUG",
             "UNITY_INCLUDE_TESTS",
         };

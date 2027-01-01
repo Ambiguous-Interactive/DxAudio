@@ -62,6 +62,7 @@ nav:
       - Ducks: ducks.md
       - Effects: effects.md
       - Synthesis: synthesis.md
+      - Scene triggers: components.md
       - DxMessaging integration: integration.md
   - Concepts:
       - Cues: cue-concepts.md

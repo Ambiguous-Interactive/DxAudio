@@ -198,7 +198,17 @@ namespace WallstopStudios.UnityHelpers.Core.Random
         private static readonly string[][] Configurations =
         {
             new[] { "DEBUG" },
-            new[] { "UNITY_5_3_OR_NEWER", "UNITY_ANDROID", "UNITY_2022_3_OR_NEWER", "DXMESSAGING_PRESENT", "WALLSTOP_UNITY_HELPERS_PRESENT", "DEBUG" },
+            new[]
+            {
+                "UNITY_5_3_OR_NEWER",
+                "UNITY_ANDROID",
+                "UNITY_2022_3_OR_NEWER",
+                "DXMESSAGING_PRESENT",
+                "WALLSTOP_UNITY_HELPERS_PRESENT",
+                "DXAUDIO_PHYSICS_3D",
+                "DXAUDIO_PHYSICS_2D",
+                "DEBUG",
+            },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_WEBGL" },
             new[] { "UNITY_5_3_OR_NEWER", "UNITY_STANDALONE", "UNITY_INCLUDE_TESTS" },
             new[]
@@ -209,6 +219,8 @@ namespace WallstopStudios.UnityHelpers.Core.Random
                 "UNITY_2022_3_OR_NEWER",
                 "DXMESSAGING_PRESENT",
                 "WALLSTOP_UNITY_HELPERS_PRESENT",
+                "DXAUDIO_PHYSICS_3D",
+                "DXAUDIO_PHYSICS_2D",
                 "UNITY_INCLUDE_TESTS",
             },
             new[]
@@ -220,6 +232,8 @@ namespace WallstopStudios.UnityHelpers.Core.Random
                 "UNITY_STANDALONE_LINUX",
                 "DXMESSAGING_PRESENT",
                 "WALLSTOP_UNITY_HELPERS_PRESENT",
+                "DXAUDIO_PHYSICS_3D",
+                "DXAUDIO_PHYSICS_2D",
                 "UNITY_INCLUDE_TESTS",
             },
         };

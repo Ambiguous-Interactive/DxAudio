@@ -2299,6 +2299,9 @@ def run(options: argparse.Namespace) -> int:
             for package, version in _stage_unity_helpers(project_path, staged_package).items():
                 dependencies[package] = version
         dependencies["com.unity.test-framework"] = "1.4.6"
+        if edit_mode:
+            dependencies["com.unity.modules.physics"] = "1.0.0"
+            dependencies["com.unity.modules.physics2d"] = "1.0.0"
         manifest["testables"] = ["com.wallstop-studios.dxaudio"]
     # Other worktrees can supply their own fixture. Older baselines have none.
     monitor_staged = (

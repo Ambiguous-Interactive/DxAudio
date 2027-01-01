@@ -101,13 +101,13 @@ precision, so adding a short interval to a large timestamp can round down to an 
 Package Manager uses the `.tgz` format for npm and OpenUPM installs. You can also
 [install a release tarball](install.md#from-a-tarball). The separate `.unitypackage` file imports Unity assets.
 
-| Folder            | `.tgz` | `.unitypackage` | Contents                                                     |
-| ----------------- | ------ | --------------- | ------------------------------------------------------------ |
-| `Runtime/`        | Yes    | Yes             | Cues, tracks, ducks, players and synthesis                   |
-| `Editor/`         | Yes    | Yes             | Studio, inspectors, diagnostics and authoring tools          |
-| `Tests/`          | Yes    | Yes             | EditMode tests. List the package in `testables` to run them. |
-| `Samples~/`       | Yes    | No              | Scenes and scripts you can import in Package Manager         |
-| `Documentation~/` | No     | No              | The source for this manual                                   |
+| Folder            | `.tgz` | `.unitypackage` | Contents                                                                                                             |
+| ----------------- | ------ | --------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `Runtime/`        | Yes    | Yes             | Cues, tracks, ducks, players, synthesis and optional scene trigger components (`WallstopStudios.DxAudio.Components`) |
+| `Editor/`         | Yes    | Yes             | Studio, inspectors, diagnostics and authoring tools                                                                  |
+| `Tests/`          | Yes    | Yes             | EditMode tests. List the package in `testables` to run them.                                                         |
+| `Samples~/`       | Yes    | No              | Scenes and scripts you can import in Package Manager                                                                 |
+| `Documentation~/` | No     | No              | The source for this manual                                                                                           |
 
 Version 0.6.0 includes only the **Basic usage** sample. The current checkout and tarballs built from it also
 include **Drum synthesis**. Select **DxAudio** in Package Manager and open **Samples** to see what your version offers.

@@ -1,0 +1,37 @@
+{
+    "name": "WallstopStudios.DxAudio.Tests.Components",
+    "rootNamespace": "WallstopStudios.DxAudio.Tests.Components",
+    "references": [
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "WallstopStudios.DxAudio",
+        "WallstopStudios.DxAudio.Components",
+        "WallstopStudios.DxAudio.Tests.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.modules.physics",
+            "expression": "",
+            "define": "DXAUDIO_PHYSICS_3D"
+        },
+        {
+            "name": "com.unity.modules.physics2d",
+            "expression": "",
+            "define": "DXAUDIO_PHYSICS_2D"
+        }
+    ],
+    "noEngineReferences": false
+}

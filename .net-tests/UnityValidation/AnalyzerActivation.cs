@@ -51,8 +51,10 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             List<(string Name, string Source)> expected = new()
             {
                 ("WallstopStudios.DxAudio", "SfxPlayer.cs"),
+                ("WallstopStudios.DxAudio.Components", "SfxEmitter.cs"),
                 ("WallstopStudios.DxAudio.Editor", "DspChainAssetEditor.cs"),
                 ("WallstopStudios.DxAudio.Tests.Editor", "PlayerTests.cs"),
+                ("WallstopStudios.DxAudio.Tests.Components", "SfxEmitterTests.cs"),
                 ("WallstopStudios.DxAudio.Samples.Validation", "BasicUsageDemo.cs"),
                 ("WallstopStudios.DxAudio.Samples.Validation", "DrumGroove.cs"),
                 ("WallstopStudios.DxAudio.Samples.Validation", "SynthesisDemo.cs"),

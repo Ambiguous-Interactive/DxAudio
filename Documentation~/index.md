@@ -27,6 +27,7 @@ DxAudio plays sound effects and music in Unity 2021.3 and newer. Designers tune 
 - [Synthesize a sound](synthesis.md)
 - [Set up music and switch tracks](music.md)
 - [Duck music under dialogue](ducks.md)
+- [Use scene trigger components](components.md)
 - [Drive audio with DxMessaging](integration.md)
 
 ## Concepts
