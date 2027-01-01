@@ -15,6 +15,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Override per-call fade durations, ease curves and start time on `MusicPlayer.Play`, `PlayContext` and `Override` with `MusicPlayOptions`, fade out with `MusicPlayer.Stop(float, MusicEase)`, and scale or ramp music pitch with `MusicPlayer.Pitch` and `SetPitch` ([#465](https://github.com/Ambiguous-Interactive/DxAudio/issues/465)).
 - Play an optional non-looping intro clip into a seamless loop with `MusicTrack.IntroClip` and `MusicTrackOptions.WithIntroClip`, keeping crossfades, ducks, mute, pause, pitch and stop continuous across the hand-off ([#466](https://github.com/Ambiguous-Interactive/DxAudio/issues/466)).
 - Add the optional `WallstopStudios.DxAudio.Components` assembly with allocation-free `SfxEmitter`, `MusicTriggerZone` and `MusicDuckZone` scene trigger components ([#467](https://github.com/Ambiguous-Interactive/DxAudio/issues/467)).
+- Add `DspRenderer.RenderVersion` to `DspAssetBaker` hashes so cached WAVs re-bake once when rendered audio changes ([#580](https://github.com/Ambiguous-Interactive/DxAudio/issues/580)).
 
 ### Changed
 
@@ -32,6 +33,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Preserve live DSP parameter changes across audio device configuration changes in every prepared shape while still restoring authored values on the next assignment ([#474](https://github.com/Ambiguous-Interactive/DxAudio/issues/474)).
 - Keep held continuous loops, player-paused sounds and active `MusicPlayer` decks at their playheads after an audio configuration reset instead of leaving them silent ([#597](https://github.com/Ambiguous-Interactive/DxAudio/issues/597)).
 - Keep a non-looping `MusicTrack` alive when the game pauses its `AudioSource` directly instead of ending it on the next update ([#596](https://github.com/Ambiguous-Interactive/DxAudio/issues/596)).
+- Let modes that leave a `DspResonatorBank` fade smoothly without bow pull or new strikes instead of cutting to zero and clicking ([#587](https://github.com/Ambiguous-Interactive/DxAudio/issues/587)).
 
 ## [0.9.0] - 2026-12-27
 

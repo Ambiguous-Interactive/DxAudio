@@ -24,11 +24,14 @@ namespace WallstopStudios.DxAudio.Editor
 
         private const int HashFormatVersion = 1;
 
+        internal static int CurrentRenderVersion { get; set; } = DspRenderer.RenderVersion;
+
         /// <summary>Computes a deterministic content hash for <paramref name="graph"/>, including referenced chains, sources, and modules.</summary>
         public static ulong ComputeGraphHash(DspGraphAsset graph)
         {
             DspBakeHash hash = DspBakeHash.Create();
             hash.AddInt32(HashFormatVersion);
+            hash.AddInt32(CurrentRenderVersion);
             HashSet<DspGraphAsset> visited = new();
             HashGraph(graph, visited, ref hash);
             return hash.Value;
@@ -39,6 +42,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             DspBakeHash hash = DspBakeHash.Create();
             hash.AddInt32(HashFormatVersion);
+            hash.AddInt32(CurrentRenderVersion);
             HashChain(chain, ref hash);
             return hash.Value;
         }
@@ -48,6 +52,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             DspBakeHash hash = DspBakeHash.Create();
             hash.AddInt32(HashFormatVersion);
+            hash.AddInt32(CurrentRenderVersion);
             hash.AddInt32((int)bitDepth);
             if (recipe == null)
             {
@@ -82,6 +87,7 @@ namespace WallstopStudios.DxAudio.Editor
         {
             DspBakeHash hash = DspBakeHash.Create();
             hash.AddInt32(HashFormatVersion);
+            hash.AddInt32(CurrentRenderVersion);
             hash.AddInt32((int)bitDepth);
             hash.AddInt32(sampleRate);
             hash.AddInt32(channels);

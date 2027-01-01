@@ -893,22 +893,33 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             float prevStep = Math.Abs(beforeEdit[beforeLength - 1] - beforeEdit[beforeLength - 2]);
             Assert.That(boundaryStep, Is.LessThan(Math.Max(0.05f, prevStep * 4f)), "no sudden drop to zero at DecaySeconds edit");
 
-            // Pushing a sounding mode out of band clears its history instead of emitting a reversed-sign click.
+            // Pushing a sounding mode out of band lets it fade smoothly without a click, ignores new strikes, and falls silent.
             DspResonatorBank outOfBand = new()
             {
                 ModeCount = 1,
                 BaseFrequencyHz = 220f,
-                DecaySeconds = 0.5f,
+                DecaySeconds = 0.05f,
                 Excitation = DspResonatorExcitation.Click,
             };
             Assert.That(outOfBand.TryPrepare(SampleRate, 64, 1), Is.True);
             outOfBand.Trigger(0, 1f);
-            float[] initial = new float[8];
+            float[] initial = new float[64];
             outOfBand.Process(initial, 0, initial.Length, 1);
             Assert.That(outOfBand.TrySetCustomRatios(new float[] { 100f }), Is.True);
-            float[] muted = new float[8];
-            outOfBand.Process(muted, 0, muted.Length, 1);
-            Assert.That(AudioMeasure.MeasureLevel(muted, 1).Peak, Is.Zero, "out-of-band mode history must be cleared");
+            float[] fading = new float[64];
+            outOfBand.Process(fading, 0, fading.Length, 1);
+            Assert.That(AudioMeasure.MeasureLevel(fading, 1).Peak, Is.GreaterThan(0.01f), "out-of-band mode fades instead of cutting to zero");
+            int initialLength = initial.Length;
+            float outOfBandBoundaryStep = Math.Abs(fading[0] - initial[initialLength - 1]);
+            float outOfBandPrevStep = Math.Abs(initial[initialLength - 1] - initial[initialLength - 2]);
+            Assert.That(outOfBandBoundaryStep, Is.LessThan(Math.Max(0.05f, outOfBandPrevStep * 4f)), "no sudden drop to zero when mode goes out of band");
+            float[] tail = RenderBlocks(outOfBand, SampleRate / 2, 256, 1);
+            Assert.That(outOfBand.IsActive, Is.False, "fading out-of-band mode still falls silent");
+            Assert.That(AudioMeasure.MeasureLevel(tail, 1).HasNonFinite, Is.False);
+            outOfBand.Trigger(0, 1f);
+            float[] afterRetrigger = RenderBlocks(outOfBand, 256, 64, 1);
+            Assert.That(AudioMeasure.MeasureLevel(afterRetrigger, 1).Peak, Is.Zero, "out-of-band mode gets no energy from new strikes");
+            Assert.That(outOfBand.IsActive, Is.False);
 
             // Switching Excitation mid-strike finishes the running noise burst cleanly.
             DspResonatorBank midStrike = new()

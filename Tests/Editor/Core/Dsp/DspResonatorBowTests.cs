@@ -511,10 +511,225 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void AGlideOverTheSampleRateLimitDoesNotClick([Values] bool isBowed, [Values(2, 3, 8)] int modeCount)
+        {
+            DspResonatorBank bank = new()
+            {
+                ModeCount = modeCount,
+                RatioSet = DspResonatorRatioSet.Glass,
+                BaseFrequencyHz = 2_000f,
+                DecaySeconds = 10f,
+                DampingSpread = 0f,
+                BowPressure = 1f,
+                BowVelocity = 1f,
+                Excitation = DspResonatorExcitation.Click,
+            };
+            if (modeCount == 2)
+            {
+                // Glass mode 2 is 2.00 (16 kHz at 8 kHz); custom ratio 3 crosses 45% of 48 kHz during the 2 to 8 kHz glide.
+                Assert.That(bank.TrySetCustomRatios(new float[] { 1f, 3f }), Is.True);
+            }
+
+            Prepared(bank);
+            int preFrames = Rate / 2;
+            int glideFrames = Rate / 2;
+            float[] signal = new float[preFrames + glideFrames];
+            if (isBowed)
+            {
+                bank.SetGate(true);
+            }
+            else
+            {
+                bank.Trigger(0, 1f);
+            }
+
+            bank.Process(signal, 0, preFrames, 1);
+            for (int frame = 0; frame < glideFrames; ++frame)
+            {
+                bank.BaseFrequencyHz = 2_000f + ((6_000f * frame) / glideFrames);
+                bank.Process(signal, preFrames + frame, 1, 1);
+            }
+
+            double glidePeak = Peak(signal, preFrames);
+            Assert.That(glidePeak, Is.GreaterThan(0.1d));
+
+            float[] low = (float[])signal.Clone();
+            for (int pass = 0; pass < 3; ++pass)
+            {
+                DspFilter lowPass = new() { Mode = DspFilterMode.LowPass, FrequencyHz = 800f };
+                Assert.That(lowPass.TryPrepare(Rate, low.Length, 1), Is.True);
+                lowPass.Process(low, 0, low.Length, 1);
+            }
+
+            // Skip 50 ms at the start of the glide so filter settling from the pre-glide transition does not mask clicks.
+            double sub800Peak = Peak(low, preFrames + (Rate / 20));
+            Assert.That(Decibels(sub800Peak, glidePeak), Is.LessThanOrEqualTo(-60d), $"isBowed={isBowed}, modeCount={modeCount}");
+        }
+
+        [Test]
+        public void AModeTakenAwayFadesWithoutTheBowOrNewStrikes([Values] bool isBowed, [Values("modeCount", "ratioSet", "customRatios")] string cause)
+        {
+            const float Decay = 0.4f;
+            DspResonatorBank bank = new()
+            {
+                ModeCount = 3,
+                BaseFrequencyHz = 1_000f,
+                DecaySeconds = Decay,
+                DampingSpread = 0f,
+                BrightnessTilt = 0.5f,
+                BowPressure = 1f,
+                BowVelocity = 1f,
+                Excitation = DspResonatorExcitation.Click,
+            };
+            Assert.That(bank.TrySetCustomRatios(new float[] { 1f, 2f, 5f }), Is.True);
+            Prepared(bank);
+            if (isBowed)
+            {
+                bank.SetGate(true);
+            }
+            else
+            {
+                bank.Trigger(0, 1f);
+            }
+
+            // Warm up and measure the 5 kHz mode right before it leaves.
+            Render(bank, isBowed ? Rate / 2 : Rate / 20);
+            float[] before = Render(bank, Rate / 100);
+            double fifthBefore = LevelAt(before, 5_000d);
+            Assert.That(fifthBefore, Is.GreaterThan(0.05d));
+
+            // Remove the 5 kHz mode while keeping mode 0 ringing.
+            if (string.Equals(cause, "modeCount", StringComparison.Ordinal))
+            {
+                bank.ModeCount = 2;
+            }
+            else if (string.Equals(cause, "ratioSet", StringComparison.Ordinal))
+            {
+                // Base 8 kHz with Glass ratios puts mode 2 (ratio 2.81 -> 22.48 kHz) above 45% of 48 kHz.
+                bank.BaseFrequencyHz = 8_000f;
+                bank.RatioSet = DspResonatorRatioSet.Glass;
+            }
+            else
+            {
+                Assert.That(bank.TrySetCustomRatios(new float[] { 1f, 2f, 30f }), Is.True);
+            }
+
+            // First 10 ms still carries the fading 5 kHz tone, then decays by ~30 dB over 0.2 s without bow sustain.
+            float[] firstWindow = Render(bank, Rate / 100);
+            double fifthStart = LevelAt(firstWindow, 5_000d);
+            Assert.That(fifthStart, Is.GreaterThan(0.7d * fifthBefore), "Removed mode continues smoothly instead of cutting to zero.");
+
+            Render(bank, (int)(0.19f * Rate));
+            float[] midWindow = Render(bank, Rate / 100);
+            double fifthMid = LevelAt(midWindow, 5_000d);
+            Assert.That(Decibels(fifthMid, fifthStart), Is.EqualTo(-30d).Within(3d), "Removed mode decays at its own T60 without bow sustain.");
+
+            // After the removed mode has faded out, a new strike does not re-excite 5 kHz (Hann-windowed to reject active-mode leakage).
+            Render(bank, 2 * Rate);
+            bank.Trigger(0, 1f);
+            float[] afterLateStrike = Render(bank, Rate / 20);
+            int lateLength = afterLateStrike.Length;
+            for (int index = 0; index < lateLength; ++index)
+            {
+                double hann = 0.5d - (0.5d * Math.Cos((2d * Math.PI * index) / (lateLength - 1)));
+                afterLateStrike[index] = (float)(afterLateStrike[index] * hann);
+            }
+
+            Assert.That(Decibels(LevelAt(afterLateStrike, 5_000d), fifthBefore), Is.LessThan(-60d), "New strikes do not re-excite the removed mode.");
+
+            // When all remaining modes stop (gate closed), the bank falls silent.
+            bank.SetGate(false);
+            Render(bank, 3 * Rate);
+            Assert.That(bank.IsActive, Is.False);
+            Assert.That(Peak(Render(bank, 128)), Is.Zero);
+        }
+
+        [Test]
+        public void AllModesTakenAwayWhileBowedFadeToSilenceAndShorteningDecayDoesNotThump()
+        {
+            // Mode at 30 Hz is loud under the bow, then leaves above Nyquist while the gate stays open.
+            DspResonatorBank bank = OneMode(4f, 1f);
+            bank.BaseFrequencyHz = 30f;
+            double held = Peak(Render(Bowed(bank), Rate), Rate / 2);
+            Assert.That(held, Is.GreaterThan(0.4d));
+
+            // Taking away the only mode lets it fade; shortening DecaySeconds mid-fade must not thump.
+            Assert.That(bank.TrySetCustomRatios(new float[] { 1_000f }), Is.True);
+            float[] firstFade = Render(bank, 256);
+            Assert.That(Peak(firstFade), Is.InRange(0.2d * held, 1.1d * held));
+
+            bank.DecaySeconds = DspResonatorBank.MinimumDecaySeconds;
+            float[] shortFade = Render(bank, Rate / 20);
+            Assert.That(Peak(shortFade), Is.LessThan(1.1d * held), "Shortening decay on a fading removed mode must not thump.");
+            Assert.That(Peak(Render(bank, 128)), Is.Zero, "All removed modes reach exact silence at the silence floor even while the gate stays open.");
+            Assert.That(bank.IsActive, Is.True, "The gate is still open.");
+
+            // Bringing the mode back with its original decay restarts singing cleanly.
+            bank.DecaySeconds = 4f;
+            bank.ClearCustomRatios();
+            Assert.That(Peak(Render(bank, Rate), Rate / 2), Is.GreaterThan(0.3d));
+        }
+
+        [Test]
+        public void RemovingModesAcrossBlockSizesAndResetKeepsBitIdentity([Values(1, 7, 113)] int blockFrames)
+        {
+            const int TotalFrames = 12_000;
+            const int StepFrames = 200;
+
+            float[] Run(DspResonatorBank bank, int size)
+            {
+                float[] output = new float[TotalFrames];
+                SfxXoshiro256StarStar rng = new(17UL);
+                for (int start = 0; start < TotalFrames; start += StepFrames)
+                {
+                    int step = start / StepFrames;
+                    bank.SetGate((step % 3) != 2);
+                    if (step % 4 == 0)
+                    {
+                        bank.Trigger(0, 0.8f);
+                    }
+
+                    bank.ModeCount = 1 + (int)(rng.NextDouble() * DspResonatorBank.MaximumModeCount);
+                    bank.BaseFrequencyHz = 1_000f + (float)(rng.NextDouble() * 7_000d);
+                    bank.DecaySeconds = 0.01f + (float)(rng.NextDouble() * 0.4d);
+                    if (step % 5 == 0)
+                    {
+                        bank.RatioSet = RatioSets[step % RatioSets.Length];
+                    }
+                    else if (step % 5 == 2)
+                    {
+                        Assert.That(bank.TrySetCustomRatios(new float[] { 1f, 3f, 25f, 2f }), Is.True);
+                    }
+
+                    for (int frame = start; frame < start + StepFrames; frame += size)
+                    {
+                        bank.Process(output, frame, Math.Min(size, start + StepFrames - frame), 1);
+                    }
+                }
+
+                return output;
+            }
+
+            float[] reference = Run(Prepared(new DspResonatorBank()), StepFrames);
+            Assert.That(Peak(reference), Is.InRange(0.05d, 4d));
+
+            DspResonatorBank candidate = Prepared(new DspResonatorBank());
+            Assert.That(Run(candidate, blockFrames), Is.EqualTo(reference));
+
+            candidate.Reset();
+            candidate.ClearCustomRatios();
+            candidate.ModeCount = DspResonatorBank.DefaultModeCount;
+            candidate.BaseFrequencyHz = DspResonatorBank.DefaultBaseFrequencyHz;
+            candidate.DecaySeconds = DspResonatorBank.DefaultDecaySeconds;
+            candidate.RatioSet = DspResonatorRatioSet.Metal;
+            Assert.That(Run(candidate, blockFrames), Is.EqualTo(reference));
+        }
+
+        [Test]
         public void MovingTheBowInEachBlockDoesNotAllocate()
         {
             const int BlockFrames = 256;
-            DspResonatorBank bank = Prepared(new DspResonatorBank { ModeCount = DspResonatorBank.MaximumModeCount }, 2);
+            DspResonatorBank bank = Prepared(new DspResonatorBank { ModeCount = DspResonatorBank.MaximumModeCount, RatioSet = DspResonatorRatioSet.Glass }, 2);
             float[] block = new float[BlockFrames * 2];
             float share = 0.25f;
             Action render = () =>
@@ -523,6 +738,8 @@ namespace WallstopStudios.DxAudio.Tests
                 bank.SetGate(true);
                 bank.BowPressure = share;
                 bank.BowVelocity = share;
+                bank.ModeCount = share < 0.5f ? 3 : 12;
+                bank.BaseFrequencyHz = share < 0.5f ? 2_000f : 7_500f;
                 bank.Process(block, 0, block.Length, 2);
                 bank.BaseFrequencyHz = 1_000f * share;
                 bank.Process(block, 0, block.Length, 2);

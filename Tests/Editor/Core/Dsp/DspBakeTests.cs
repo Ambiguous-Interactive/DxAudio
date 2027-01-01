@@ -281,6 +281,22 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void RenderVersionIsPositiveAndDistinguishesBakes()
+        {
+            Assert.That(0 < DspRenderer.RenderVersion, Is.True);
+
+            DspBakeHash current = DspBakeHash.Create();
+            current.AddInt32(1);
+            current.AddInt32(DspRenderer.RenderVersion);
+
+            DspBakeHash other = DspBakeHash.Create();
+            other.AddInt32(1);
+            other.AddInt32(DspRenderer.RenderVersion + 1);
+
+            Assert.That(other.Value, Is.Not.EqualTo(current.Value));
+        }
+
+        [Test]
         public void BakeLogEntryRecordsAssetHashFramesAndDuration()
         {
             DspBakeLogEntry entry = new("Assets/Audio/Kick.asset", "Assets/Audio/Kick.wav", "0123456789abcdef", 48_000, 48_000, 1, DspBakeAction.Baked);
