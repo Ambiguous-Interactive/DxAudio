@@ -262,6 +262,10 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Schedules a sample-accurate parameter event on the underlying renderer timeline.</summary>
+        /// <remarks>
+        /// When <see cref="RendersOnAudioThread"/> is true, the sound goes on while your code runs. If the rest of the frame takes
+        /// longer than <see cref="TargetLeadSeconds"/>, a change for <see cref="NextSchedulableFrame"/> sounds late.
+        /// </remarks>
         public bool TryScheduleParameter(long frame, in DspParameterAddress address, float value)
         {
             if (!TryResume())
@@ -1181,7 +1185,7 @@ namespace WallstopStudios.DxAudio
                 _ = _pump.TrySetPan(platformSink, _pan);
                 if (_graph != null)
                 {
-                    _ = _link.TryOpen(platformSink, graph, _seed, _preparedTotalFrames, clampedCapacity, _pump.FlushKeepSeconds);
+                    _ = _link.TryOpen(platformSink, graph, _seed, _preparedTotalFrames, clampedCapacity, _pump.TargetLeadSeconds);
                 }
             }
             else if (!_sink.TryOpenVoice(_pump.SampleRate, _pump.Channels, _pump.TargetLeadSeconds, _pump.ChunkFrames, preserveOutput))

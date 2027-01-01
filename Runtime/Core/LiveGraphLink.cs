@@ -81,7 +81,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Starts the graph now, or with the first <see cref="Pump"/> that finds the platform ready.</summary>
         public void Start()
         {
-            _startPending = !_started;
+            _startPending = IsOpen && !_started;
             StartWhenReady();
         }
 
@@ -129,7 +129,7 @@ namespace WallstopStudios.DxAudio
         /// <summary>Schedules a change on both graphs, when <paramref name="copy"/> accepts it.</summary>
         /// <remarks>
         /// The copy moves only with <see cref="Pump"/>, so a frame from <see cref="NextSchedulableFrame"/> stays good for the whole update.
-        /// The sound goes on in that time. A change that comes too late for its frame applies to the next one.
+        /// The sound goes on in that time. A change that comes more than one lead late applies to the audio that renders next.
         /// </remarks>
         public bool TrySchedule(DspLiveGraphProducer copy, long frame, in DspParameterAddress address, float value)
         {

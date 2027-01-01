@@ -20,7 +20,9 @@ namespace WallstopStudios.DxAudio.Worklet
         private readonly DspLiveGraphProducer _producer = new();
         private readonly DspLiveParameterChannel _channel;
         private readonly List<DspParameterAddress> _parameters = new();
-        private readonly List<long> _lastFrames = new();
+
+        // The renderer keeps its schedule for a restart and takes a limited number of changes, so this list has the same limit.
+        private readonly List<(int Parameter, long Frame)> _schedule = new();
 
         private WorkletVoice(float[] block, int parameterCapacity)
         {
@@ -68,7 +70,6 @@ namespace WallstopStudios.DxAudio.Worklet
         public int AddParameter(in DspParameterAddress address)
         {
             _parameters.Add(address);
-            _lastFrames.Add(-1L);
             return _parameters.Count - 1;
         }
 
@@ -92,15 +93,15 @@ namespace WallstopStudios.DxAudio.Worklet
         public void Schedule(int parameter, long frame, float value)
         {
             long next = _producer.NextSchedulableFrame;
-            long last = _lastFrames[parameter];
-            if (frame < last && last < next)
+            if (frame < next && IsReplaced(parameter, frame, next))
             {
-                // Both frames have passed, and the value of the later one stays.
                 return;
             }
 
-            _lastFrames[parameter] = Math.Max(frame, last);
-            _ = _producer.TryScheduleParameter(Math.Max(frame, next), _parameters[parameter], value);
+            if (_producer.TryScheduleParameter(Math.Max(frame, next), _parameters[parameter], value))
+            {
+                _schedule.Add((parameter, frame));
+            }
         }
 
         /// <summary>Goes back to the first frame and the first levels. The schedule stays, as on the main thread.</summary>
@@ -113,6 +114,20 @@ namespace WallstopStudios.DxAudio.Worklet
         public void Render(int frames)
         {
             _producer.Render(Block, frames, _producer.Channels, _producer.RenderedFrames);
+        }
+
+        // Whether a change for a later frame already applies by the next one, so that its value stays.
+        private bool IsReplaced(int parameter, long frame, long next)
+        {
+            foreach ((int other, long scheduled) in _schedule)
+            {
+                if (other == parameter && frame < scheduled && scheduled <= next)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 }

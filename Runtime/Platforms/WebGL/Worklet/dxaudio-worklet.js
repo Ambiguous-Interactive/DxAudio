@@ -268,7 +268,6 @@
                 case "start":
                     this.isPlaying = true;
                     this.isStarting = true;
-                    this.isHeld = false;
                     this.level = 1.0;
                     this.resetClock();
                     break;

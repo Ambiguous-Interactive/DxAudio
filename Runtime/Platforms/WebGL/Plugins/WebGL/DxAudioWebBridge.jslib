@@ -356,6 +356,7 @@ var DxAudioWebBridgeLibrary = {
         stopGraph: function (stream) {
             if (stream.graph) {
                 ++stream.graph.pass;
+                stream.underruns += stream.graph.report.gaps;
                 stream.graph.report = { frame: 0, time: 0.0, isMoving: false, isActive: true, gaps: 0 };
                 DxAudioWebBridge.callGraph(stream, ["stop", stream.graph.pass]);
             }
@@ -392,7 +393,9 @@ var DxAudioWebBridgeLibrary = {
         },
 
         bytesAt: function (pointer, length) {
-            return HEAPU8.slice(pointer, pointer + length);
+            // An address above 2 GB arrives as a negative number.
+            var start = pointer >>> 0;
+            return HEAPU8.slice(start, start + length);
         },
 
         // A level keeps its own schedule, as points on a line. The browser cannot give it: AudioParam.value is late, and

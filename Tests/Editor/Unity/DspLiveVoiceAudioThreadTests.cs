@@ -207,6 +207,62 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.HasActiveSources, Is.True, "The held gate stays open.");
         }
 
+        [TestCase("a graph from code")]
+        [TestCase("a sink that refuses")]
+        [TestCase("a failure while it loads")]
+        [TestCase("a failure while it plays")]
+        public void AHitThatTheMainThreadRendersEnds(string reason)
+        {
+            using MadeObjects made = new();
+            _refuses = reason == "a sink that refuses";
+            _firstState = reason == "a failure while it loads" ? LiveGraphState.Loading : LiveGraphState.Ready;
+            DspEnvelopeAsset envelope = made.Track(DspEnvelopeAsset.Create(new DspEnvelopeOptions { ReleaseSeconds = 0.05f }));
+            DspGraphAsset asset = made.Track(
+                DspGraphAsset.Create(
+                    new DspGraphOptions
+                    {
+                        Nodes = new[] { DspGraphNode.ForSource("env", envelope), new("out", null) },
+                        Edges = new[] { new DspGraphEdge("env", "out") },
+                        OutputNode = "out",
+                    }
+                )
+            );
+            DspLiveVoice voice = CreateVoice(made);
+            string error;
+            if (reason == "a graph from code")
+            {
+                Assert.That(asset.TryCreateGraph(out DspGraph graph), Is.True);
+                Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, long.MaxValue, out error), Is.True, error);
+            }
+            else
+            {
+                Assert.That(voice.TryPrepare(asset, 7UL, long.MaxValue, out error), Is.True, error);
+            }
+
+            Assert.That(voice.StartLive(), Is.True);
+            if (reason.StartsWith("a failure", StringComparison.Ordinal))
+            {
+                _refuses = true;
+                Sink.GraphState = LiveGraphState.Failed;
+                voice.Update();
+                voice.Update();
+            }
+
+            Assert.That(voice.RendersOnAudioThread, Is.False);
+            Assert.That(voice.HasActiveSources, Is.False, "Nothing plays yet.");
+            Assert.That(voice.TrySetParameter(new("env", "gate"), 1f), Is.True);
+            voice.Update();
+            Assert.That(voice.HasActiveSources, Is.True);
+            Assert.That(voice.TrySetParameter(new("env", "gate"), 0f), Is.True);
+            for (int update = 0; update < 100; ++update)
+            {
+                Sink.Play(1_024);
+                voice.Update();
+            }
+
+            Assert.That(voice.HasActiveSources, Is.False, "The note ended.");
+        }
+
         [Test]
         public void AStopRewindsAndTheNextStartPlaysFromTheFirstFrame()
         {
@@ -242,7 +298,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.TryScheduleParameter(next - 1L, gain, 0.6f), Is.False);
             Assert.That(voice.TryScheduleParameter(next, gain, 0.7f), Is.True);
 
-            Assert.That(next, Is.EqualTo(4_800L + (long)Math.Ceiling(voice.FlushKeepSeconds * voice.SampleRate)));
+            Assert.That(next, Is.EqualTo(4_800L + (long)Math.Ceiling(voice.TargetLeadSeconds * voice.SampleRate)));
             Assert.That(Sink.Calls, Is.EqualTo(new[] { "add osc gain", "schedule 0 0 0.5", "start", $"schedule 0 {next} 0.7" }));
         }
 
@@ -315,7 +371,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             public bool IsOpen => !IsDisposed;
             public int SampleRate { get; }
             public int Channels { get; }
-            public double BufferedSeconds => IsOpen ? _queuedFrames / (double)SampleRate : -1d;
+            public double BufferedSeconds => IsOpen ? (_queuedFrames - _playedFrames) / (double)SampleRate : -1d;
             public int UnderrunCount { get; set; }
             public bool IsPaused { get; set; }
             public bool IsDisposed { get; private set; }
@@ -333,12 +389,18 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             public int StopCount { get; private set; }
 
             private long _queuedFrames;
+            private long _playedFrames;
             private int _parameters;
 
             public GraphSink(int sampleRate, int channels)
             {
                 SampleRate = sampleRate;
                 Channels = channels;
+            }
+
+            public void Play(int frames)
+            {
+                _playedFrames = Math.Min(_queuedFrames, _playedFrames + frames);
             }
 
             public bool TryPush(float[] interleavedBuffer, int frameCount, out double bufferedSeconds)
@@ -376,6 +438,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 ++StopCount;
                 _queuedFrames = 0L;
+                _playedFrames = 0L;
             }
 
             public bool TryOpenGraph(string document, ulong seed, long totalFrames, int parameterCapacity)

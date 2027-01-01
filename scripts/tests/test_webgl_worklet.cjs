@@ -154,6 +154,7 @@ function openPage({ packs = true, status = 200, change, hasWorklet = true, conte
         voices,
         clock,
         context: () => log.context,
+        setMemory: (memory) => (sandbox.HEAPU8 = memory),
         create: () => library.DxAudioWebCreateStream(SAMPLE_RATE, 2, 0.1),
         open(document_ = TONE) {
             const handle = page.create();
@@ -331,7 +332,12 @@ const tests = {
             assert.equal(page.gaps(handle), expected, name);
             page.library.DxAudioWebStopStream(handle);
             await page.step(2);
-            assert.equal(page.gaps(handle), 0, `${name}, after a stop`);
+            assert.equal(page.gaps(handle), expected, `${name}, after a stop`);
+            page.library.DxAudioWebStartGraph(handle);
+            await page.step(600);
+            await page.step(1, { lostMilliseconds: 30 });
+            await page.step(600);
+            assert.equal(page.gaps(handle), expected + 1, `${name}, and one after the next start`);
         }
     },
 
@@ -403,6 +409,14 @@ const tests = {
             voice.send(["start"]);
             voice.send(["stop", 1]);
             assert.equal(voice.last().isActive, false);
+        }
+    },
+
+    "reads text from an address above 2 GB"() {
+        const page = openPage();
+        page.setMemory({ slice: (start, end) => [start, end] });
+        for (const start of [16, 2 ** 31 - 4, 2 ** 31 + 16, 2 ** 32 - 8]) {
+            assert.deepEqual([...page.library.$DxAudioWebBridge.bytesAt(start | 0, 8)], [start, start + 8]);
         }
     },
 

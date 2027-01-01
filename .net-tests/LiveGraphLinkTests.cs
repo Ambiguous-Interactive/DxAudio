@@ -512,6 +512,59 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void LateChangesInAnyOrderLeaveTheLevelsOfAVoiceThatGotThemInTime()
+        {
+            const int Blocks = 9;
+            int dropped = 0;
+            for (int seed = 0; seed < 500; ++seed)
+            {
+                Random random = new(seed);
+                WorkletVoice[] voices = new WorkletVoice[2];
+                for (int index = 0; index < voices.Length; ++index)
+                {
+                    (_, DspGraph graph) = Prepare(CreateTone());
+                    HostedSink sink = new();
+                    Assert.That(new LiveGraphLink().TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+                    voices[index] = sink.Voice;
+                    _ = voices[index].AddParameter(new("osc", "gain"));
+                    _ = voices[index].AddParameter(new("osc", "pulseWidth"));
+                }
+
+                // Frames on a coarse grid make ties and frames at the edge of a block common. A tie keeps the last call in both voices.
+                int lateBlocks = random.Next(1, 6);
+                (int Parameter, long Frame, float Value)[] changes = new (int, long, float)[random.Next(2, 9)];
+                int changeCount = changes.Length;
+                for (int index = 0; index < changeCount; ++index)
+                {
+                    changes[index] = (random.Next(2), random.Next(Blocks * 2) * (BlockFrames / 2), 0.1f + (0.05f * index));
+                    voices[0].Schedule(changes[index].Parameter, changes[index].Frame, changes[index].Value);
+                }
+
+                for (int block = 0; block <= Blocks; ++block)
+                {
+                    if (block == lateBlocks)
+                    {
+                        foreach ((int parameter, long frame, float value) in changes)
+                        {
+                            voices[1].Schedule(parameter, frame, value);
+                        }
+
+                        dropped += changeCount - voices[1].Producer.Renderer.ScheduledEventCount;
+                    }
+
+                    voices[0].Render(BlockFrames);
+                    voices[1].Render(BlockFrames);
+                    if (lateBlocks <= block)
+                    {
+                        Assert.That(Capture(voices[1].Producer), Is.EqualTo(Capture(voices[0].Producer)), $"seed {seed}, block {block}, {lateBlocks} late");
+                    }
+                }
+            }
+
+            Assert.That(dropped, Is.GreaterThan(100), "The histories must hold changes that come after a later one.");
+        }
+
+        [Test]
         public void AStopForgetsTheStartAndTheChangesThatWait()
         {
             (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreateTone());
