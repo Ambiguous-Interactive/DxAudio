@@ -84,7 +84,8 @@ def find_sources(root: Path) -> list[Path]:
         if not included:
             raise WorkletFailure(f"{PROJECT} names no file with {item.get('Include')!r}.")
         sources |= included - excluded
-    return sorted(path.resolve() for path in sources)
+    # Windows compares paths without their case, and each system must hash the files in the same order.
+    return sorted((path.resolve() for path in sources), key=lambda path: path.as_posix())
 
 
 def strip_comments(source: str) -> str:

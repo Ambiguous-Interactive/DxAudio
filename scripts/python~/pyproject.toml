@@ -10,7 +10,7 @@ dependencies = []
 dev = ["mypy==2.4.1", "pyright==1.1.414", "ruff==0.17.6"]
 # The workflow lint that CI and the gate share (`npm run lint:workflows`, #256). actionlint finds shellcheck and
 # pyflakes on PATH, and the two sdists check the SHA-256 of the binaries they download.
-workflows = ["actionlint-py==1.7.12.25", "pyflakes==4.1.0", "shellcheck-py==0.11.0.1"]
+workflows = ["actionlint-py==1.7.12.25", "pyflakes==4.1.0", "shellcheck-py==0.11.0.1", "yamllint==1.38.0"]
 
 [tool.uv]
 package = false

@@ -248,6 +248,8 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
             Step("harness.python", "Strict Python policy", ("npm", "run", "lint:python")),
             # CI runs the same script, so a workflow that CI's actionlint rejects fails here first (#256).
             Step("harness.workflows", "Workflow lint (actionlint, shellcheck)", ("npm", "run", "lint:workflows")),
+            # CI runs yamllint with the same rules over the same folders.
+            Step("harness.yaml", "Workflow style (yamllint)", ("npm", "run", "lint:yaml")),
             Step("harness.text", "Repository text checks", (*_PYTHON_LAUNCHER, ".github/scripts/check_text_files.py"), BOTH_FORMATTERS),
             Step("harness.spelling", "Product documentation spelling", ("npm", "run", "lint:spelling"), ("markdown.format",)),
             Step(

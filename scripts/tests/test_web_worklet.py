@@ -70,6 +70,11 @@ class SourceTests(unittest.TestCase):
         names = [path.name for path in web_worklet.find_sources(self.root)]
         assert names == ["DxAudio.Worklet.csproj", "Voice.cs", "Bake.cs", "Filter.cs", "Other.cs"]
 
+    def test_the_order_of_the_sources_does_not_depend_on_the_system(self) -> None:
+        names = [path.as_posix() for path in web_worklet.find_sources(web_worklet.REPO_ROOT)]
+        assert names == sorted(names)
+        assert [name.lower() for name in names] != sorted(name.lower() for name in names)
+
     def test_a_pattern_without_a_file_is_an_error(self) -> None:
         (self.root / "Runtime/Other.cs").unlink()
         assert "names no file with '../../Runtime/Other.cs'" in self.problem()

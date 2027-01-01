@@ -775,10 +775,18 @@ jobs:
       matrix:
         # "main-thread" is what a page without https plays.
         include:
-          - { name: chromium, engine: chromium, worklet: "on" }
-          - { name: chromium main-thread, engine: chromium, worklet: "off" }
-          - { name: firefox, engine: firefox, worklet: "on" }
-          - { name: webkit, engine: webkit, worklet: "on" }
+          - name: chromium
+            engine: chromium
+            worklet: "on"
+          - name: chromium main-thread
+            engine: chromium
+            worklet: "off"
+          - name: firefox
+            engine: firefox
+            worklet: "on"
+          - name: webkit
+            engine: webkit
+            worklet: "on"
     env:
       PLAYWRIGHT: playwright==1.66.1
     steps:
