@@ -877,7 +877,7 @@ def evaluate_live_only(
     findings: list[Finding] = []
     if report.get("done") is not True:
         findings.append(_fail("the smoke player did not reach its done marker"))
-    phases = {key: report.get(key) for key in ("live", "output", "visibility")}
+    phases = {key: report.get(key) for key in ("live", "output", "visibility", "contexts")}
     findings.extend(_evaluate_phases(phases, require_visibility, live_seconds, engine))
     findings.extend(evaluate_first_click(report))
     return findings

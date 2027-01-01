@@ -670,6 +670,7 @@ does not interrupt it. You do nothing for this. `RendersOnAudioThread` tells whe
 
 The tests of this package play a WebGL build in Chromium 161, Firefox 162 and WebKit 27, the engine of Safari. They
 check that a voice has no gap, also while the main thread stops for 250 ms, and that no click is above -40 dBFS.
+A parameter change on the audio thread sounds within two frames in Chromium and Firefox. WebKit can take about 43 ms.
 
 ## Compare a take across platforms
 

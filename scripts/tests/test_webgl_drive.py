@@ -604,6 +604,22 @@ class AudioThreadReportTests(unittest.TestCase):
         assert len(self._failures(slow, "chromium")) == 1
         assert len(self._failures(_heard_report(output={"changeMs": 60.1}), "webkit")) == 1
 
+    def test_a_silent_page_names_its_reason(self) -> None:
+        running: dict[str, object] = {"state": "running"}
+        cases: list[tuple[object, object, str]] = [
+            ([running, {"state": "suspended"}], "lost", "Does this computer have a sound device?"),
+            ([running], "lost", "heard only 9 block(s): lost"),
+            ([running], None, "heard only 9 block(s): no reason known"),
+            (None, None, "heard only 9 block(s): no reason known"),
+            (["broken"], None, "heard only 9 block(s): no reason known"),
+        ]
+        for contexts, error, expected in cases:
+            with self.subTest(contexts=contexts, error=error):
+                report = _heard_report(output={"liveBlocks": 9, "error": error})
+                failures = self._failures({**report, "contexts": contexts})
+                assert len(failures) == 1, failures
+                assert expected in failures[0], failures
+
     def test_a_missing_phase_fails(self) -> None:
         for key in ("live", "output", "visibility", "done"):
             report = _heard_report()
