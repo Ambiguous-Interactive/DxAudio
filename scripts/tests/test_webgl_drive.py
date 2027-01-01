@@ -527,6 +527,7 @@ def _heard_report(**overrides: dict[str, object]) -> dict[str, object]:
         "visibility": {"ok": True, "mode": "event-emulated", "underrunsDelta": 0},
         "focus": {
             "ok": True,
+            "silentBlocks": 0,
             "waitingBlocks": 480,
             "waitingLevel": 0.0,
             "foundLevel": 0.2,
@@ -587,6 +588,8 @@ class AudioThreadReportTests(unittest.TestCase):
             ("visibility", {"ok": False}, "visibility phase did not report ok:true"),
             ("visibility", {"underrunsDelta": 1}, "transition recorded 1 underrun(s)"),
             ("focus", {"ok": False}, "went on without the focus"),
+            ("focus", {"silentBlocks": 1}, "only the canvas lost the focus: 1.00 blocks"),
+            ("focus", {"silentBlocks": None}, "only the canvas lost the focus: -1.00 blocks"),
             ("focus", {"waitingBlocks": 0}, "no block while the page had no focus"),
             ("focus", {"waitingLevel": 0.01}, "the level without the focus: 0.01 RMS"),
             ("focus", {"waitingLevel": None}, "the level without the focus: -1.00 RMS"),
@@ -1410,8 +1413,8 @@ else:
         "visibilityStepDbfs": -50.3,
     }
     report["focus"] = {
-        "ok": True, "waitingBlocks": 480, "waitingLevel": 0, "foundLevel": 0.2, "stepDbfs": -52.5,
-        "underruns": 0,
+        "ok": True, "silentBlocks": 0, "waitingBlocks": 480, "waitingLevel": 0, "foundLevel": 0.2,
+        "stepDbfs": -52.5, "underruns": 0,
     }
 if control in ("ok", "audio-thread", "no-live", "bridge-click", "bridge-max", "shim-max", "missing-lead"):
     pcm = base64.b64encode(struct.pack("<f", 0.25) * 96_000).decode("ascii")

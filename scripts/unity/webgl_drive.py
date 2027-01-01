@@ -569,6 +569,8 @@ def evaluate_lost_focus(report: Mapping[str, object]) -> list[Finding]:
         return [_fail("the WebGL smoke player never entered the focus phase")]
     if focus.get("ok") is not True:
         findings.append(_fail("the player went on without the focus"))
+    silent = _optional_finite_float(focus.get("silentBlocks"))
+    _limit(findings, "the silence when only the canvas lost the focus", silent, 0.0, "blocks")
     if _coerce_int(focus.get("waitingBlocks")) == 0:
         findings.append(_fail("the shim heard no block while the page had no focus"))
     waiting = _optional_finite_float(focus.get("waitingLevel"))

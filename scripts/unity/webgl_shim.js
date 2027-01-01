@@ -245,6 +245,8 @@
                     if (time > focus.lostTime + 0.15 && time < focus.foundTime) {
                         focus.waitingBlocks += 1;
                         focus.waitingLevel = Math.max(focus.waitingLevel, level);
+                    } else if (time < focus.lostTime) {
+                        focus.silentBlocks += level > hearing ? 0 : 1;
                     } else if (time >= focus.foundTime) {
                         focus.foundLevel = Math.max(focus.foundLevel, level);
                     }
@@ -272,17 +274,10 @@
             report.live.stallMs = nowWallMs() - start;
         }
 
-        // Takes the focus from the page for 1.5 s. Unity listens at the window or at the canvas.
+        // Takes the focus from the canvas, where the player goes on, and then from the page for 1.5 s, where it stands still.
         function loseFocus() {
             var now = function () {
                 return heard.context ? heard.context.currentTime : 0.0;
-            };
-            var send = function (name) {
-                [document.querySelector("canvas"), window].forEach(function (target) {
-                    if (target) {
-                        target.dispatchEvent(new FocusEvent(name));
-                    }
-                });
             };
             var focus = {
                 ok: false,
@@ -290,6 +285,7 @@
                 lostTime: 1e9,
                 foundTime: 1e9,
                 endTime: 1e9,
+                silentBlocks: 0,
                 waitingBlocks: 0,
                 waitingLevel: 0.0,
                 foundLevel: 0.0,
@@ -297,14 +293,18 @@
                 underruns: -1,
             };
             report.focus = focus;
+            var canvas = document.querySelector("canvas");
+            if (canvas) {
+                canvas.dispatchEvent(new FocusEvent("blur"));
+            }
             setTimeout(function () {
                 focus.lostTime = now();
-                send("blur");
+                window.dispatchEvent(new FocusEvent("blur"));
                 setTimeout(function () {
                     focus.foundTime = now();
-                    send("focus");
+                    window.dispatchEvent(new FocusEvent("focus"));
                 }, 1500);
-            }, 100);
+            }, 500);
         }
 
         function nowWallMs() {

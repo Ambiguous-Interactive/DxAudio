@@ -453,6 +453,9 @@ namespace WallstopStudios.DxAudio.Tests
             LiveGraphLink link = new();
             Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
             Assert.That(link.HasActiveSources(copy, channel), Is.False);
+            Assert.That(channel.TryWrite(new("env", "gate"), 1f), Is.True);
+            Assert.That(link.HasActiveSources(copy, channel), Is.False, "A stopped voice plays no hit, as on the main thread.");
+            channel.ClearPending();
 
             link.Start(copy);
             Assert.That(link.HasActiveSources(copy, channel), Is.True, "The asset can start its own notes.");
@@ -669,11 +672,13 @@ namespace WallstopStudios.DxAudio.Tests
 
             voice.Schedule(gain, 3L * BlockFrames, 0.9f);
             voice.Schedule(gain, 2L * BlockFrames, 0.3f);
+            voice.Render(BlockFrames);
+            voice.Schedule(gain, 5L * BlockFrames, 0.7f);
             voice.Schedule(gain, 20L * BlockFrames, 0.5f);
             for (int pass = 0; pass < 2; ++pass)
             {
                 voice.Reset();
-                foreach ((int blocks, float level) in new[] { (3, 0.3f), (1, 0.9f), (17, 0.5f) })
+                foreach ((int blocks, float level) in new[] { (3, 0.3f), (2, 0.9f), (4, 0.7f), (12, 0.5f) })
                 {
                     for (int block = 0; block < blocks; ++block)
                     {

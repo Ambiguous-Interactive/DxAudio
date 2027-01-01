@@ -181,8 +181,8 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether a source is active, or the voice waits for its start or for a change that begins a source.</summary>
         public bool HasActiveSources(DspLiveGraphProducer copy, DspLiveParameterChannel channel)
         {
-            // The copy does not render, so its sources never end. Until the start that is right, because none of them plays.
-            return _startPending || HasWaitingStart(copy, channel) || (_started && IsReady ? _sink.HasActiveSources : copy.HasActiveSources);
+            // The copy does not render, so its sources never end: right until the start. A stopped voice sends no hit that waits.
+            return _startPending || (_started && HasWaitingStart(copy, channel)) || (_started && IsReady ? _sink.HasActiveSources : copy.HasActiveSources);
         }
 
         // A change that waits in the channel is replaced by the next one. A message to a paused audio thread would only pile up.

@@ -642,7 +642,7 @@ code for it.
 
 When the browser tab hides, the voice fades out over 50 ms and pauses. When the tab shows again, the voice
 fades back in and goes on. It drops the audio that waited in the queue, up to the render lead. The voice also
-pauses when the page loses the focus and **Run In Background** is off, because Unity then runs no frames.
+pauses when the page loses the focus while `Application.runInBackground` is off, because Unity then runs no frames.
 
 The voice plays through Web Audio, beside Unity's mixer:
 
