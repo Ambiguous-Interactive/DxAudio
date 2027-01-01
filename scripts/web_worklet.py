@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The WebAssembly module of ``Runtime/Platforms/WebGL/Worklet~`` matches its C# sources (#538).
+"""The WebAssembly module of ``Runtime/Platforms/WebGL/Worklet`` matches its C# sources (#538).
 
 A WebGL player renders a live graph on the browser's audio thread with a module that is built from
 ``.net-tests/Worklet`` and the files of ``Runtime/Core`` that its project names. The package ships the
@@ -43,7 +43,8 @@ from csharp_mask import mask  # noqa: E402 - set bytecode policy before local im
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROJECT = Path(".net-tests/Worklet/DxAudio.Worklet.csproj")
 STAMP = PROJECT.with_name("module.json")
-MODULE = Path("Runtime/Platforms/WebGL/Worklet~/dxaudio-worklet.wasm")
+MODULE = Path("Runtime/Platforms/WebGL/Worklet/dxaudio-worklet.wasm.bytes")
+BUILT_NAME = "dxaudio-worklet.wasm"
 WASI_VERSION = "29"
 WASI_URL = "https://github.com/WebAssembly/wasi-sdk/releases/download"
 # The SHA-256 of each archive of the release, by machine and system.
@@ -205,7 +206,7 @@ def build(root: Path, output: Path) -> bytes:
         env=environment,
         check=False,
     )
-    module = output / MODULE.name
+    module = output / BUILT_NAME
     if result.returncode != 0 or not module.is_file():
         raise WorkletFailure(f"The build of {PROJECT} failed.")
     return module.read_bytes()

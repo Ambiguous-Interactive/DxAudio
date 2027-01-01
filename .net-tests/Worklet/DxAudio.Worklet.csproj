@@ -20,6 +20,7 @@
     <EventSourceSupport>false</EventSourceSupport>
     <DebugType>none</DebugType>
     <NativeDebugSymbols>false</NativeDebugSymbols>
+    <!-- After a change, copy the notices of the runtime.wasi-wasm package to Runtime/Platforms/WebGL/Worklet/LICENSES.txt. -->
     <LlvmCompilerVersion>10.0.0-rc.1.26357.1</LlvmCompilerVersion>
   </PropertyGroup>
   <ItemGroup>

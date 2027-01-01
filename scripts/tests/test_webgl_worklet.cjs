@@ -14,7 +14,7 @@ const READY = 2;
 const FAILED = 3;
 const LOADING = 1;
 const bridgeSource = fs.readFileSync(path.join(WORKLET_FOLDER, "../Plugins/WebGL/DxAudioWebBridge.jslib"), "utf8");
-const moduleBytes = fs.readFileSync(path.join(WORKLET_FOLDER, "dxaudio-worklet.wasm"));
+const moduleBytes = fs.readFileSync(path.join(WORKLET_FOLDER, "dxaudio-worklet.wasm.bytes"));
 const TONE = {
     format: "dxaudio-graph",
     version: 1,

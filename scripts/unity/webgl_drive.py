@@ -71,7 +71,7 @@ SHIM_NAME = "webgl_shim.js"
 BRIDGE_RENDER_NAME = "webgl_bridge_render.js"
 BRIDGE_SOURCE = Path("Runtime/Platforms/WebGL/Plugins/WebGL/DxAudioWebBridge.jslib")
 WORKLET_PAGE_NAME = "webgl_worklet_page.js"
-WORKLET_SOURCE = Path("Runtime/Platforms/WebGL/Worklet~")
+WORKLET_SOURCE = Path("Runtime/Platforms/WebGL/Worklet")
 # Where the build step puts the worklet's files in a player.
 WORKLET_FOLDER = Path("StreamingAssets/DxAudio")
 # An empty page with shared memory, which Firefox needs to hold the audio thread. A player gets none, as on most servers.
@@ -1810,7 +1810,7 @@ def run_listen(engine: str, report_dir: Path, live_seconds: float) -> int:
     (serve_dir / BRIDGE_PAGE_NAME).write_text("<!DOCTYPE html><p>Listening.</p>", encoding="utf-8")
     worklet = repository / WORKLET_SOURCE
     shutil.copy2(worklet / "dxaudio-worklet.js", serve_dir)
-    module = (worklet / "dxaudio-worklet.wasm").read_bytes()
+    module = (worklet / "dxaudio-worklet.wasm.bytes").read_bytes()
     (serve_dir / "dxaudio-worklet.wasm.gz").write_bytes(gzip.compress(module))
     server = HttpFileServer(serve_dir)
     server.start()

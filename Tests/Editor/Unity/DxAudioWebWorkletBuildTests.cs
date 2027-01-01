@@ -1,0 +1,53 @@
+namespace WallstopStudios.DxAudio.Tests.Editor
+{
+    using System.IO;
+    using System.IO.Compression;
+    using NUnit.Framework;
+    using WallstopStudios.DxAudio.Editor;
+
+    [TestFixture]
+    public sealed class DxAudioWebWorkletBuildTests
+    {
+        private string _folder;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _folder = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (Directory.Exists(_folder))
+            {
+                Directory.Delete(_folder, recursive: true);
+            }
+        }
+
+        [Test]
+        public void ABuildGetsTheScriptTheModuleAndItsNotices()
+        {
+            // A second build writes over the files of the first one.
+            _ = DxAudioWebWorkletBuild.WriteFiles(_folder);
+            string output = DxAudioWebWorkletBuild.WriteFiles(_folder);
+
+            Assert.That(output, Is.EqualTo(Path.GetFullPath(_folder)));
+            string[] files = Directory.GetFiles(output);
+            for (int i = 0; i < files.Length; ++i)
+            {
+                files[i] = Path.GetFileName(files[i]);
+            }
+
+            Assert.That(files, Is.EquivalentTo(new[] { "LICENSES.txt", "dxaudio-worklet.js", "dxaudio-worklet.wasm.gz" }));
+            Assert.That(File.ReadAllText(Path.Combine(output, "dxaudio-worklet.js")), Does.Contain("registerProcessor"));
+            Assert.That(File.ReadAllText(Path.Combine(output, "LICENSES.txt")), Does.Contain("The MIT License"));
+
+            byte[] header = new byte[4];
+            using FileStream packed = File.OpenRead(Path.Combine(output, "dxaudio-worklet.wasm.gz"));
+            using GZipStream module = new(packed, CompressionMode.Decompress);
+            Assert.That(module.Read(header, 0, header.Length), Is.EqualTo(header.Length));
+            Assert.That(header, Is.EqualTo(new byte[] { 0, (byte)'a', (byte)'s', (byte)'m' }));
+        }
+    }
+}

@@ -755,7 +755,7 @@ jobs:
           fi
 
   webgl-drive:
-    name: WebGL 6000.5.2f1 drive
+    name: WebGL 6000.5.2f1 drive (${{ matrix.name }})
     needs: unity-tests
     # A good build is driven even when an EditMode run failed. The rest is the
     # licensed job's guard: fork and Dependabot pull requests cannot reach this
@@ -768,7 +768,18 @@ jobs:
             github.event.pull_request.head.repo.full_name == github.repository))
       }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # "main-thread" is what a page without https plays.
+        include:
+          - { name: chromium, engine: chromium, worklet: "on" }
+          - { name: chromium main-thread, engine: chromium, worklet: "off" }
+          - { name: firefox, engine: firefox, worklet: "on" }
+          - { name: webkit, engine: webkit, worklet: "on" }
+    env:
+      PLAYWRIGHT: playwright==1.66.1
     steps:
       - name: Checkout
         timeout-minutes: 10
@@ -817,8 +828,13 @@ jobs:
                 Runtime/Core/ILiveAudioSink.cs \
                 Runtime/Core/ILiveAudioVisibilitySink.cs \
                 Runtime/Core/DspLiveGraphProducer.cs \
+                Runtime/Core/ILiveGraphSink.cs \
+                Runtime/Core/LiveGraphLink.cs \
+                Runtime/Core/LiveGraphState.cs \
                 Runtime/Core/Dsp/DspLiveParameterChannel.cs \
+                Editor/DxAudioWebWorkletBuild.cs \
                 scripts/unity/webgl_drive.py \
+                scripts/unity/webgl_engines.py \
                 scripts/unity/webgl_shim.js \
                 scripts/unity/webgl_bridge_render.js \
                 .net-tests/UnityValidation/WebGlSmokePlayer.cs
@@ -831,11 +847,18 @@ jobs:
           echo "live_seconds=${live_seconds}" >> "${GITHUB_OUTPUT}"
           echo "timeout_seconds=${timeout_seconds}" >> "${GITHUB_OUTPUT}"
 
-      - name: Drive the build in headless Chromium
+      - name: Install the browser
+        if: ${{ matrix.engine != 'chromium' }}
+        timeout-minutes: 5
+        run: uv run --no-project --with "$PLAYWRIGHT" python -m playwright install --with-deps "${{ matrix.engine }}"
+
+      - name: Drive the build in the browser
         id: drive
         timeout-minutes: 20
         run: |
-          uv run --no-project scripts/unity/unity_validation.py drive \
+          xvfb-run --auto-servernum uv run --no-project --with "$PLAYWRIGHT" scripts/unity/unity_validation.py drive \
+            --engine "${{ matrix.engine }}" \
+            --worklet "${{ matrix.worklet }}" \
             --build-dir "$PWD/webgl-build" \
             --report-dir "${{ runner.temp }}/webgl-drive" \
             --live-seconds "${{ steps.soak.outputs.live_seconds }}" \
@@ -852,7 +875,7 @@ jobs:
         timeout-minutes: 5
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: dxaudio-webgl-drive-report-6000.5.2f1
+          name: dxaudio-webgl-drive-report-6000.5.2f1-${{ matrix.engine }}-${{ matrix.worklet }}
           path: ${{ runner.temp }}/webgl-drive/webgl-drive-report.json
           if-no-files-found: warn
 
