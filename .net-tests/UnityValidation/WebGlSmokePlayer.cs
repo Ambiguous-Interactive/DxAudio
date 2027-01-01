@@ -17,7 +17,7 @@ namespace WallstopStudios.DxAudio.Validation
         silent gap so the shim measures ratio 0.500 on Web. Phase 2 verifies warmed synthetic clip playback.
         Phase 3 runs DspLiveVoice through the auto-registered WebLiveAudioSink bridge, measuring parameter-change
         latency, pump cost per frame, underruns, and click-free tab hide/show recovery. The browser's audio thread renders
-        the voice, or the main thread when the page cannot load the worklet. The URL field liveOnly=1 runs only this phase.
+        the voice, or the main thread when the page cannot load the worklet. Then the page loses the focus for a moment. The URL field liveOnly=1 runs only this phase.
     */
     [AddComponentMenu("Wallstop Studios/DxAudio/Validation/Web GL Smoke Player")]
     public sealed class WebGlSmokePlayer : MonoBehaviour
@@ -28,6 +28,7 @@ namespace WallstopStudios.DxAudio.Validation
         private const double DefaultLiveSeconds = 3.0d;
         private const double DefaultHideSeconds = 30.0d;
         private const double MaximumStartSeconds = 60.0d;
+        private const double MaximumFocusSeconds = 10.0d;
 
         private readonly RuntimeObjectScope _ownedObjects = new();
         private SfxCue _dryCue;
@@ -434,6 +435,26 @@ namespace WallstopStudios.DxAudio.Validation
                     Debug.Log(
                         $"{LogPrefix} {{\"event\":\"live-visibility\",\"ok\":{(visOk ? "true" : "false")},\"underrunsAfter\":{voice.UnderrunCount},\"peakCpuMs\":{FormatInvariant(voice.PeakPumpMilliseconds)},\"bufferedMs\":{FormatInvariant(voice.BufferedSeconds * 1000d)}}}"
                     );
+                }
+
+                if (voice.RendersOnAudioThread)
+                {
+                    // Without the focus this player gets no frames, and the audio thread must wait for it.
+                    int focusUnderruns = voice.UnderrunCount;
+                    Debug.Log($"{LogPrefix} {{\"event\":\"focus-ready\"}}");
+                    double focusStart = Time.realtimeSinceStartupAsDouble;
+                    double lastFrame = focusStart;
+                    bool stood = false;
+                    while (!stood && lastFrame - focusStart < MaximumFocusSeconds)
+                    {
+                        yield return null;
+                        double now = Time.realtimeSinceStartupAsDouble;
+                        stood = 1d <= now - lastFrame;
+                        lastFrame = now;
+                    }
+
+                    yield return new WaitForSecondsRealtime(0.5f);
+                    Debug.Log($"{LogPrefix} {{\"event\":\"live-focus\",\"ok\":{(stood ? "true" : "false")},\"underruns\":{voice.UnderrunCount - focusUnderruns}}}");
                 }
 
                 voice.StopLive();

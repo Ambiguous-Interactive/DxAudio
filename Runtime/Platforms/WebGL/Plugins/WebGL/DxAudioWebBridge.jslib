@@ -6,6 +6,7 @@ var DxAudioWebBridgeLibrary = {
         visibilityInstalled: false,
         gestureInstalled: false,
         isHidden: false,
+        isFrozen: false,
         allowsRetry: false,
         lastResumeMilliseconds: 0.0,
         visibilityFadeSeconds: 0.05,
@@ -114,9 +115,7 @@ var DxAudioWebBridgeLibrary = {
                 }
                 var now = ctx.currentTime;
                 var keys = Object.keys(DxAudioWebBridge.streams);
-                for (var graphIndex = 0; graphIndex < keys.length; ++graphIndex) {
-                    DxAudioWebBridge.callGraph(DxAudioWebBridge.streams[keys[graphIndex]], [hidden ? "hold" : "release"]);
-                }
+                DxAudioWebBridge.holdGraphs();
                 if (hidden) {
                     for (var hideIndex = 0; hideIndex < keys.length; ++hideIndex) {
                         DxAudioWebBridge.hideStream(DxAudioWebBridge.streams[keys[hideIndex]], now);
@@ -260,6 +259,9 @@ var DxAudioWebBridgeLibrary = {
             var graph = { state: "loading", node: null, queue: [], sent: 0, received: 0, expected: 0, pass: 0, waited: 0.0, lastCheck: Date.now() };
             graph.report = { frame: 0, time: 0.0, isMoving: false, isActive: false, gaps: 0 };
             stream.graph = graph;
+            if (DxAudioWebBridge.mustWait()) {
+                DxAudioWebBridge.callGraph(stream, ["hold"]);
+            }
             DxAudioWebBridge.loadWorklet(ctx).then(
                 function (module) {
                     if (stream.graph !== graph || graph.state !== "loading") {
@@ -385,6 +387,19 @@ var DxAudioWebBridgeLibrary = {
             if (stream.graph) {
                 DxAudioWebBridge.disconnectGraph(stream.graph);
                 stream.graph = null;
+            }
+        },
+
+        // The audio thread would play on while the game stands still.
+        mustWait: function () {
+            return DxAudioWebBridge.isHidden || DxAudioWebBridge.isFrozen;
+        },
+
+        holdGraphs: function () {
+            var call = [DxAudioWebBridge.mustWait() ? "hold" : "release"];
+            var keys = Object.keys(DxAudioWebBridge.streams);
+            for (var index = 0; index < keys.length; ++index) {
+                DxAudioWebBridge.callGraph(DxAudioWebBridge.streams[keys[index]], call);
             }
         },
 
@@ -623,6 +638,11 @@ var DxAudioWebBridgeLibrary = {
 
     DxAudioWebIsPaused: function () {
         return DxAudioWebBridge.isPaused() ? 1 : 0;
+    },
+
+    DxAudioWebSetFrozen: function (frozen) {
+        DxAudioWebBridge.isFrozen = frozen !== 0;
+        DxAudioWebBridge.holdGraphs();
     },
 
     DxAudioWebSetVolume: function (handle, volume) {

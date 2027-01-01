@@ -525,6 +525,14 @@ def _heard_report(**overrides: dict[str, object]) -> dict[str, object]:
             "firstSoundAfterClickMs": 420.0,
         },
         "visibility": {"ok": True, "mode": "event-emulated", "underrunsDelta": 0},
+        "focus": {
+            "ok": True,
+            "waitingBlocks": 480,
+            "waitingLevel": 0.0,
+            "foundLevel": 0.2,
+            "stepDbfs": -52.5,
+            "underruns": 0,
+        },
     }
     for key, values in overrides.items():
         report[key] = {**report[key], **values}
@@ -542,10 +550,11 @@ class AudioThreadReportTests(unittest.TestCase):
         found = webgl_drive.evaluate_live_only(
             _heard_report(), require_visibility=True, live_seconds=3.0, engine="firefox"
         )
-        assert [finding.severity for finding in found] == ["note", "note", "note"]
+        assert [finding.severity for finding in found] == ["note"] * 4
         assert "page stall 251 ms, a change sounds after 2.7 ms" in found[0].message
         assert "sounds 8.0 ms after the show, loudest step -50.3 dBFS" in found[1].message
-        assert found[2].message == "the first click started the live voice after 420 ms"
+        assert "goes on with it, loudest step -52.5 dBFS, 0 underruns" in found[2].message
+        assert found[3].message == "the first click started the live voice after 420 ms"
 
     def test_each_violation_fails_alone(self) -> None:
         cases: list[tuple[str, dict[str, object], str]] = [
@@ -577,12 +586,25 @@ class AudioThreadReportTests(unittest.TestCase):
             ("output", {"firstSoundAfterClickMs": None}, "click to the sound: -1.00 ms"),
             ("visibility", {"ok": False}, "visibility phase did not report ok:true"),
             ("visibility", {"underrunsDelta": 1}, "transition recorded 1 underrun(s)"),
+            ("focus", {"ok": False}, "went on without the focus"),
+            ("focus", {"waitingBlocks": 0}, "no block while the page had no focus"),
+            ("focus", {"waitingLevel": 0.01}, "the level without the focus: 0.01 RMS"),
+            ("focus", {"waitingLevel": None}, "the level without the focus: -1.00 RMS"),
+            ("focus", {"foundLevel": 0.001}, "silent after the focus came back"),
+            ("focus", {"stepDbfs": -39.9}, "the focus change clicked: -39.9 dBFS"),
+            ("focus", {"stepDbfs": None}, "the focus change clicked: 0.0 dBFS"),
+            ("focus", {"underruns": 1}, "of a focus change: 1.00 underruns"),
+            ("focus", {"underruns": None}, "of a focus change: -1.00 underruns"),
         ]
         for part, change, expected in cases:
             with self.subTest(change=change):
                 failures = self._failures(_heard_report(**{part: change}))
                 assert len(failures) == 1, failures
                 assert expected in failures[0], failures
+
+    def test_a_run_without_the_focus_phase_fails(self) -> None:
+        report = {**_heard_report(), "focus": None}
+        assert self._failures(report) == ["the WebGL smoke player never entered the focus phase"]
 
     def test_limits_themselves_pass(self) -> None:
         edge = _heard_report(
@@ -594,6 +616,7 @@ class AudioThreadReportTests(unittest.TestCase):
                 "visibilityStepDbfs": -40.0,
                 "firstSoundAfterClickMs": 5000.0,
             },
+            focus={"stepDbfs": -40.0},
         )
         assert self._failures(edge) == []
 
@@ -1385,6 +1408,10 @@ else:
         "liveBlocks": 1100, "silentLiveBlocks": 0, "changeMs": 2.7, "liveStepDbfs": -54.1,
         "hiddenBlocks": 900, "hiddenLevel": 0, "resumeMs": 8, "shownLevel": 0.2,
         "visibilityStepDbfs": -50.3,
+    }
+    report["focus"] = {
+        "ok": True, "waitingBlocks": 480, "waitingLevel": 0, "foundLevel": 0.2, "stepDbfs": -52.5,
+        "underruns": 0,
     }
 if control in ("ok", "audio-thread", "no-live", "bridge-click", "bridge-max", "shim-max", "missing-lead"):
     pcm = base64.b64encode(struct.pack("<f", 0.25) * 96_000).decode("ascii")

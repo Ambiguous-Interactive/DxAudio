@@ -561,6 +561,37 @@ def evaluate_heard_visibility(report: Mapping[str, object]) -> list[Finding]:
     return findings
 
 
+def evaluate_lost_focus(report: Mapping[str, object]) -> list[Finding]:
+    """Judge a voice on the audio thread while the player has no focus and so no frames."""
+    findings: list[Finding] = []
+    focus = _as_mapping(report.get("focus"))
+    if focus is None:
+        return [_fail("the WebGL smoke player never entered the focus phase")]
+    if focus.get("ok") is not True:
+        findings.append(_fail("the player went on without the focus"))
+    if _coerce_int(focus.get("waitingBlocks")) == 0:
+        findings.append(_fail("the shim heard no block while the page had no focus"))
+    waiting = _optional_finite_float(focus.get("waitingLevel"))
+    _limit(findings, "the level without the focus", waiting, BRIDGE_MAX_HIDDEN_RMS, "RMS")
+    if _coerce_float(focus.get("foundLevel")) < SILENT_RMS:
+        findings.append(_fail("the live voice was silent after the focus came back"))
+    step = _optional_finite_float(focus.get("stepDbfs"))
+    if step is None or step > BRIDGE_MAX_CLICK_DBFS:
+        findings.append(
+            _fail(f"the focus change clicked: {step if step is not None else 0.0:.1f} dBFS")
+        )
+    gaps = _optional_finite_float(focus.get("underruns"))
+    _limit(findings, "the underruns of a focus change", gaps, 0.0, "underruns")
+    if not findings and step is not None:
+        findings.append(
+            _note(
+                "WebGL lost focus passed: the voice waits without the focus and goes on with it, "
+                f"loudest step {step:.1f} dBFS, 0 underruns"
+            )
+        )
+    return findings
+
+
 def evaluate_first_click(report: Mapping[str, object]) -> list[Finding]:
     """Judge a page that may make no sound before its first click."""
     click = _as_mapping(_child_mapping(report, "live").get("click")) or {}
@@ -867,6 +898,8 @@ def _evaluate_phases(
         )
     elif require_visibility:
         findings.append(_fail("the WebGL smoke player never entered the visibility phase"))
+    if on_audio_thread:
+        findings.extend(evaluate_lost_focus(report))
     return findings
 
 
@@ -877,7 +910,7 @@ def evaluate_live_only(
     findings: list[Finding] = []
     if report.get("done") is not True:
         findings.append(_fail("the smoke player did not reach its done marker"))
-    phases = {key: report.get(key) for key in ("live", "output", "visibility", "contexts")}
+    phases = {key: report.get(key) for key in ("live", "output", "visibility", "focus", "contexts")}
     findings.extend(_evaluate_phases(phases, require_visibility, live_seconds, engine))
     findings.extend(evaluate_first_click(report))
     return findings

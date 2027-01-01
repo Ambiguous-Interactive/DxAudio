@@ -397,6 +397,46 @@ const tests = {
         assert.equal(page.gaps(handle), 0);
     },
 
+    async "waits while the player has no focus, also when the page hides and shows in that time"() {
+        const page = openPage();
+        const { library } = page;
+        const handle = await page.ready();
+        library.DxAudioWebStartGraph(handle);
+        await page.step(100);
+        const changes = [
+            [() => library.DxAudioWebSetFrozen(1), true],
+            [() => page.setHidden(true), true],
+            [() => page.setHidden(false), true],
+            [() => library.DxAudioWebSetFrozen(0), false],
+            [() => page.setHidden(true), true],
+            [() => library.DxAudioWebSetFrozen(1), true],
+            [() => library.DxAudioWebSetFrozen(0), true],
+            [() => page.setHidden(false), false],
+        ];
+        for (const [index, [change, waits]] of changes.entries()) {
+            change();
+            await page.step(40);
+            const from = page.frame(handle);
+            const heard = peak(await page.step(100));
+            assert.equal(heard === 0, waits, `change ${index}: peak ${heard}`);
+            assert.equal(page.frame(handle) === from, waits, `change ${index}`);
+        }
+        assert.equal(page.gaps(handle), 0);
+    },
+
+    async "opens a voice that waits when the player has no focus"() {
+        const page = openPage();
+        const { library } = page;
+        page.create();
+        library.DxAudioWebSetFrozen(1);
+        const handle = await page.ready();
+        library.DxAudioWebStartGraph(handle);
+        await page.step(40);
+        assert.equal(peak(await page.step(40)), 0);
+        library.DxAudioWebSetFrozen(0);
+        assert(peak(await page.step(100)) > 0.49);
+    },
+
     async "counts gaps of the sound and nothing else"() {
         const cases = [
             ["a late call that loses nothing", [3], 0],

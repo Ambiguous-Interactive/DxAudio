@@ -12,6 +12,7 @@
         underruns, lead, parameter-change onset latency on the live clock)
       - tab hide/show metrics during the `live-visibility` phase (stale
         pre-hide audio, hidden pushes, resume latency and the level after it)
+      - the sound of a voice on the audio thread while the page has no focus
 
     The live phases are also heard: `report.output` comes from the samples that
     the bridge sends to the speakers, which a small worklet reads behind its last
@@ -55,6 +56,7 @@
             live: null,
             output: null,
             visibility: null,
+            focus: null,
             done: false,
             errors: [],
         };
@@ -206,7 +208,8 @@
             output.hiddenBlocks = 0;
             output.resumeMs = -1.0;
             output.shownLevel = 0.0;
-            var loudest = { live: 0.0, change: 0.0, visibility: 0.0 };
+            var focus = report.focus;
+            var loudest = { live: 0.0, change: 0.0, visibility: 0.0, focus: 0.0 };
             for (var index = Math.max(first, 0); index < heard.times.length; ++index) {
                 var time = heard.times[index];
                 var level = heard.levels[index];
@@ -237,7 +240,18 @@
                         }
                         output.shownLevel = Math.max(output.shownLevel, level);
                     }
+                } else if (focus && time >= focus.startTime && time < focus.endTime) {
+                    loudest.focus = Math.max(loudest.focus, step);
+                    if (time > focus.lostTime + 0.15 && time < focus.foundTime) {
+                        focus.waitingBlocks += 1;
+                        focus.waitingLevel = Math.max(focus.waitingLevel, level);
+                    } else if (time >= focus.foundTime) {
+                        focus.foundLevel = Math.max(focus.foundLevel, level);
+                    }
                 }
+            }
+            if (focus) {
+                focus.stepDbfs = 20.0 * Math.log10(Math.max(loudest.focus, 1e-6));
             }
             output.liveStepDbfs = 20.0 * Math.log10(Math.max(loudest.live, 1e-6));
             output.changeStepDbfs = 20.0 * Math.log10(Math.max(loudest.change, 1e-6));
@@ -256,6 +270,41 @@
             var start = nowWallMs();
             while (nowWallMs() - start < 250.0) {}
             report.live.stallMs = nowWallMs() - start;
+        }
+
+        // Takes the focus from the page for 1.5 s. Unity listens at the window or at the canvas.
+        function loseFocus() {
+            var now = function () {
+                return heard.context ? heard.context.currentTime : 0.0;
+            };
+            var send = function (name) {
+                [document.querySelector("canvas"), window].forEach(function (target) {
+                    if (target) {
+                        target.dispatchEvent(new FocusEvent(name));
+                    }
+                });
+            };
+            var focus = {
+                ok: false,
+                startTime: now(),
+                lostTime: 1e9,
+                foundTime: 1e9,
+                endTime: 1e9,
+                waitingBlocks: 0,
+                waitingLevel: 0.0,
+                foundLevel: 0.0,
+                stepDbfs: 0.0,
+                underruns: -1,
+            };
+            report.focus = focus;
+            setTimeout(function () {
+                focus.lostTime = now();
+                send("blur");
+                setTimeout(function () {
+                    focus.foundTime = now();
+                    send("focus");
+                }, 1500);
+            }, 100);
         }
 
         function nowWallMs() {
@@ -889,6 +938,12 @@
                         if (typeof parsed.underrunsBefore === "number") {
                             visReady.underrunsBefore = parsed.underrunsBefore;
                         }
+                    } else if (parsed && parsed.event === "focus-ready") {
+                        loseFocus();
+                    } else if (parsed && parsed.event === "live-focus" && report.focus) {
+                        report.focus.ok = parsed.ok === true;
+                        report.focus.underruns = parsed.underruns;
+                        report.focus.endTime = heard.context ? heard.context.currentTime : 0.0;
                     } else if (parsed && parsed.event === "live-visibility") {
                         var visSummary = ensureVisibilityReport();
                         visSummary.ok = parsed.ok === true;

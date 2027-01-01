@@ -86,6 +86,14 @@ namespace WallstopStudios.DxAudio.WebGL
             LiveAudioSinks.Register(TryCreatePlatformSink);
             // The build step puts the files there. The query keeps a browser from using the files of an older build.
             DxAudioWebSetWorkletFolder(Application.streamingAssetsPath + "/DxAudio/", "?build=" + Application.buildGUID);
+            Application.focusChanged += OnFocusChanged;
+        }
+
+        // Without the focus, a player that does not run in the background gets no frames, so its voices must wait too.
+        [Preserve]
+        private static void OnFocusChanged(bool hasFocus)
+        {
+            DxAudioWebSetFrozen(hasFocus || Application.runInBackground ? 0 : 1);
         }
 
         private static bool TryCreatePlatformSink(int sampleRate, int channels, double leadSeconds, out ILiveAudioSink sink)
@@ -117,6 +125,9 @@ namespace WallstopStudios.DxAudio.WebGL
 
         [DllImport("__Internal")]
         private static extern int DxAudioWebIsPaused();
+
+        [DllImport("__Internal")]
+        private static extern void DxAudioWebSetFrozen(int frozen);
 
         [DllImport("__Internal")]
         private static extern int DxAudioWebSetVolume(int handle, float volume);
