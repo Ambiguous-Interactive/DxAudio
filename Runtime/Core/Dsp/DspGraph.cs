@@ -1012,6 +1012,53 @@ namespace WallstopStudios.DxAudio
             return 0 <= index;
         }
 
+        /// <summary>Gives the nodes, the edges and the starts as a definition with no modules, in their order here, so that it renders the same bits.</summary>
+        internal DspModuleDefinition ToFlatDefinition(int inputNode, int outputNode)
+        {
+            int nodeCount = NodeCount;
+            DspModuleNodeDefinition[] nodes = new DspModuleNodeDefinition[nodeCount];
+            for (int node = 0; node < nodeCount; ++node)
+            {
+                DspSource source = _sources[node];
+                DspChain chain = _chains[node];
+                nodes[node] =
+                    source != null ? DspModuleNodeDefinition.ForSource(GetNodePath(node), () => source) : DspModuleNodeDefinition.ForChain(GetNodePath(node), () => chain);
+            }
+
+            int edgeCount = EdgeCount;
+            DspModuleEdgeDefinition[] edges = new DspModuleEdgeDefinition[edgeCount];
+            for (int edge = 0; edge < edgeCount; ++edge)
+            {
+                string from = GetNodePath(_edgeFrom[edge]);
+                string to = GetNodePath(_edgeTo[edge]);
+                edges[edge] =
+                    _edgeKind[edge] == DspPortKind.Control
+                        ? DspModuleEdgeDefinition.ForModulation(
+                            from,
+                            DspParameterAddress.OfEdge(to, _edgeTargetKey[edge], _edgeTargetEffectIndex[edge]),
+                            _edgeAttenuator[edge],
+                            _edgeOffset[edge]
+                        )
+                        : DspModuleEdgeDefinition.ForAudio(from, to);
+            }
+
+            int startCount = _starts.Count;
+            (string, string, float)[] starts = new (string, string, float)[startCount];
+            for (int index = 0; index < startCount; ++index)
+            {
+                (int node, DspEffect effect, string key, float value) = _starts[index];
+                int slot = -1;
+                for (int stage = 0; effect != null && stage < _chains[node].Count; ++stage)
+                {
+                    slot = ReferenceEquals(_chains[node][stage], effect) ? stage : slot;
+                }
+
+                starts[index] = (GetNodePath(node), slot < 0 ? key : new DspParameterAddress(string.Empty, key, slot).KeyText, value);
+            }
+
+            return new DspModuleDefinition("Live", nodes, edges, GetNodePath(inputNode), GetNodePath(outputNode)) { InitialParameters = starts };
+        }
+
         /// <summary>Whether a wire or a knob starts the source at <paramref name="node"/> of a prepared graph, through its trigger or a gate.</summary>
         internal bool IsStarted(int node)
         {

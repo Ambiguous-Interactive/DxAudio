@@ -13,6 +13,12 @@
       - tab hide/show metrics during the `live-visibility` phase (stale
         pre-hide audio, hidden pushes, resume latency and the level after it)
 
+    The live phases are also heard: `report.output` comes from the samples that
+    the bridge sends to the speakers, which a small worklet reads behind its last
+    node. A voice on the audio thread queues no buffers, so only this shows its
+    gaps, its clicks and the delay of a change. The shim then blocks the page for
+    250 ms once, which such a voice must not notice.
+
     Measured limitation: buffer-source and script-processor levels read the
     PCM Unity hands to Web Audio (Unity mixes voices, including per-voice
     volume, inside its WASM audio engine), not samples captured after the graph.
@@ -47,6 +53,7 @@
             synthetic: null,
             drums: {},
             live: null,
+            output: null,
             visibility: null,
             done: false,
             errors: [],
@@ -107,6 +114,10 @@
                 reportedUnderruns: 0,
                 reportedFlushes: 0,
                 reportedChunks: 0,
+                // Null until the player tells where the voice renders.
+                audioThread: null,
+                startMs: -1.0,
+                stallMs: 0.0,
             };
             return report.live;
         }
@@ -135,6 +146,116 @@
                 underrunsDelta: 0,
             };
             return report.visibility;
+        }
+
+        // One entry for each render block: its context time, its RMS level and its largest second difference.
+        var heard = { context: null, times: [], levels: [], steps: [] };
+        var earSource =
+            "registerProcessor('dxaudio-ear', class extends AudioWorkletProcessor {" +
+            " constructor() { super(); this.last = [0, 0, 0, 0]; this.silence = new Float32Array(128); this.start = []; this.pending = []; }" +
+            " process(inputs) { var energy = 0, step = 0, count = 0; for (var c = 0; c < 2; ++c) { var x = inputs[0][c] || this.silence;" +
+            " var a = this.last[2 * c], b = this.last[2 * c + 1]; for (var i = 0; i < x.length; ++i) { var d = Math.abs(x[i] - 2 * b + a);" +
+            " if (d > step) step = d; energy += x[i] * x[i]; a = b; b = x[i]; } count += x.length; this.last[2 * c] = a; this.last[2 * c + 1] = b; }" +
+            " this.pending.push(currentTime, Math.sqrt(energy / count), step);" +
+            " if (this.pending.length >= 96) { this.port.postMessage(this.pending); this.pending = []; } return true; } });";
+
+        function listenTo(context, node, connect) {
+            heard.context = context;
+            report.output = { listened: false, error: "" };
+            context.audioWorklet
+                .addModule(URL.createObjectURL(new Blob([earSource], { type: "text/javascript" })))
+                .then(function () {
+                    var ear = new NativeWorkletNode(context, "dxaudio-ear", { channelCount: 2, channelCountMode: "explicit", numberOfOutputs: 0 });
+                    ear.port.onmessage = function (event) {
+                        var click = ensureLiveReport().click;
+                        if (click && report.output.firstSoundAfterClickMs === undefined && event.data.some((value, index) => index % 3 === 1 && value > 0.01)) {
+                            report.output.firstSoundAfterClickMs = nowWallMs() - click.wallMs;
+                        }
+                        for (var index = 0; index < event.data.length; index += 3) {
+                            heard.times.push(event.data[index]);
+                            heard.levels.push(event.data[index + 1]);
+                            heard.steps.push(event.data[index + 2]);
+                        }
+                    };
+                    connect.call(node, ear);
+                    report.output.listened = true;
+                })
+                .catch(function (error) {
+                    report.output.error = String(error);
+                });
+        }
+
+        function finalizeOutputReport() {
+            var output = report.output;
+            var live = report.live;
+            if (!output || !live || heard.times.length === 0) {
+                return;
+            }
+            var hearing = 0.01;
+            var vis = report.visibility;
+            var changeTime = live.paramChangeTime;
+            var hideTime = vis ? vis.hideContextTime : -1.0;
+            var showTime = vis ? vis.showContextTime : -1.0;
+            var first = heard.levels.findIndex((level) => level > hearing);
+            output.firstSoundTime = first < 0 ? -1.0 : heard.times[first];
+            output.liveBlocks = 0;
+            output.silentLiveBlocks = 0;
+            output.changeMs = -1.0;
+            output.levelBeforeChange = 0.0;
+            output.hiddenLevel = 0.0;
+            output.hiddenBlocks = 0;
+            output.resumeMs = -1.0;
+            output.shownLevel = 0.0;
+            var loudest = { live: 0.0, change: 0.0, visibility: 0.0 };
+            for (var index = Math.max(first, 0); index < heard.times.length; ++index) {
+                var time = heard.times[index];
+                var level = heard.levels[index];
+                var step = heard.steps[index];
+                if (time < output.liveEndTime) {
+                    output.liveBlocks += 1;
+                    output.silentLiveBlocks += level > hearing ? 0 : 1;
+                    if (time < changeTime && level > output.levelBeforeChange) {
+                        output.levelBeforeChange = level;
+                    }
+                    if (output.changeMs < 0.0 && time >= changeTime && level > output.levelBeforeChange * 1.8) {
+                        output.changeMs = Math.max(0.0, time - changeTime) * 1000.0;
+                    }
+                    // The new level starts at once, so that its own step is no click. The first block holds the start of the tone.
+                    var part = time >= changeTime - 0.01 && time < changeTime + 0.1 ? "change" : "live";
+                    if (index > first) {
+                        loudest[part] = Math.max(loudest[part], step);
+                    }
+                } else if (vis && time < output.visibilityEndTime) {
+                    loudest.visibility = Math.max(loudest.visibility, step);
+                    if (hideTime >= 0.0 && time > hideTime + 0.15 && (showTime < 0.0 || time < showTime)) {
+                        output.hiddenBlocks += 1;
+                        output.hiddenLevel = Math.max(output.hiddenLevel, level);
+                    }
+                    if (showTime >= 0.0 && time >= showTime) {
+                        if (output.resumeMs < 0.0 && level > hearing) {
+                            output.resumeMs = (time - showTime) * 1000.0;
+                        }
+                        output.shownLevel = Math.max(output.shownLevel, level);
+                    }
+                }
+            }
+            output.liveStepDbfs = 20.0 * Math.log10(Math.max(loudest.live, 1e-6));
+            output.changeStepDbfs = 20.0 * Math.log10(Math.max(loudest.change, 1e-6));
+            output.visibilityStepDbfs = 20.0 * Math.log10(Math.max(loudest.visibility, 1e-6));
+        }
+
+        // A browser without a rule for the first click runs the sound already.
+        function noteFirstClick() {
+            if (report.phase === "live" && liveContext && !ensureLiveReport().click) {
+                ensureLiveReport().click = { state: liveContext.state, wallMs: nowWallMs() };
+            }
+        }
+
+        // A frame that takes this long must not interrupt a voice on the audio thread.
+        function stallPage() {
+            var start = nowWallMs();
+            while (nowWallMs() - start < 250.0) {}
+            report.live.stallMs = nowWallMs() - start;
         }
 
         function nowWallMs() {
@@ -388,7 +509,21 @@
             live.postChangeRms = postRms;
         }
 
+        var NativeWorkletNode = window.AudioWorkletNode;
+        // The bridge starts the sound with the same event, so note the state before it does.
+        window.addEventListener("pointerdown", noteFirstClick, true);
         var audioNodeProto = window.AudioNode ? AudioNode.prototype : null;
+        if (audioNodeProto && audioNodeProto.connect) {
+            var nativeConnect = audioNodeProto.connect;
+            audioNodeProto.connect = function (target) {
+                var result = nativeConnect.apply(this, arguments);
+                if (report.phase === "live" && !heard.context && target === this.context.destination && this.context.audioWorklet) {
+                    liveContext = this.context;
+                    listenTo(this.context, this, nativeConnect);
+                }
+                return result;
+            };
+        }
         if (audioNodeProto && audioNodeProto.disconnect) {
             var nativeDisconnect = audioNodeProto.disconnect;
             audioNodeProto.disconnect = function () {
@@ -402,10 +537,21 @@
 
         if (window.AudioContext) {
             var NativeAudioContext = window.AudioContext;
+            // Safari makes no sound before the first click, but its test browser does. `holdSound` in the URL brings the rule back.
+            var holdsSound = typeof location !== "undefined" && /[?&]holdSound=1/.test(location.search);
+            if (holdsSound) {
+                window.addEventListener("pointerdown", () => (holdsSound = false), true);
+            }
             window.AudioContext = class extends NativeAudioContext {
                 constructor() {
                     super(...arguments);
                     trackContext("live", this);
+                    if (holdsSound) {
+                        super.suspend();
+                    }
+                }
+                resume() {
+                    return holdsSound ? Promise.reject(new Error("The page had no click.")) : super.resume();
                 }
             };
         }
@@ -689,6 +835,13 @@
                         if (typeof parsed.expectedSeconds === "number") {
                             synthSummary.expectedSeconds = parsed.expectedSeconds;
                         }
+                    } else if (parsed && parsed.event === "live-start") {
+                        var liveStart = ensureLiveReport();
+                        liveStart.audioThread = parsed.audioThread === true;
+                        liveStart.startMs = typeof parsed.startMs === "number" ? parsed.startMs : -1.0;
+                        if (liveStart.audioThread) {
+                            setTimeout(stallPage, 2400);
+                        }
                     } else if (parsed && parsed.event === "live-param-change") {
                         var liveTarget = ensureLiveReport();
                         if (liveContext && liveTarget.paramChangeTime < 0.0) {
@@ -697,6 +850,12 @@
                     } else if (parsed && parsed.event === "live") {
                         var liveSummary = ensureLiveReport();
                         liveSummary.ok = parsed.ok === true;
+                        if (typeof parsed.audioThread === "boolean") {
+                            liveSummary.audioThread = parsed.audioThread;
+                        }
+                        if (report.output && heard.context) {
+                            report.output.liveEndTime = heard.context.currentTime;
+                        }
                         if (typeof parsed.option === "string") {
                             liveSummary.option = parsed.option;
                         }
@@ -733,6 +892,9 @@
                     } else if (parsed && parsed.event === "live-visibility") {
                         var visSummary = ensureVisibilityReport();
                         visSummary.ok = parsed.ok === true;
+                        if (report.output && heard.context) {
+                            report.output.visibilityEndTime = heard.context.currentTime;
+                        }
                         if (typeof parsed.underrunsAfter === "number") {
                             visSummary.underrunsAfter = parsed.underrunsAfter;
                         }
@@ -749,6 +911,7 @@
                     if (text.indexOf('"event":"done"') >= 0) {
                         finalizeLiveReport();
                         finalizeVisibilityReport();
+                        finalizeOutputReport();
                         report.done = true;
                     }
                     note({ kind: "marker", text: text.slice(0, 400) });

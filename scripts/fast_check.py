@@ -253,6 +253,12 @@ def build_steps(plan: FastCheckPlan) -> Tuple[Tuple[CheckStep, ...], Tuple[Check
             )
         )
 
+    if plan.packaging:
+        # A change to a file that the module is built from needs a new module (#538).
+        quick.append(
+            CheckStep("harness.web-worklet", "web worklet module", (*_PYTHON_LAUNCHER, "scripts/web_worklet.py"), after_csharp)
+        )
+
     if plan.markdown:
         quick.append(
             CheckStep("markdown.format", "Prettier format", ("npx", "--no-install", "prettier", "--write", *plan.markdown))

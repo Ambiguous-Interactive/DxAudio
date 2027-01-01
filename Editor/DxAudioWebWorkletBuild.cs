@@ -1,0 +1,58 @@
+namespace WallstopStudios.DxAudio.Editor
+{
+    using System.IO;
+    using System.IO.Compression;
+    using UnityEditor;
+    using UnityEditor.Build;
+    using UnityEditor.Compilation;
+
+    /// <summary>
+    /// Adds the files with which a WebGL player renders a <see cref="DspLiveVoice"/> on the browser's audio thread. They go to
+    /// <c>StreamingAssets/DxAudio</c> of the build and never into the project. A player without them renders on the main thread.
+    /// </summary>
+    internal sealed class DxAudioWebWorkletBuild : BuildPlayerProcessor
+    {
+        private const string WebAssemblyName = "WallstopStudios.DxAudio.WebGL";
+        private const string ModuleName = "dxaudio-worklet.wasm";
+        private const string ScriptName = "dxaudio-worklet.js";
+        private const string OutputFolder = "Library/DxAudioWorklet";
+
+        /// <summary>Writes the script and the packed module to <paramref name="folder"/> and returns its full path.</summary>
+        internal static string WriteFiles(string folder)
+        {
+            string output = Path.GetFullPath(folder);
+            string source = FindSourceFolder();
+            _ = Directory.CreateDirectory(output);
+            File.Copy(Path.Combine(source, ScriptName), Path.Combine(output, ScriptName), overwrite: true);
+
+            // Few servers pack a .wasm file from this folder, and it is three times as large.
+            using FileStream module = File.OpenRead(Path.Combine(source, ModuleName));
+            using FileStream packed = File.Create(Path.Combine(output, ModuleName + ".gz"));
+            using GZipStream gzip = new(packed, CompressionLevel.Optimal);
+            module.CopyTo(gzip);
+            return output;
+        }
+
+        // The package can be in Packages or in Assets. Unity does not import a folder that ends with a tilde.
+        private static string FindSourceFolder()
+        {
+            string definition = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(WebAssemblyName);
+            string folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(definition)) ?? string.Empty, "Worklet~");
+            if (!File.Exists(Path.Combine(folder, ModuleName)))
+            {
+                throw new BuildFailedException($"DxAudio needs \"{folder}\" for a WebGL build, and it has no \"{ModuleName}\". Install the package again.");
+            }
+
+            return folder;
+        }
+
+        /// <inheritdoc />
+        public override void PrepareForBuild(BuildPlayerContext buildPlayerContext)
+        {
+            if (buildPlayerContext.BuildPlayerOptions.target == BuildTarget.WebGL)
+            {
+                buildPlayerContext.AddAdditionalPathToStreamingAssets(WriteFiles(OutputFolder), "DxAudio");
+            }
+        }
+    }
+}

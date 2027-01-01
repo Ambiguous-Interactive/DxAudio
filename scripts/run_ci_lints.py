@@ -17,6 +17,7 @@ COMMANDS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ('lint_enum_defaults.py', ('--verbose',)),
     ('lint_atomic_state.py', ('--verbose',)),
     ('lint_allocation_counters.py', ('--verbose',)),
+    ('web_worklet.py', ('--verbose',)),
     ('lint_release_secrets.py', ('--verbose',)),
     ('lint_line_endings.py', ('--verbose',)),
     ('lint_meta_companions.py', ()),

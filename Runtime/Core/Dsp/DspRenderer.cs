@@ -665,6 +665,22 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
+        /// <summary>Goes on to <paramref name="frame"/> with no audio and applies the events before it, for a graph that plays elsewhere.</summary>
+        internal void FollowTo(long frame)
+        {
+            long end = Math.Min(frame, TotalFrames);
+            if (!IsPrepared || IsBusy || end <= _graphCursorFrame || !CanResumePlayback())
+            {
+                return;
+            }
+
+            using ParameterScope parameters = new(this);
+            ApplyEventsUntil(end - 1L);
+            _bufferedCount = 0;
+            _graphCursorFrame = end;
+            RenderedFrames = end;
+        }
+
         internal DspGraph.ControlScope EnterControls()
         {
             return DspGraph.ControlScope.Enter(_graph);
@@ -1201,29 +1217,34 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private int RenderBlock(int maxFrames, float[] source, int offset)
+        private void ApplyEventsUntil(long frame)
         {
-            long start = _graphCursorFrame;
-            if (_eventIndex < _eventCount && _events[_eventIndex].Frame <= start && !StopPending)
+            if (_eventCount <= _eventIndex || frame < _events[_eventIndex].Frame || StopPending)
             {
-                // A setter may schedule the next frame but cannot keep adding work to this one.
-                _reservedUntil = start + 1;
-                using DspGraph.CallScope scope = new(_graph);
-                using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
-                do
-                {
-                    ScheduledEvent item = _events[_eventIndex++];
-                    _ = TryApplyResolved(item.NodeIndex, item.EffectIndex, item.ParameterKey, item.Value, item.CheckAtWrite, item.TargetIndex);
-                } while (_eventIndex < _eventCount && _events[_eventIndex].Frame <= start && !StopPending);
+                return;
             }
 
+            // A setter may schedule the next frame but cannot keep adding work to this one.
+            _reservedUntil = frame + 1;
+            using DspGraph.CallScope scope = new(_graph);
+            using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
+            do
+            {
+                ScheduledEvent item = _events[_eventIndex++];
+                _ = TryApplyResolved(item.NodeIndex, item.EffectIndex, item.ParameterKey, item.Value, item.CheckAtWrite, item.TargetIndex);
+            } while (_eventIndex < _eventCount && _events[_eventIndex].Frame <= frame && !StopPending);
+        }
+
+        private int RenderBlock(int maxFrames, float[] source, int offset)
+        {
+            ApplyEventsUntil(_graphCursorFrame);
             int frames = ComputeNextStepFrames(maxFrames);
             if (frames <= 0)
             {
                 return 0;
             }
 
-            _reservedUntil = start + frames;
+            _reservedUntil = _graphCursorFrame + frames;
             int samples = frames * Channels;
             if (source == null)
             {
