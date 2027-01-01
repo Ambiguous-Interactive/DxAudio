@@ -28,7 +28,13 @@ namespace WallstopStudios.DxAudio
         /// <summary>Longest wall time of a <see cref="Pump"/> since the start, in milliseconds.</summary>
         public double PeakPumpMilliseconds { get; private set; }
 
-        private readonly Dictionary<DspParameterAddress, int> _parameters = new();
+        private readonly Dictionary<DspParameterAddress, LinkedParameter> _parameters = new();
+
+        // The parameters in the slot order of the voice's channel.
+        private readonly List<LinkedParameter> _slots = new();
+
+        // The frames of the scheduled changes that can begin a source, in order. The copy keeps its schedule for a restart, so these stay too.
+        private readonly List<long> _startFrames = new();
         private ILiveGraphSink _sink;
         private IPausableLiveAudioSink _pausable;
 
@@ -64,6 +70,8 @@ namespace WallstopStudios.DxAudio
             _pausable = null;
             _copies = null;
             _parameters.Clear();
+            _slots.Clear();
+            _startFrames.Clear();
             Rewind();
         }
 
@@ -79,10 +87,10 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Starts the graph now, or with the first <see cref="Pump"/> that finds the platform ready.</summary>
-        public void Start()
+        public void Start(DspLiveGraphProducer copy)
         {
             _startPending = IsOpen && !_started;
-            StartWhenReady();
+            StartWhenReady(copy);
         }
 
         /// <summary>The first graph frame that a new change can still reach.</summary>
@@ -102,26 +110,42 @@ namespace WallstopStudios.DxAudio
             long startTimestamp = Stopwatch.GetTimestamp();
             Follow(copy);
             int boundCount = channel.BoundCount;
+
+            // A change of a whole rack and one of a single effect in it apply in slot order, so all three channels need the same slots.
+            for (int slot = _copies.BoundCount; slot < boundCount; ++slot)
+            {
+                LinkedParameter bound = FindSlot(copy, channel, slot);
+                _sink.BindParameter(NumberOf(bound));
+                _ = _copies.TryBind(bound.Address, out _);
+            }
+
+            bool begins = false;
             for (int slot = 0; slot < boundCount; ++slot)
             {
-                if (!channel.TryTake(slot, out float? edge, out float value) || !channel.TryGetBoundSlot(slot, out DspParameterAddress address))
+                if (!channel.TryTake(slot, out float? edge, out float value))
                 {
                     continue;
                 }
 
-                int parameter = FindParameter(address);
+                LinkedParameter parameter = _slots[slot];
                 if (edge.HasValue)
                 {
-                    _sink.PostParameter(parameter, edge.Value);
-                    _ = _copies.TryWrite(address, edge.Value);
+                    _sink.PostParameter(parameter.Number, edge.Value);
+                    _ = _copies.TryWriteBound(slot, edge.Value);
                 }
 
-                _sink.PostParameter(parameter, value);
-                _ = _copies.TryWrite(address, value);
+                _sink.PostParameter(parameter.Number, value);
+                _ = _copies.TryWriteBound(slot, value);
+                begins = begins || parameter.Begins(edge, value);
             }
 
             _ = copy.DrainParameters(_copies);
-            StartWhenReady();
+            if (begins && _started)
+            {
+                _sink.ExpectStart(0L);
+            }
+
+            StartWhenReady(copy);
             LastPumpMilliseconds = (Stopwatch.GetTimestamp() - startTimestamp) * 1000d / Stopwatch.Frequency;
             PeakPumpMilliseconds = Math.Max(PeakPumpMilliseconds, LastPumpMilliseconds);
         }
@@ -138,20 +162,27 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            _sink.ScheduleParameter(FindParameter(address), frame, value);
+            LinkedParameter parameter = FindParameter(copy, address);
+            _sink.ScheduleParameter(NumberOf(parameter), frame, value);
+            if (parameter.Begins(value))
+            {
+                _startFrames.Insert(CountStartsBefore(frame), frame);
+            }
+
             return true;
         }
 
         /// <summary>Sends a value that the main thread put back on its copy after a device change.</summary>
-        public void Restore(in DspParameterAddress address, float value)
+        public void Restore(DspLiveGraphProducer copy, in DspParameterAddress address, float value)
         {
-            _sink?.RestoreParameter(FindParameter(address), value);
+            _sink?.RestoreParameter(NumberOf(FindParameter(copy, address)), value);
         }
 
-        /// <summary>Whether the platform's graph has an active source, or waits for a start or for a change that can begin one.</summary>
+        /// <summary>Whether a source is active, or the voice waits for its start or for a change that begins a source.</summary>
         public bool HasActiveSources(DspLiveGraphProducer copy, DspLiveParameterChannel channel)
         {
-            return _startPending || (IsOpen && 0 < channel.PendingCount) || (IsReady ? _sink.HasActiveSources : copy.HasActiveSources);
+            // The copy does not render, so its sources never end. Until the start that is right, because none of them plays.
+            return _startPending || HasWaitingStart(copy, channel) || (_started && IsReady ? _sink.HasActiveSources : copy.HasActiveSources);
         }
 
         // A change that waits in the channel is replaced by the next one. A message to a paused audio thread would only pile up.
@@ -160,7 +191,7 @@ namespace WallstopStudios.DxAudio
             return IsReady && !(_pausable != null && _pausable.IsPaused);
         }
 
-        private void StartWhenReady()
+        private void StartWhenReady(DspLiveGraphProducer copy)
         {
             if (_startPending && CanSend())
             {
@@ -168,7 +199,23 @@ namespace WallstopStudios.DxAudio
                 _started = true;
                 HasPlayed = true;
                 _sink.StartGraph();
+                Follow(copy);
             }
+        }
+
+        // A level that changes in each frame always waits here, so only a change that begins a source counts.
+        private bool HasWaitingStart(DspLiveGraphProducer copy, DspLiveParameterChannel channel)
+        {
+            int boundCount = IsOpen ? channel.BoundCount : 0;
+            for (int slot = 0; slot < boundCount; ++slot)
+            {
+                if (channel.TryPeek(slot, out float? edge, out float value) && FindSlot(copy, channel, slot).Begins(edge, value))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Runs <paramref name="copy"/> to one lead ahead of the sound, where a scheduled change still arrives in time.</summary>
@@ -178,21 +225,108 @@ namespace WallstopStudios.DxAudio
         /// </remarks>
         private void Follow(DspLiveGraphProducer copy)
         {
-            if (_started)
+            if (!_started)
             {
-                copy.Renderer.FollowTo(NextSchedulableFrame(copy));
+                return;
+            }
+
+            long from = copy.NextSchedulableFrame;
+            copy.Renderer.FollowTo(NextSchedulableFrame(copy));
+            int passed = CountStartsBefore(copy.NextSchedulableFrame);
+            if (0 < passed && from <= _startFrames[passed - 1])
+            {
+                _sink.ExpectStart(_startFrames[passed - 1]);
             }
         }
 
-        private int FindParameter(in DspParameterAddress address)
+        private int CountStartsBefore(long frame)
         {
-            if (!_parameters.TryGetValue(address, out int parameter))
+            int low = 0;
+            int high = _startFrames.Count;
+            while (low < high)
             {
-                parameter = _sink.AddParameter(address);
+                int middle = low + ((high - low) / 2);
+                if (_startFrames[middle] < frame)
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+
+            return low;
+        }
+
+        private LinkedParameter FindSlot(DspLiveGraphProducer copy, DspLiveParameterChannel channel, int slot)
+        {
+            int next = _slots.Count;
+            while (next <= slot && channel.TryGetBoundSlot(next, out DspParameterAddress address))
+            {
+                _slots.Add(FindParameter(copy, address));
+                ++next;
+            }
+
+            return _slots[slot];
+        }
+
+        private LinkedParameter FindParameter(DspLiveGraphProducer copy, in DspParameterAddress address)
+        {
+            if (!_parameters.TryGetValue(address, out LinkedParameter parameter))
+            {
+                parameter = new LinkedParameter(copy.Renderer.Graph, address);
                 _parameters.Add(address, parameter);
             }
 
             return parameter;
+        }
+
+        private int NumberOf(LinkedParameter parameter)
+        {
+            if (parameter.Number < 0)
+            {
+                parameter.Number = _sink.AddParameter(parameter.Address);
+            }
+
+            return parameter.Number;
+        }
+
+        private sealed class LinkedParameter
+        {
+            public DspParameterAddress Address { get; }
+
+            /// <summary>The platform's number of the parameter, or -1 before it has one.</summary>
+            public int Number { get; set; } = -1;
+
+            private readonly bool _isTrigger;
+            private readonly bool _isGate;
+
+            public LinkedParameter(DspGraph graph, in DspParameterAddress address)
+            {
+                Address = address;
+                if (
+                    graph.TryFindNode(address.Node, out int node)
+                    && graph.TryGetSource(node, out DspSource source)
+                    && source.TryGetParameterDescriptor(address.Key, out DspParameterDescriptor descriptor)
+                )
+                {
+                    _isGate = descriptor.IsGate;
+                    _isTrigger = descriptor.IsWriteOnly && !descriptor.IsGate;
+                }
+            }
+
+            /// <summary>Whether a live change begins a source, with the value that it replaced on the other side of 0.5.</summary>
+            public bool Begins(float? edge, float value)
+            {
+                return Begins(value) || (edge.HasValue && Begins(edge.Value));
+            }
+
+            /// <summary>Whether a value begins a source: a trigger above 0, or an open gate. No level does, and an open gate keeps its source active.</summary>
+            public bool Begins(float value)
+            {
+                return _isGate ? 0.5f <= value : _isTrigger && 0f < value;
+            }
         }
     }
 }

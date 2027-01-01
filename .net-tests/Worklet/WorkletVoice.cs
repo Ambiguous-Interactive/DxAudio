@@ -6,8 +6,8 @@ namespace WallstopStudios.DxAudio.Worklet
     /// <summary>One live graph on the audio thread. It runs the same producer and parameter channel as a voice on the main thread.</summary>
     internal sealed class WorkletVoice
     {
-        /// <summary>Whether a source of the graph is active.</summary>
-        public bool HasActiveSources => _producer.HasActiveSources;
+        /// <summary>Whether a source of the graph is active, or the frame of an expected start has not played.</summary>
+        public bool HasActiveSources => Frame <= _startFrame || _producer.HasActiveSources;
 
         /// <summary>The next graph frame that <see cref="Render"/> gives.</summary>
         public long Frame => _producer.RenderedFrames;
@@ -23,6 +23,8 @@ namespace WallstopStudios.DxAudio.Worklet
 
         // The renderer keeps its schedule for a restart and takes a limited number of changes, so this list has the same limit.
         private readonly List<(int Parameter, long Frame)> _schedule = new();
+
+        private long _startFrame = -1L;
 
         private WorkletVoice(float[] block, int parameterCapacity)
         {
@@ -73,6 +75,18 @@ namespace WallstopStudios.DxAudio.Worklet
             return _parameters.Count - 1;
         }
 
+        /// <summary>Gives the parameter the next place in the order in which <see cref="Drain"/> applies the changes.</summary>
+        public void Bind(int parameter)
+        {
+            _ = _channel.TryBind(_parameters[parameter], out _);
+        }
+
+        /// <summary>Counts as active until <paramref name="frame"/>, or the next one when it has passed, has played.</summary>
+        public void ExpectStart(long frame)
+        {
+            _startFrame = Math.Min(Math.Max(frame, Frame), _producer.Renderer.TotalFrames - 1L);
+        }
+
         public void Post(int parameter, float value)
         {
             _ = _channel.TryWrite(_parameters[parameter], value);
@@ -107,6 +121,7 @@ namespace WallstopStudios.DxAudio.Worklet
         /// <summary>Goes back to the first frame and the first levels. The schedule stays, as on the main thread.</summary>
         public void Reset()
         {
+            _startFrame = -1L;
             _channel.ClearPending();
             _producer.Reset();
         }

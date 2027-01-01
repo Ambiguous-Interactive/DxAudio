@@ -149,7 +149,6 @@
             this.isClosed = false;
             this.isPlaying = false;
             this.isHeld = false;
-            this.isStarting = false;
             this.level = 1.0;
             this.pass = 0;
             this.received = 0;
@@ -160,8 +159,12 @@
             this.port.onmessage = this.receive.bind(this);
             try {
                 startModule(settings.module);
-                this.open(settings);
-                this.report("ready");
+                if (this.open(settings)) {
+                    this.report("ready");
+                } else {
+                    this.isClosed = true;
+                    this.port.postMessage({ state: "refused", message: readError() });
+                }
             } catch (error) {
                 this.fail(error);
             }
@@ -183,9 +186,10 @@
                 );
             });
             if (this.handle < 0) {
-                throw new Error(readError());
+                return false;
             }
             this.block = wasm.dx_block(this.handle);
+            return true;
         }
 
         fail(error) {
@@ -206,8 +210,7 @@
         }
 
         report(state) {
-            // A graph can start its own notes, and it does so with the first block.
-            this.wasActive = this.isStarting || wasm.dx_active(this.handle) !== 0;
+            this.wasActive = wasm.dx_active(this.handle) !== 0;
             this.port.postMessage({
                 state: state || "position",
                 pass: this.pass,
@@ -259,6 +262,12 @@
                 case "parameter":
                     withBytes([call[1], call[2]], (pointers) => wasm.dx_parameter(this.handle, pointers[0], call[1].length, pointers[1], call[2].length));
                     break;
+                case "bind":
+                    wasm.dx_bind(this.handle, call[1]);
+                    break;
+                case "expect":
+                    wasm.dx_expect(this.handle, call[1]);
+                    break;
                 case "restore":
                     wasm.dx_restore(this.handle, call[1], call[2]);
                     break;
@@ -266,15 +275,15 @@
                     wasm.dx_schedule(this.handle, call[1], call[2], call[3]);
                     break;
                 case "start":
+                    // A graph can start its own notes, and it does so with the first block.
+                    wasm.dx_expect(this.handle, 0);
                     this.isPlaying = true;
-                    this.isStarting = true;
                     this.level = 1.0;
                     this.resetClock();
                     break;
                 case "stop":
                     wasm.dx_reset(this.handle);
                     this.isPlaying = false;
-                    this.isStarting = false;
                     this.pass = call[1];
                     this.gaps = 0;
                     break;
@@ -349,7 +358,6 @@
 
         render(output) {
             this.watchClock();
-            this.isStarting = false;
             var length = output[0].length;
             for (var start = 0; start < length; start += this.blockFrames) {
                 var frames = Math.min(this.blockFrames, length - start);

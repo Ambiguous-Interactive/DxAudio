@@ -97,6 +97,37 @@ namespace WallstopStudios.DxAudio
 
         internal IReadOnlyList<SfxRenderKnob> InitialParameters => _initialParameters;
 
+        /// <summary>Whether each node comes from an asset class of this package. Only for an asset that gave a graph, so that no module contains itself.</summary>
+        /// <remarks>A game's own class can keep the node that it gives and change it later. A graph on another thread does not hear that.</remarks>
+        internal bool HasOnlyPackageNodes
+        {
+            get
+            {
+                foreach (DspGraphNode node in _nodes)
+                {
+                    if (!IsFromPackage(node.Source) || (node.Module != null && !node.Module.HasOnlyPackageNodes))
+                    {
+                        return false;
+                    }
+
+                    if (node.Chain == null)
+                    {
+                        continue;
+                    }
+
+                    foreach (DspEffectAsset effect in node.Chain.Effects)
+                    {
+                        if (!IsFromPackage(effect))
+                        {
+                            return false;
+                        }
+                    }
+                }
+
+                return true;
+            }
+        }
+
         [SerializeField]
         [Tooltip("The nodes the signal can pass through. Each one runs a chain, generates from a source, references a module, or passes its input on as a junction.")]
         private List<DspGraphNode> _nodes = new();
@@ -139,6 +170,11 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Adds a finding when the graph cannot be prepared at a reference output layout.</summary>
+        private static bool IsFromPackage(ScriptableObject asset)
+        {
+            return asset == null || asset.GetType().Assembly == typeof(DspGraphAsset).Assembly;
+        }
+
         private static DspGraph PrepareForFindings(Action<int, int, string> report, DspGraph graph, int input, int output)
         {
             if (!graph.TryPrepare(ReferenceSampleRate, ReferenceBlockFrames, ReferenceChannels, input, output))

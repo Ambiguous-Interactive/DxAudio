@@ -301,6 +301,23 @@ namespace WallstopStudios.DxAudio
             return true;
         }
 
+        /// <summary>Reads what <see cref="TryTake"/> would take, and leaves it there.</summary>
+        internal bool TryPeek(int slot, out float? edge, out float value)
+        {
+            int bits = Volatile.Read(ref _pending[slot]);
+            if (!HasValue(bits))
+            {
+                edge = null;
+                value = 0f;
+                return false;
+            }
+
+            int other = Volatile.Read(ref _edges[slot]);
+            edge = HasValue(other) ? BitConverter.Int32BitsToSingle(other) : null;
+            value = BitConverter.Int32BitsToSingle(bits);
+            return true;
+        }
+
         internal Span<uint> RefusedLevels(int slot)
         {
             return new Span<uint>(_refused, slot * WordsPerSlot, WordsPerSlot);

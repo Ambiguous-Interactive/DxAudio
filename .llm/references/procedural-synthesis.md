@@ -78,7 +78,7 @@ latency.
 NativeAOT-LLVM compiles to one WebAssembly module (`.net-tests/Worklet`, `scripts/web_worklet.py`). Messages carry the graph
 document and each change. `LiveGraphLink` keeps a silent copy on the main thread for reads and for a fall-back to Stage 1.
 
-**Reason:** one source gives the same samples. `scripts/unity/webgl_worklet_parity.cjs` compares 63 random graphs with .NET bit
+**Reason:** one source gives the same samples. `scripts/unity/webgl_worklet_parity.cjs` compares 60 random graphs and 3 factory vibes with .NET bit
 by bit. A second DSP in C or Rust would need its own parity tests for each kernel. Burst has no output for a worklet.
 
 **Rules:**

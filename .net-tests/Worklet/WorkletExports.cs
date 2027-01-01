@@ -103,6 +103,18 @@ namespace WallstopStudios.DxAudio.Worklet
             return Voices[handle].AddParameter(new(Marshal.PtrToStringUTF8(node, nodeBytes), Marshal.PtrToStringUTF8(key, keyBytes)));
         }
 
+        [UnmanagedCallersOnly(EntryPoint = "dx_bind")]
+        public static void Bind(int handle, int parameter)
+        {
+            Voices[handle].Bind(parameter);
+        }
+
+        [UnmanagedCallersOnly(EntryPoint = "dx_expect")]
+        public static void ExpectStart(int handle, double frame)
+        {
+            Voices[handle].ExpectStart((long)frame);
+        }
+
         [UnmanagedCallersOnly(EntryPoint = "dx_post")]
         public static void Post(int handle, int parameter, float value)
         {

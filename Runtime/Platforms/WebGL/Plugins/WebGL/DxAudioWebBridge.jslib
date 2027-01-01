@@ -257,8 +257,8 @@ var DxAudioWebBridgeLibrary = {
         },
 
         openGraph: function (stream, ctx, settings) {
-            var graph = { state: "loading", node: null, queue: [], sent: 0, received: 0, pass: 0, waited: 0.0, lastCheck: Date.now() };
-            graph.report = { frame: 0, time: 0.0, isMoving: false, isActive: true, gaps: 0 };
+            var graph = { state: "loading", node: null, queue: [], sent: 0, received: 0, expected: 0, pass: 0, waited: 0.0, lastCheck: Date.now() };
+            graph.report = { frame: 0, time: 0.0, isMoving: false, isActive: false, gaps: 0 };
             stream.graph = graph;
             DxAudioWebBridge.loadWorklet(ctx).then(
                 function (module) {
@@ -295,6 +295,12 @@ var DxAudioWebBridgeLibrary = {
                 DxAudioWebBridge.failGraphs(report.message);
                 return;
             }
+            if (report.state === "refused") {
+                // The module goes on, so the other voices stay where they are.
+                console.warn("DxAudio renders a live voice on the main thread. " + report.message);
+                DxAudioWebBridge.failGraph(graph);
+                return;
+            }
             if (report.state === "ready" && graph.state === "loading") {
                 graph.state = "ready";
                 DxAudioWebBridge.sendCalls(graph);
@@ -317,10 +323,14 @@ var DxAudioWebBridgeLibrary = {
             for (var index = 0; index < keys.length; ++index) {
                 var graph = DxAudioWebBridge.streams[keys[index]].graph;
                 if (graph) {
-                    graph.state = "failed";
-                    DxAudioWebBridge.disconnectGraph(graph);
+                    DxAudioWebBridge.failGraph(graph);
                 }
             }
+        },
+
+        failGraph: function (graph) {
+            graph.state = "failed";
+            DxAudioWebBridge.disconnectGraph(graph);
         },
 
         disconnectGraph: function (graph) {
@@ -346,6 +356,14 @@ var DxAudioWebBridgeLibrary = {
             }
         },
 
+        // The next message can begin a source, so the graph counts as active until the audio thread has answered it.
+        expectStart: function (stream, call) {
+            if (stream && stream.graph) {
+                stream.graph.expected = stream.graph.sent + 1;
+                DxAudioWebBridge.callGraph(stream, call);
+            }
+        },
+
         sendCalls: function (graph) {
             if (graph.node && graph.queue.length > 0) {
                 graph.node.port.postMessage({ number: ++graph.sent, calls: graph.queue });
@@ -357,7 +375,8 @@ var DxAudioWebBridgeLibrary = {
             if (stream.graph) {
                 ++stream.graph.pass;
                 stream.underruns += stream.graph.report.gaps;
-                stream.graph.report = { frame: 0, time: 0.0, isMoving: false, isActive: true, gaps: 0 };
+                stream.graph.expected = 0;
+                stream.graph.report = { frame: 0, time: 0.0, isMoving: false, isActive: false, gaps: 0 };
                 DxAudioWebBridge.callGraph(stream, ["stop", stream.graph.pass]);
             }
         },
@@ -716,14 +735,20 @@ var DxAudioWebBridgeLibrary = {
         return report.frame + Math.max(0.0, played);
     },
 
-    // A change that is still on its way can start a source, so the graph counts as active until the answer comes.
     DxAudioWebIsGraphActive: function (handle) {
         var stream = DxAudioWebBridge.streams[handle];
         if (!stream || !stream.graph) {
             return 0;
         }
-        var graph = stream.graph;
-        return graph.report.isActive || graph.received !== graph.sent || graph.queue.length > 0 ? 1 : 0;
+        return stream.graph.report.isActive || stream.graph.received < stream.graph.expected ? 1 : 0;
+    },
+
+    DxAudioWebBindGraph: function (handle, parameter) {
+        DxAudioWebBridge.callGraph(DxAudioWebBridge.streams[handle], ["bind", parameter]);
+    },
+
+    DxAudioWebExpectGraphStart: function (handle, frame) {
+        DxAudioWebBridge.expectStart(DxAudioWebBridge.streams[handle], ["expect", frame]);
     },
 
     DxAudioWebPostGraph: function (handle, parameter, value) {
@@ -742,7 +767,7 @@ var DxAudioWebBridgeLibrary = {
         var stream = DxAudioWebBridge.streams[handle];
         if (stream) {
             DxAudioWebBridge.settleLevels(stream, DxAudioWebBridge.context.currentTime);
-            DxAudioWebBridge.callGraph(stream, ["start"]);
+            DxAudioWebBridge.expectStart(stream, ["start"]);
         }
     },
 

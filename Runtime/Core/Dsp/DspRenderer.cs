@@ -98,6 +98,8 @@ namespace WallstopStudios.DxAudio
         internal bool TrackLiveParameters { get; set; }
         internal bool StopPending { get; set; }
         internal bool NeedsReset { get; private set; }
+        internal DspGraph Graph => _graph;
+
         internal bool IsBusy => _resolvingParameter || 0 < _parameterDepth || _graph?.IsBusy == true;
 
         private bool _resolvingParameter;

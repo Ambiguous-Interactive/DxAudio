@@ -92,6 +92,17 @@ namespace WallstopStudios.DxAudio.Tests
             );
         }
 
+        private static DspModuleDefinition CreatePulse()
+        {
+            return new DspModuleDefinition(
+                "Pulse",
+                new[] { DspModuleNodeDefinition.ForSource("env", () => new DspEnvelope()), DspModuleNodeDefinition.ForJunction("out") },
+                new[] { DspModuleEdgeDefinition.ForAudio("env", "out") },
+                string.Empty,
+                "out"
+            );
+        }
+
         private static List<(string Path, int Effect, string Key, float Value, bool IsGate)> Capture(DspLiveGraphProducer producer)
         {
             Assert.That(producer.Renderer.TryCaptureParameterChanges(out List<(string path, int effect, string key, float value, bool isGate)> changes), Is.True);
@@ -132,7 +143,7 @@ namespace WallstopStudios.DxAudio.Tests
                     else if (!isPlaying && random.Next(3) == 0)
                     {
                         isPlaying = true;
-                        link.Start();
+                        link.Start(copy);
                     }
 
                     int writes = parameters.Count == 0 ? 0 : random.Next(5) - 1;
@@ -196,7 +207,7 @@ namespace WallstopStudios.DxAudio.Tests
                 HostedSink sink = new() { GraphState = LiveGraphState.Ready };
                 LiveGraphLink link = new();
                 Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
-                link.Start();
+                link.Start(copy);
                 List<(DspParameterAddress Address, DspParameterDescriptor Descriptor)> parameters = FindParameters(graph);
 
                 // A graph cannot tell a new knob value from the same value of a wire, and no wire runs on the copy.
@@ -260,7 +271,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(link.IsOpen, Is.True);
             Assert.That(link.IsReady, Is.False);
 
-            link.Start();
+            link.Start(copy);
             Assert.That(channel.TryWrite(new("osc", "gain"), 0.5f), Is.True);
             Assert.That(channel.TryWrite(new("env", "gate"), 1f), Is.True);
             link.Pump(copy, channel);
@@ -275,13 +286,13 @@ namespace WallstopStudios.DxAudio.Tests
 
             sink.IsPaused = false;
             link.Pump(copy, channel);
-            Assert.That(sink.Calls, Is.EqualTo(new[] { "add osc gain", "post 0 0.75", "add env gate", "post 1 1", "start" }));
+            Assert.That(sink.Calls, Is.EqualTo(new[] { "add osc gain", "bind 0", "add env gate", "bind 1", "post 0 0.75", "post 1 1", "start" }));
             Assert.That(link.HasPlayed, Is.True);
 
             link.Pump(copy, channel);
-            Assert.That(sink.Calls.Count, Is.EqualTo(5), "Nothing changed.");
-            link.Start();
-            Assert.That(sink.Calls.Count, Is.EqualTo(5), "It plays already.");
+            Assert.That(sink.Calls.Count, Is.EqualTo(7), "Nothing changed.");
+            link.Start(copy);
+            Assert.That(sink.Calls.Count, Is.EqualTo(7), "It plays already.");
         }
 
         [Test]
@@ -297,7 +308,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(channel.TryWrite(new("env", "gate"), 0f), Is.True);
             link.Pump(copy, channel);
 
-            Assert.That(sink.Calls, Is.EqualTo(new[] { "add env gate", "post 0 1", "post 0 0" }));
+            Assert.That(sink.Calls, Is.EqualTo(new[] { "add env gate", "bind 0", "post 0 1", "post 0 0" }));
         }
 
         [Test]
@@ -417,7 +428,7 @@ namespace WallstopStudios.DxAudio.Tests
 
             Assert.That(link.NextSchedulableFrame(copy), Is.Zero);
             Assert.That(link.TrySchedule(copy, 0L, gain, 0.5f), Is.True, "Before the start, the first frame is free.");
-            link.Start();
+            link.Start(copy);
             for (int block = 0; block < 10; ++block)
             {
                 sink.Voice.Render(BlockFrames);
@@ -436,27 +447,24 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void AVoiceThatWaitsForItsStartOrAChangeIsActive()
         {
-            DspModuleDefinition pulse = new(
-                "Pulse",
-                new[] { DspModuleNodeDefinition.ForSource("env", () => new DspEnvelope()), DspModuleNodeDefinition.ForJunction("out") },
-                new[] { DspModuleEdgeDefinition.ForAudio("env", "out") },
-                string.Empty,
-                "out"
-            );
-            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(pulse);
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
             DspLiveParameterChannel channel = new(Capacity);
             HostedSink sink = new();
             LiveGraphLink link = new();
             Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
             Assert.That(link.HasActiveSources(copy, channel), Is.False);
 
-            link.Start();
+            link.Start(copy);
             Assert.That(link.HasActiveSources(copy, channel), Is.True, "The asset can start its own notes.");
 
             sink.GraphState = LiveGraphState.Ready;
             link.Pump(copy, channel);
+            Assert.That(link.HasActiveSources(copy, channel), Is.True, "The first block has not played.");
+            sink.Voice.Render(BlockFrames);
             Assert.That(link.HasActiveSources(copy, channel), Is.False);
 
+            Assert.That(channel.TryWrite(new("env", "releaseSeconds"), 0.1f), Is.True);
+            Assert.That(link.HasActiveSources(copy, channel), Is.False, "A level begins nothing.");
             sink.IsPaused = true;
             Assert.That(channel.TryWrite(new("env", "gate"), 1f), Is.True);
             link.Pump(copy, channel);
@@ -466,6 +474,194 @@ namespace WallstopStudios.DxAudio.Tests
             link.Pump(copy, channel);
             Assert.That(sink.HasActiveSources, Is.True);
             Assert.That(link.HasActiveSources(copy, channel), Is.True);
+        }
+
+        [Test]
+        public void AVoiceIsActiveWhenTheMainThreadSaysSoAndEndsWithItsSound()
+        {
+            int active = 0;
+            int idle = 0;
+            long lead = (long)Math.Ceiling(LeadSeconds * SampleRate);
+            for (int seed = 0; seed < 150; ++seed)
+            {
+                Random random = new(seed);
+                DspModuleDefinition hit = new(
+                    "Hit",
+                    new[]
+                    {
+                        DspModuleNodeDefinition.ForSource("kick", () => new DspKickDrum { DecaySeconds = 0.05f }),
+                        DspModuleNodeDefinition.ForSource("env", () => new DspEnvelope { ReleaseSeconds = 0.02f }),
+                        DspModuleNodeDefinition.ForSource("pad", () => new DspEnvelope { ReleaseSeconds = 0.02f }),
+                        DspModuleNodeDefinition.ForJunction("out"),
+                    },
+                    new[] { DspModuleEdgeDefinition.ForAudio("kick", "out"), DspModuleEdgeDefinition.ForAudio("env", "out"), DspModuleEdgeDefinition.ForAudio("pad", "out") },
+                    string.Empty,
+                    "out"
+                );
+                (DspLiveGraphProducer expected, _) = Prepare(hit);
+                (DspLiveGraphProducer copy, DspGraph graph) = Prepare(hit);
+                DspLiveParameterChannel expectedChannel = new(Capacity);
+                DspLiveParameterChannel channel = new(Capacity);
+                HostedSink sink = new() { GraphState = LiveGraphState.Ready };
+                LiveGraphLink link = new();
+                Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+                link.Start(copy);
+                float[] block = new float[BlockFrames * Channels];
+                long expectedEnd = 0L;
+                for (int step = 0; step < 300; ++step)
+                {
+                    // A game can move a level in each frame. That alone keeps no voice active.
+                    float level = (float)random.NextDouble();
+                    Assert.That(channel.TryWrite(new("kick", "tone"), level), Is.EqualTo(expectedChannel.TryWrite(new("kick", "tone"), level)));
+                    int choice = random.Next(3);
+                    DspParameterAddress address = choice == 0 ? new("kick", "trigger") : new("env", "gate");
+                    float value =
+                        choice == 0 ? 0.25f * random.Next(3)
+                        : choice == 1 && random.Next(3) == 0 ? 1f
+                        : 0f;
+                    int kind = random.Next(40);
+                    if (kind < 3)
+                    {
+                        // The live gate is another node, because a live and a scheduled change of one gate can change places on the two threads.
+                        DspParameterAddress scheduled = choice == 0 ? address : new("pad", "gate");
+                        float target = choice == 0 ? value : random.Next(2);
+                        long frame = link.NextSchedulableFrame(copy) + random.Next(6_000);
+                        Assert.That(link.TrySchedule(copy, frame, scheduled, target), Is.EqualTo(expected.TryScheduleParameter(frame, scheduled, target)));
+                    }
+                    else if (kind < 6 || choice != 0)
+                    {
+                        Assert.That(channel.TryWrite(address, value), Is.EqualTo(expectedChannel.TryWrite(address, value)));
+                    }
+
+                    // The main thread renders one lead ahead of the sound.
+                    link.Pump(copy, channel);
+                    _ = expected.DrainParameters(expectedChannel);
+                    while (expected.RenderedFrames < sink.Voice.Frame + lead)
+                    {
+                        int frames = (int)Math.Min(BlockFrames, sink.Voice.Frame + lead - expected.RenderedFrames);
+                        expected.Render(block, frames, Channels, expected.RenderedFrames);
+                    }
+
+                    bool isActive = link.HasActiveSources(copy, channel);
+                    if (expected.HasActiveSources)
+                    {
+                        ++active;
+                        expectedEnd = expected.RenderedFrames;
+                        Assert.That(isActive, Is.True, $"seed {seed}, step {step}: a game would release the voice before its sound.");
+                    }
+                    // A step is up to 6 blocks, and a live change can apply one step earlier or later than on the main thread.
+                    else if (expectedEnd + (12 * BlockFrames) < sink.Voice.Frame)
+                    {
+                        ++idle;
+                        Assert.That(isActive, Is.False, $"seed {seed}, step {step}: the sound has ended.");
+                    }
+
+                    for (int blocks = random.Next(1, 7); 0 < blocks; --blocks)
+                    {
+                        sink.Voice.Render(BlockFrames);
+                    }
+                }
+            }
+
+            Assert.That(active, Is.GreaterThan(5_000));
+            Assert.That(idle, Is.GreaterThan(5_000));
+        }
+
+        [Test]
+        public void AScheduledStartCountsInEachPassUntilItsFramePlays()
+        {
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreateTone());
+            DspLiveParameterChannel channel = new(Capacity);
+            HostedSink sink = new() { GraphState = LiveGraphState.Ready };
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            DspParameterAddress gate = new("env", "gate");
+            Assert.That(link.TrySchedule(copy, 2_000L, gate, 1f), Is.True);
+            Assert.That(link.TrySchedule(copy, 100L, gate, 1f), Is.True);
+            Assert.That(link.TrySchedule(copy, 1_000L, gate, 0.4f), Is.True);
+            Assert.That(link.TrySchedule(copy, 480L, gate, 1f), Is.True);
+            Assert.That(link.TrySchedule(copy, 1_500L, new("osc", "gain"), 1f), Is.True);
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                sink.Calls.Clear();
+                link.Start(copy);
+                while (sink.Voice.Frame < 2_400L)
+                {
+                    sink.Voice.Render(BlockFrames);
+                    link.Pump(copy, channel);
+                }
+
+                // The lead is 480 frames, so the copy is past frame 100 at the start, and past frame 480 one block later.
+                Assert.That(sink.Calls, Is.EqualTo(new[] { "start", "expect 100", "expect 480", "expect 2000" }), $"pass {pass}");
+                sink.Stop();
+                link.Rewind();
+                copy.Reset();
+            }
+        }
+
+        [Test]
+        public void AFiniteVoiceThatHasEndedExpectsNoStart()
+        {
+            (_, DspGraph graph) = Prepare(CreatePulse());
+            HostedSink sink = new();
+            Assert.That(new LiveGraphLink().TryOpen(sink, graph, 7UL, 2L * BlockFrames, Capacity, LeadSeconds), Is.True);
+            WorkletVoice voice = sink.Voice;
+            voice.Render(BlockFrames);
+            voice.Render(BlockFrames);
+
+            voice.ExpectStart(0L);
+
+            Assert.That(voice.Frame, Is.EqualTo(2L * BlockFrames));
+            Assert.That(voice.HasActiveSources, Is.False);
+        }
+
+        [Test]
+        public void AChangeOfARackAndOneOfItsEffectApplyInTheOrderOfTheirSlots()
+        {
+            DspModuleDefinition rack = new(
+                "Rack",
+                new[] { DspModuleNodeDefinition.ForSource("osc", () => new DspPolyBlepOscillator { FrequencyHz = 2_000f }), DspModuleNodeDefinition.ForChain("rack", () =>
+                    {
+                        DspChain chain = new();
+                        chain.Add(new DspFilter());
+                        chain.Add(new DspFilter());
+                        return chain;
+                    }) },
+                new[] { DspModuleEdgeDefinition.ForAudio("osc", "rack") },
+                string.Empty,
+                "rack"
+            );
+            (DspLiveGraphProducer expected, _) = Prepare(rack);
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(rack);
+            HostedSink sink = new() { GraphState = LiveGraphState.Ready };
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            DspLiveParameterChannel expectedChannel = new(Capacity);
+            DspLiveParameterChannel channel = new(Capacity);
+            link.Start(copy);
+            DspParameterAddress all = new("rack", "frequencyHz");
+            DspParameterAddress first = new("rack", "0.frequencyHz");
+            foreach (DspLiveParameterChannel bound in new[] { expectedChannel, channel })
+            {
+                Assert.That(bound.TryBind(all, out _), Is.True);
+                Assert.That(bound.TryBind(first, out _), Is.True);
+            }
+
+            for (int step = 0; step < 2; ++step)
+            {
+                foreach (DspLiveParameterChannel written in new[] { expectedChannel, channel })
+                {
+                    Assert.That(written.TryWrite(first, 60f), Is.True);
+                    Assert.That(step == 0 || written.TryWrite(all, 8_000f), Is.True);
+                }
+
+                link.Pump(copy, channel);
+                _ = expected.DrainParameters(expectedChannel);
+                Assert.That(Capture(sink.Voice.Producer), Is.EqualTo(Capture(expected)), $"step {step}, on the audio thread");
+                Assert.That(Capture(copy), Is.EqualTo(Capture(expected)), $"step {step}, on the copy");
+                expected.Render(new float[BlockFrames * Channels], BlockFrames, Channels, expected.RenderedFrames);
+                sink.Voice.Render(BlockFrames);
+            }
         }
 
         [Test]
@@ -572,15 +768,16 @@ namespace WallstopStudios.DxAudio.Tests
             HostedSink sink = new();
             LiveGraphLink link = new();
             Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
-            link.Start();
+            link.Start(copy);
             link.Rewind();
             sink.GraphState = LiveGraphState.Ready;
             link.Pump(copy, channel);
             Assert.That(sink.Calls, Is.Empty);
 
-            link.Start();
+            link.Start(copy);
             Assert.That(sink.Calls, Is.EqualTo(new[] { "start" }));
             link.Rewind();
+            copy.Reset();
             Assert.That(link.HasPlayed, Is.False);
             Assert.That(link.NextSchedulableFrame(copy), Is.Zero);
         }
@@ -615,7 +812,7 @@ namespace WallstopStudios.DxAudio.Tests
             HostedSink sink = new() { GraphState = LiveGraphState.Ready };
             LiveGraphLink link = new();
             Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
-            link.Start();
+            link.Start(copy);
             sink.GraphState = LiveGraphState.Failed;
             Assert.That(link.HasFailed, Is.True);
             Assert.That(link.HasPlayed, Is.True);
@@ -635,7 +832,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
             DspParameterAddress gain = new("osc", "gain");
             DspParameterAddress gate = new("env", "gate");
-            link.Start();
+            link.Start(copy);
             int step = 0;
             Action tick = () =>
             {
@@ -726,6 +923,10 @@ namespace WallstopStudios.DxAudio.Tests
             {
                 return 0;
             }
+
+            public void BindParameter(int parameter) { }
+
+            public void ExpectStart(long frame) { }
 
             public void PostParameter(int parameter, float value)
             {
@@ -828,6 +1029,18 @@ namespace WallstopStudios.DxAudio.Tests
                 return Voice.AddParameter(address);
             }
 
+            public void BindParameter(int parameter)
+            {
+                Calls.Add($"bind {parameter}");
+                _voice.Bind(parameter);
+            }
+
+            public void ExpectStart(long frame)
+            {
+                Calls.Add(FormattableString.Invariant($"expect {frame}"));
+                Voice.ExpectStart(frame);
+            }
+
             public void PostParameter(int parameter, float value)
             {
                 Calls.Add(FormattableString.Invariant($"post {parameter} {value}"));
@@ -850,6 +1063,7 @@ namespace WallstopStudios.DxAudio.Tests
             public void StartGraph()
             {
                 Calls.Add("start");
+                Voice.ExpectStart(0L);
             }
         }
     }

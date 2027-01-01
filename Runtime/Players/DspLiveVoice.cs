@@ -632,7 +632,7 @@ namespace WallstopStudios.DxAudio
             Volatile.Write(ref _isPlaying, Playing);
             if (Volatile.Read(ref _platformSink) != null)
             {
-                _link.Start();
+                _link.Start(_producer);
                 return;
             }
 
@@ -776,7 +776,7 @@ namespace WallstopStudios.DxAudio
 
                 if (writes)
                 {
-                    _link.Restore(address, value);
+                    _link.Restore(_producer, address, value);
                 }
             }
 
@@ -1183,7 +1183,7 @@ namespace WallstopStudios.DxAudio
                 _listenerVolume = ReadListenerVolume();
                 _ = _pump.TrySetVolume(platformSink, _volume * _listenerVolume);
                 _ = _pump.TrySetPan(platformSink, _pan);
-                if (_graph != null)
+                if (_graph != null && _graph.HasOnlyPackageNodes)
                 {
                     _ = _link.TryOpen(platformSink, graph, _seed, _preparedTotalFrames, clampedCapacity, _pump.TargetLeadSeconds);
                 }

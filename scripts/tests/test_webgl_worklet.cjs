@@ -98,10 +98,10 @@ function openPage({ packs = true, status = 200, change, hasWorklet = true, conte
                 onmessage: null,
                 postMessage(data) {
                     node.messages.push(data);
-                    mail.push(() => voice.processor.port.onmessage({ data }));
+                    mail.push({ time: worklet.scope.currentTime, send: () => voice.processor.port.onmessage({ data }) });
                 },
             };
-            const answer = (data) => mail.push(() => node.port.onmessage && node.port.onmessage({ data }));
+            const answer = (data) => mail.push({ time: worklet.scope.currentTime, send: () => node.port.onmessage && node.port.onmessage({ data }) });
             voice.reports.forEach(answer);
             voice.processor.port.postMessage = answer;
             voice.node = this;
@@ -163,14 +163,18 @@ function openPage({ packs = true, status = 200, change, hasWorklet = true, conte
         addParameter(handle, node, key) {
             library.DxAudioWebAddGraphParameter(handle, 0, write(node, 0), 64, write(key, 64));
         },
-        deliver() {
-            mail.splice(0).forEach((send) => send());
+        // Each message keeps its place in the line, and waits for `lateBlocks` blocks of the sound.
+        deliver(lateBlocks = 0) {
+            const due = worklet.scope.currentTime - lateBlocks * BLOCK_SECONDS + 1e-9;
+            while (mail.length > 0 && (lateBlocks === 0 || mail[0].time <= due)) {
+                mail.shift().send();
+            }
         },
         async step(blocks = 1, options = {}) {
             const heard = [];
             for (let block = 0; block < blocks; ++block) {
                 await null;
-                page.deliver();
+                page.deliver(options.lateBlocks);
                 worklet
                     .render(
                         voices.filter((voice) => voice.node.isConnected),
@@ -179,7 +183,7 @@ function openPage({ packs = true, status = 200, change, hasWorklet = true, conte
                     .forEach(({ output }) => heard.push(...output[0]));
                 log.context.currentTime = worklet.scope.currentTime;
                 clock.milliseconds += BLOCK_SECONDS * 1000.0;
-                page.deliver();
+                page.deliver(options.lateBlocks);
             }
             return heard;
         },
@@ -276,7 +280,7 @@ const tests = {
         assert.equal(page.gaps(handle), 0);
     },
 
-    async "counts as active until the audio thread has each change"() {
+    async "counts as active until the audio thread has each start, and never for a level"() {
         const page = openPage();
         const handle = await page.ready();
         page.library.DxAudioWebStartGraph(handle);
@@ -285,11 +289,65 @@ const tests = {
         const idle = { state: "position", pass: 0, received: 1, frame: 256, time: 0, isMoving: true, isActive: false, gaps: 0 };
         report({ data: idle });
         assert.equal(page.isActive(handle), false);
-        page.library.DxAudioWebScheduleGraph(handle, 0, 4800, 1);
-        assert.equal(page.isActive(handle), true, "a change that waits for the message");
+        page.library.DxAudioWebPostGraph(handle, 0, 1);
+        await null;
+        assert.equal(page.isActive(handle), false, "a level begins no source");
+        page.library.DxAudioWebExpectGraphStart(handle, 4800);
+        assert.equal(page.isActive(handle), true, "a start that waits for the message");
         await null;
         assert.equal(page.isActive(handle), true, "a message on its way");
         report({ data: { ...idle, received: 2 } });
+        assert.equal(page.isActive(handle), true, "the answer to the level");
+        report({ data: { ...idle, received: 3 } });
+        assert.equal(page.isActive(handle), false);
+        page.library.DxAudioWebExpectGraphStart(handle, 4800);
+        page.library.DxAudioWebStopStream(handle);
+        assert.equal(page.isActive(handle), false, "a stop ends what waits");
+    },
+
+    async "ends a note while a level changes in each frame and the messages are late"() {
+        const note = {
+            ...TONE,
+            nodes: [{ name: "tone", type: "source.envelope", properties: { releaseSeconds: 0.02 } }, TONE.nodes[1]],
+        };
+        for (const lateBlocks of [1, 8, 16]) {
+            const page = openPage();
+            const handle = await page.ready(note);
+            page.addParameter(handle, "tone", "gate");
+            page.addParameter(handle, "tone", "sustainLevel");
+            page.library.DxAudioWebBindGraph(handle, 0);
+            page.library.DxAudioWebBindGraph(handle, 1);
+            page.library.DxAudioWebStartGraph(handle);
+            await page.step(20);
+            assert.equal(page.isActive(handle), false);
+            page.library.DxAudioWebPostGraph(handle, 0, 1);
+            page.library.DxAudioWebExpectGraphStart(handle, 0);
+            const states = [];
+            for (let frame = 0; frame < 200; ++frame) {
+                if (frame === 50) {
+                    page.library.DxAudioWebPostGraph(handle, 0, 0);
+                }
+                page.library.DxAudioWebPostGraph(handle, 1, 0.5 + (frame % 2) * 0.1);
+                states.push(page.isActive(handle));
+                await page.step(6, { lateBlocks });
+            }
+            assert(states.slice(0, 51).every(Boolean), `${lateBlocks} blocks late: active while the gate is open`);
+            assert(!states.slice(120).some(Boolean), `${lateBlocks} blocks late: the note ended`);
+        }
+    },
+
+    async "counts a scheduled start as active until its frame plays"() {
+        const page = openPage();
+        const handle = await page.ready({ ...TONE, nodes: [{ name: "tone", type: "source.envelope" }, TONE.nodes[1]] });
+        page.library.DxAudioWebStartGraph(handle);
+        await page.step(4);
+        assert.equal(page.isActive(handle), false);
+        page.library.DxAudioWebExpectGraphStart(handle, 2000);
+        await page.step(11);
+        assert(page.frame(handle) < 2000);
+        assert.equal(page.isActive(handle), true);
+        await page.step(4);
+        assert(page.frame(handle) > 2000);
         assert.equal(page.isActive(handle), false);
     },
 
@@ -496,6 +554,21 @@ const tests = {
         const handle = await page.ready({ ...TONE, nodes: [{ name: "tone", type: "source.none" }, TONE.nodes[1]] });
         assert.equal(page.state(handle), FAILED);
         assert.match(page.log.warnings[0], /source\.none/);
+        assert.equal(page.library.$DxAudioWebBridge.workletProblem, "");
+    },
+
+    async "keeps the other voices when the module refuses one graph"() {
+        const page = openPage();
+        const before = await page.ready();
+        const refused = await page.ready({ ...TONE, nodes: [{ name: "tone", type: "source.none" }, TONE.nodes[1]] });
+        const after = await page.ready();
+        assert.deepEqual([before, refused, after].map(page.state), [READY, FAILED, READY]);
+        page.library.DxAudioWebStartGraph(before);
+        page.library.DxAudioWebStartGraph(after);
+        await page.step(200);
+        assert.equal(page.frame(before) > 20000 && page.frame(after) > 20000, true);
+        page.library.DxAudioWebDestroyStream(refused);
+        assert.equal(page.log.warnings.length, 1);
     },
 
     async "waits for a slow server only while the sound runs"() {

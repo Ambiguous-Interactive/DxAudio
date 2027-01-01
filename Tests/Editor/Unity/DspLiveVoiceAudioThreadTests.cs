@@ -82,7 +82,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             voice.Update();
             voice.Update();
 
-            Assert.That(Sink.Calls, Is.EqualTo(new[] { "start", "add osc gain", "post 0 0.75" }));
+            Assert.That(Sink.Calls, Is.EqualTo(new[] { "start", "add osc gain", "bind 0", "post 0 0.75" }));
             Assert.That(Sink.PushCount, Is.Zero, "The main thread must not render too.");
             Assert.That(voice.FlushCount, Is.Zero);
             Assert.That(voice.BufferedSeconds, Is.Zero);
@@ -112,6 +112,58 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(Sink.Document == null, Is.True);
             Assert.That(voice.RendersOnAudioThread, Is.False);
             Assert.That(Sink.PushCount, Is.GreaterThan(0));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AGameCanChangeTheNodeOfItsOwnAssetClassWhileItPlays(bool inModule)
+        {
+            using MadeObjects made = new();
+            KeptToneAsset own = made.Track(ScriptableObject.CreateInstance<KeptToneAsset>());
+            DspGraphAsset asset = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForSource("own", own) }, OutputNode = "own" }));
+            if (inModule)
+            {
+                asset = made.Track(DspGraphAsset.Create(new DspGraphOptions { Nodes = new[] { DspGraphNode.ForModule("inner", asset) }, OutputNode = "inner" }));
+            }
+
+            DspLiveVoice voice = CreateVoice(made);
+            Assert.That(voice.TryPrepare(asset, 7UL, long.MaxValue, out string error), Is.True, error);
+            Assert.That(voice.StartLive(), Is.True);
+            Assert.That(voice.RendersOnAudioThread, Is.False, "The audio thread would not hear the change.");
+            Assert.That(Sink.Peak, Is.LessThan(0.2f));
+
+            own.Tone.Gain = 0.9f;
+            Sink.Play(4_800);
+            voice.Update();
+
+            Assert.That(Sink.Peak, Is.GreaterThan(0.5f));
+        }
+
+        [Test]
+        public void AGraphWithAnEffectClassOfAGameStaysOnTheMainThread()
+        {
+            using MadeObjects made = new();
+            DspPolyBlepOscillatorAsset tone = made.Track(DspPolyBlepOscillatorAsset.Create(new DspPolyBlepOscillatorOptions()));
+            foreach (bool own in new[] { false, true })
+            {
+                DspEffectAsset effect = own ? made.Track(ScriptableObject.CreateInstance<OwnFilterAsset>()) : made.Track(ScriptableObject.CreateInstance<DspFilterAsset>());
+                DspChainAsset chain = made.Track(DspChainAsset.Create(new DspChainOptions { Effects = new[] { effect } }));
+                DspGraphAsset asset = made.Track(
+                    DspGraphAsset.Create(
+                        new DspGraphOptions
+                        {
+                            Nodes = new[] { DspGraphNode.ForSource("tone", tone), new("chain", chain) },
+                            Edges = new[] { new DspGraphEdge("tone", "chain") },
+                            OutputNode = "chain",
+                        }
+                    )
+                );
+                DspLiveVoice voice = CreateVoice(made);
+
+                Assert.That(voice.TryPrepare(asset, 7UL, long.MaxValue, out string error), Is.True, error);
+
+                Assert.That(voice.RendersOnAudioThread, Is.EqualTo(!own));
+            }
         }
 
         [Test]
@@ -145,7 +197,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Sink.GraphState = LiveGraphState.Ready;
             voice.Update();
 
-            Assert.That(Sink.Calls, Is.EqualTo(new[] { "add osc gain", "post 0 0.5", "start" }), "The change belongs to the first sound.");
+            Assert.That(Sink.Calls, Is.EqualTo(new[] { "add osc gain", "bind 0", "post 0 0.5", "start" }), "The change belongs to the first sound.");
         }
 
         [Test]
@@ -315,7 +367,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
 
             Assert.That(_sinks.Count, Is.EqualTo(2));
             Assert.That(voice.RendersOnAudioThread, Is.True);
-            Assert.That(Sink.Calls, Is.EqualTo(new[] { "add osc gain", "restore 0 0.8", "start" }));
+            Assert.That(Sink.Calls, Is.EqualTo(new[] { "add osc gain", "restore 0 0.8", "bind 0", "start" }));
         }
 
         [Test]
@@ -335,7 +387,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Sink.IsPaused = false;
             voice.Update();
 
-            Assert.That(Sink.Calls, Is.EqualTo(new[] { "start", "add osc gain", "post 0 0.75" }));
+            Assert.That(Sink.Calls, Is.EqualTo(new[] { "start", "add osc gain", "bind 0", "post 0 0.75" }));
         }
 
         [Test]
@@ -366,6 +418,35 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         }
 
         /// <summary>Notes each call for the audio thread. It also takes chunks, for a voice that the main thread renders.</summary>
+        private sealed class OwnFilterAsset : DspEffectAsset
+        {
+            public override string Describe()
+            {
+                return "a filter that the game keeps";
+            }
+
+            public override DspEffect CreateEffect()
+            {
+                return new DspFilter();
+            }
+        }
+
+        private sealed class KeptToneAsset : DspSourceAsset
+        {
+            public DspPolyBlepOscillator Tone { get; private set; }
+
+            public override string Describe()
+            {
+                return "a tone that the game keeps";
+            }
+
+            public override DspSource CreateSource()
+            {
+                Tone = new DspPolyBlepOscillator { Waveform = DspWaveform.Sine, Gain = 0.1f };
+                return Tone;
+            }
+        }
+
         private sealed class GraphSink : ILiveAudioSink, IPausableLiveAudioSink, ILiveGraphSink, IDisposable
         {
             public bool IsOpen => !IsDisposed;
@@ -386,6 +467,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             public float Peak { get; private set; }
             public int PushCount { get; private set; }
             public int PostCount { get; private set; }
+            public int ExpectCount { get; private set; }
             public int StopCount { get; private set; }
 
             private long _queuedFrames;
@@ -451,6 +533,16 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             {
                 Calls.Add($"add {address.Node} {address.Key}");
                 return _parameters++;
+            }
+
+            public void BindParameter(int parameter)
+            {
+                Calls.Add($"bind {parameter}");
+            }
+
+            public void ExpectStart(long frame)
+            {
+                ++ExpectCount;
             }
 
             public void PostParameter(int parameter, float value)
