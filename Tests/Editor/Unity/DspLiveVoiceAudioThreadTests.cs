@@ -214,8 +214,8 @@ namespace WallstopStudios.DxAudio.Tests.Editor
         public void AHitThatTheMainThreadRendersEnds(string reason)
         {
             using MadeObjects made = new();
-            _refuses = reason == "a sink that refuses";
-            _firstState = reason == "a failure while it loads" ? LiveGraphState.Loading : LiveGraphState.Ready;
+            _refuses = string.Equals(reason, "a sink that refuses", StringComparison.Ordinal);
+            _firstState = string.Equals(reason, "a failure while it loads", StringComparison.Ordinal) ? LiveGraphState.Loading : LiveGraphState.Ready;
             DspEnvelopeAsset envelope = made.Track(DspEnvelopeAsset.Create(new DspEnvelopeOptions { ReleaseSeconds = 0.05f }));
             DspGraphAsset asset = made.Track(
                 DspGraphAsset.Create(
@@ -229,7 +229,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             );
             DspLiveVoice voice = CreateVoice(made);
             string error;
-            if (reason == "a graph from code")
+            if (string.Equals(reason, "a graph from code", StringComparison.Ordinal))
             {
                 Assert.That(asset.TryCreateGraph(out DspGraph graph), Is.True);
                 Assert.That(voice.TryPrepare(graph, 48_000, 2, 7UL, long.MaxValue, out error), Is.True, error);
