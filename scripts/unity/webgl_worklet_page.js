@@ -184,7 +184,7 @@ window.__playWorklet = async function (source, folder, options) {
         var value = change % 2 === 0 ? 0.1 : 0.5;
         var changeTime = context.currentTime;
         var pumpStart = performance.now();
-        library.DxAudioWebPostGraph(first.handle, 0, value);
+        library.DxAudioWebPostGraph(first.handle, 0, value, -1);
         result.pumpMilliseconds.push(performance.now() - pumpStart);
         await pause(150.0);
         var changed = await collect();
@@ -202,7 +202,7 @@ window.__playWorklet = async function (source, folder, options) {
         }
         result.changeMilliseconds.push(found < 0.0 ? null : (found - changeTime) * 1000.0);
     }
-    library.DxAudioWebPostGraph(first.handle, 0, 0.5);
+    library.DxAudioWebPostGraph(first.handle, 0, 0.5, -1);
     await pause(200.0);
 
     // Hide and show.

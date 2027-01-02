@@ -233,7 +233,7 @@
                 for (var index = 0; index < calls.length; ++index) {
                     var call = calls[index];
                     if (call[0] === "post") {
-                        wasm.dx_post(this.handle, call[1], call[2]);
+                        wasm.dx_post(this.handle, call[1], call[2], call[3]);
                         posted = true;
                         continue;
                     }
@@ -267,9 +267,6 @@
                     break;
                 case "expect":
                     wasm.dx_expect(this.handle, call[1]);
-                    break;
-                case "repeat":
-                    wasm.dx_repeat(this.handle, call[1], call[2]);
                     break;
                 case "restore":
                     wasm.dx_restore(this.handle, call[1], call[2]);

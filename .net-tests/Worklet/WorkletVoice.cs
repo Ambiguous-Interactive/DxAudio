@@ -24,10 +24,17 @@ namespace WallstopStudios.DxAudio.Worklet
         // For each parameter, the first one with the same node and key. Such addresses can reach the same effect.
         private readonly List<int> _targets = new();
 
+        // For each parameter, whether it is a gate, and whether its last live open waited. The close then waits too, so that the note keeps its length.
+        private readonly List<(bool IsGate, bool Waited)> _gates = new();
+
         // In the order of the frames. The renderer keeps its schedule for a restart and takes a limited number of changes, so this list has the same limit.
         private readonly List<(int Parameter, long Frame, float Value)> _schedule = new();
 
         private readonly List<int> _repeated = new();
+
+        // Live changes with their frame: the ones of this message, and the ones that wait for a scheduled change before them.
+        private readonly List<(int Parameter, long Frame)> _posted = new();
+        private readonly List<(int Parameter, long Frame, float Value)> _waiting = new();
 
         private long _startFrame = -1L;
         private bool _isLate;
@@ -86,6 +93,12 @@ namespace WallstopStudios.DxAudio.Worklet
 
             _parameters.Add(address);
             _targets.Add(target);
+            bool isGate =
+                _producer.Renderer.Graph.TryFindNode(address.Node, out int node)
+                && _producer.Renderer.Graph.TryGetSource(node, out DspSource source)
+                && source.TryGetParameterDescriptor(address.Key, out DspParameterDescriptor descriptor)
+                && descriptor.IsGate;
+            _gates.Add((isGate, false));
             return number;
         }
 
@@ -98,38 +111,54 @@ namespace WallstopStudios.DxAudio.Worklet
         /// <summary>Counts as active until <paramref name="frame"/>, or the next one when it has passed, has played.</summary>
         public void ExpectStart(long frame)
         {
+            // The live change that begins the source can be one that waits.
+            int waiting = _waiting.Count;
+            frame = 0 < waiting ? Math.Max(frame, _waiting[waiting - 1].Frame) : frame;
+
             // A live hit can come before a scheduled one that the main thread already told about.
             _startFrame = Math.Max(_startFrame, Math.Min(Math.Max(frame, Frame), _producer.Renderer.TotalFrames - 1L));
         }
 
-        public void Post(int parameter, float value)
+        /// <summary>Queues a live change for <see cref="Drain"/>.</summary>
+        /// <param name="frame">Where the change comes in the order of the scheduled ones, as on the main thread, or -1 when the order does not matter.</param>
+        public void Post(int parameter, float value, long frame)
         {
+            if (0L <= frame)
+            {
+                int first = CountBefore(_producer.NextSchedulableFrame);
+                bool isOpen = 0.5f <= value;
+                (bool isGate, bool waited) = _gates[parameter];
+                bool waits = HasScheduled(parameter, first, CountBefore(frame)) || (isGate && (IsWaiting(parameter) || (!isOpen && waited)));
+                _gates[parameter] = (isGate, isOpen ? waits : waited);
+                if (waits)
+                {
+                    _waiting.Add((parameter, frame, value));
+                    return;
+                }
+
+                // No scheduled change is before this one, so the older ones need not wait either.
+                ApplyWaiting(parameter, long.MaxValue);
+                _posted.Add((parameter, frame));
+            }
+
             _ = _channel.TryWrite(_parameters[parameter], value);
         }
 
-        /// <summary>Applies each posted change to the audio that renders next.</summary>
+        /// <summary>Applies each posted change to the audio that renders next. A scheduled change that passed and comes after it applies again.</summary>
         public void Drain()
         {
             _ = _producer.DrainParameters(_channel);
+            foreach ((int parameter, long frame) in _posted)
+            {
+                Repeat(parameter, frame);
+            }
+
+            _posted.Clear();
         }
 
         public void Restore(int parameter, float value)
         {
             _ = _producer.TryApplyParameter(_parameters[parameter], value);
-        }
-
-        /// <summary>Applies the scheduled changes of a parameter from <paramref name="frame"/> again, when they have passed. They come after a live change that arrived late.</summary>
-        public void Repeat(int parameter, long frame)
-        {
-            int end = CountBefore(_producer.NextSchedulableFrame);
-            for (int index = CountBefore(frame); index < end; ++index)
-            {
-                (int other, _, float value) = _schedule[index];
-                if (_targets[other] == _targets[parameter])
-                {
-                    _ = _producer.TryApplyParameter(_parameters[other], value);
-                }
-            }
         }
 
         /// <summary>Schedules a change. One that comes late applies to the audio that renders next, and a later change of the same parameter still wins.</summary>
@@ -155,6 +184,14 @@ namespace WallstopStudios.DxAudio.Worklet
         {
             _startFrame = -1L;
             _channel.ClearPending();
+            _posted.Clear();
+            _waiting.Clear();
+            int count = _gates.Count;
+            for (int index = 0; index < count; ++index)
+            {
+                _gates[index] = (_gates[index].IsGate, false);
+            }
+
             _producer.Reset();
             if (!_isLate)
             {
@@ -172,6 +209,71 @@ namespace WallstopStudios.DxAudio.Worklet
         public void Render(int frames)
         {
             _producer.Render(Block, frames, _producer.Channels, _producer.RenderedFrames);
+            if (0 < _waiting.Count)
+            {
+                ApplyWaiting(-1, _producer.NextSchedulableFrame);
+            }
+        }
+
+        // Applies the waiting changes up to a frame, in their order: the ones of each parameter, or only of the ones that share a target.
+        private void ApplyWaiting(int parameter, long last)
+        {
+            int kept = 0;
+            int count = _waiting.Count;
+            for (int index = 0; index < count; ++index)
+            {
+                (int other, long frame, float value) = _waiting[index];
+                if (last < frame || (0 <= parameter && _targets[other] != _targets[parameter]))
+                {
+                    _waiting[kept] = _waiting[index];
+                    ++kept;
+                    continue;
+                }
+
+                _ = _producer.TryApplyParameter(_parameters[other], value);
+                Repeat(other, frame);
+            }
+
+            _waiting.RemoveRange(kept, count - kept);
+        }
+
+        private bool IsWaiting(int parameter)
+        {
+            foreach ((int other, _, _) in _waiting)
+            {
+                if (_targets[other] == _targets[parameter])
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool HasScheduled(int parameter, int first, int end)
+        {
+            for (int index = first; index < end; ++index)
+            {
+                if (_targets[_schedule[index].Parameter] == _targets[parameter])
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void Repeat(int parameter, long frame)
+        {
+            int end = CountBefore(_producer.NextSchedulableFrame);
+            for (int index = CountBefore(frame); index < end; ++index)
+            {
+                (int other, _, float value) = _schedule[index];
+                if (_targets[other] == _targets[parameter])
+                {
+                    _ = _producer.TryApplyParameter(_parameters[other], value);
+                }
+            }
         }
 
         // The changes from place to end are for later frames, and each of them has applied already or does so with the next frame.

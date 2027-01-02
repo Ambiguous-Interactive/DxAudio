@@ -230,7 +230,7 @@ const tests = {
         const page = openPage();
         const { handle } = page.open();
         page.addParameter(handle, "tone", "gain");
-        page.library.DxAudioWebPostGraph(handle, 0, 0.25);
+        page.library.DxAudioWebPostGraph(handle, 0, 0.25, -1);
         page.library.DxAudioWebStartGraph(handle);
         while (page.state(handle) === LOADING) {
             await settle();
@@ -243,8 +243,8 @@ const tests = {
         );
         const quiet = await page.step(20);
         assert(Math.abs(peak(quiet) - 0.25) < 0.001, `peak ${peak(quiet)}`);
-        page.library.DxAudioWebPostGraph(handle, 0, 0.1);
-        page.library.DxAudioWebPostGraph(handle, 0, 0.5);
+        page.library.DxAudioWebPostGraph(handle, 0, 0.1, -1);
+        page.library.DxAudioWebPostGraph(handle, 0, 0.5, -1);
         await null;
         assert.equal(messages.length, 2);
         assert(Math.abs(peak(await page.step(20)) - 0.5) < 0.001);
@@ -289,7 +289,7 @@ const tests = {
         const idle = { state: "position", pass: 0, received: 1, frame: 256, time: 0, isMoving: true, isActive: false, gaps: 0 };
         report({ data: idle });
         assert.equal(page.isActive(handle), false);
-        page.library.DxAudioWebPostGraph(handle, 0, 1);
+        page.library.DxAudioWebPostGraph(handle, 0, 1, -1);
         await null;
         assert.equal(page.isActive(handle), false, "a level begins no source");
         page.library.DxAudioWebExpectGraphStart(handle, 4800);
@@ -320,14 +320,14 @@ const tests = {
             page.library.DxAudioWebStartGraph(handle);
             await page.step(20);
             assert.equal(page.isActive(handle), false);
-            page.library.DxAudioWebPostGraph(handle, 0, 1);
+            page.library.DxAudioWebPostGraph(handle, 0, 1, -1);
             page.library.DxAudioWebExpectGraphStart(handle, 0);
             const states = [];
             for (let frame = 0; frame < 200; ++frame) {
                 if (frame === 50) {
-                    page.library.DxAudioWebPostGraph(handle, 0, 0);
+                    page.library.DxAudioWebPostGraph(handle, 0, 0, -1);
                 }
-                page.library.DxAudioWebPostGraph(handle, 1, 0.5 + (frame % 2) * 0.1);
+                page.library.DxAudioWebPostGraph(handle, 1, 0.5 + (frame % 2) * 0.1, -1);
                 states.push(page.isActive(handle));
                 await page.step(6, { lateBlocks });
             }
@@ -350,10 +350,10 @@ const tests = {
                 page.library.DxAudioWebBindGraph(handle, 1);
             }
             page.library.DxAudioWebStartGraph(handle);
-            page.library.DxAudioWebPostGraph(handle, 1, 60);
+            page.library.DxAudioWebPostGraph(handle, 1, 60, -1);
             await page.step(20);
-            page.library.DxAudioWebPostGraph(handle, 0, 8000);
-            page.library.DxAudioWebPostGraph(handle, 1, 60);
+            page.library.DxAudioWebPostGraph(handle, 0, 8000, -1);
+            page.library.DxAudioWebPostGraph(handle, 1, 60, -1);
             await page.step(200);
             const level = peak((await page.step(20)).slice(-1000));
             assert.equal(level < 0.01, isBound, `places ${isBound}: ${level}`);
@@ -548,7 +548,7 @@ const tests = {
         const drum = { ...TONE, nodes: [{ name: "tone", type: "source.kick-drum" }, TONE.nodes[1]] };
         const worklet = loadWorklet();
         const voice = worklet.open({ document: JSON.stringify(drum) });
-        voice.send(["parameter", "tone", "trigger"], ["post", 0, 1], ["start"]);
+        voice.send(["parameter", "tone", "trigger"], ["post", 0, 1, -1], ["start"]);
         assert.equal(voice.last().isActive, true);
         for (let block = 0; block < 3000 && voice.last().isActive; ++block) {
             worklet.render([voice]);
@@ -559,7 +559,7 @@ const tests = {
     async "applies the calls of one message in their order"() {
         const worklet = loadWorklet();
         const voice = worklet.open({ document: JSON.stringify(TONE) });
-        voice.send(["parameter", "tone", "gain"], ["post", 0, 0.1], ["restore", 0, 0.4], ["start"]);
+        voice.send(["parameter", "tone", "gain"], ["post", 0, 0.1, -1], ["restore", 0, 0.4], ["start"]);
         const heard = Array.from({ length: 20 }, () => Array.from(worklet.render([voice])[0].output[0])).flat();
         assert(Math.abs(peak(heard) - 0.4) < 0.001, `peak ${peak(heard)}`);
     },
@@ -575,12 +575,30 @@ const tests = {
             page.library.DxAudioWebScheduleGraph(handle, 0, 1000, 0.4);
             page.library.DxAudioWebStartGraph(handle);
             await page.step(20);
-            page.library.DxAudioWebPostGraph(handle, 0, 0.1);
-            page.library.DxAudioWebRepeatGraph(handle, 0, since);
+            page.library.DxAudioWebPostGraph(handle, 0, 0.1, since);
             await page.step(4);
             const heard = peak((await page.step(20)).slice(-1000));
             assert(Math.abs(heard - level) < 0.001, `from ${since}: peak ${heard}`);
         }
+    },
+
+    async "waits with a live change for the scheduled one before it"() {
+        const page = openPage();
+        const handle = await page.ready();
+        page.addParameter(handle, "tone", "gain");
+        page.library.DxAudioWebScheduleGraph(handle, 0, 6000, 0.4);
+        page.library.DxAudioWebStartGraph(handle);
+        await page.step(20);
+        page.library.DxAudioWebPostGraph(handle, 0, 0.1, 12000);
+        const levels = [];
+        while (page.frame(handle) < 20000) {
+            levels.push([page.frame(handle), peak(await page.step(8))]);
+        }
+        const at = (from, to) => levels.filter(([frame]) => from < frame && frame < to).map(([, level]) => level);
+        const isNear = (expected) => (level) => Math.abs(level - expected) < 0.001;
+        assert(at(3000, 4500).length > 0 && at(3000, 4500).every(isNear(0.5)), `before the event: ${at(3000, 4500)}`);
+        assert(at(7500, 10500).length > 0 && at(7500, 10500).every(isNear(0.4)), `after the event: ${at(7500, 10500)}`);
+        assert(at(13500, 20000).length > 0 && at(13500, 20000).every(isNear(0.1)), `after the change: ${at(13500, 20000)}`);
     },
 
     async "counts no gap while the browser starts or resumes its output"() {
@@ -613,7 +631,7 @@ const tests = {
         assert.equal(second.isOpen, false, "a second voice does not try again");
         assert.equal(page.log.warnings.length, 1);
         assert.match(page.log.warnings[0], /404/);
-        page.library.DxAudioWebPostGraph(handle, 0, 1);
+        page.library.DxAudioWebPostGraph(handle, 0, 1, -1);
         page.library.DxAudioWebStopStream(handle);
         page.library.DxAudioWebDestroyStream(handle);
     },

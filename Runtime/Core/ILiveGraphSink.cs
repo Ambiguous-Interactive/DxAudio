@@ -22,10 +22,8 @@ namespace WallstopStudios.DxAudio
         void BindParameter(int parameter);
 
         /// <summary>Queues a live change of a bound parameter. All the changes of one frame arrive together.</summary>
-        void PostParameter(int parameter, float value);
-
-        /// <summary>After the live changes, applies the scheduled changes of a parameter from <paramref name="frame"/> again, when they have passed.</summary>
-        void RepeatParameter(int parameter, long frame);
+        /// <param name="frame">Where the change comes in the order of the scheduled ones, or -1 when the order does not matter. It applies at once when that gives the same result.</param>
+        void PostParameter(int parameter, float value, long frame);
 
         /// <summary>Sets a parameter back to the value it had on an earlier output.</summary>
         void RestoreParameter(int parameter, float value);

@@ -245,8 +245,9 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Enqueues a latest-wins target for the parameter at <paramref name="address"/>. A gate hears both of its edges.</summary>
         /// <remarks>
-        /// The change sounds after <see cref="FlushKeepSeconds"/>, and a crossfade of 5 ms replaces the queued audio. Use
-        /// <see cref="TryScheduleParameter"/> for a change on an exact frame.
+        /// The change sounds after <see cref="FlushKeepSeconds"/>, and a crossfade of 5 ms replaces the queued audio. When
+        /// <see cref="RendersOnAudioThread"/> is true, it first waits for a change of this parameter that you scheduled inside the
+        /// render lead. Use <see cref="TryScheduleParameter"/> for a change on an exact frame.
         /// </remarks>
         public bool TrySetParameter(in DspParameterAddress address, float value)
         {

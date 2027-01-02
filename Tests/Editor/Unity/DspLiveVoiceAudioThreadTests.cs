@@ -349,7 +349,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.TryScheduleParameter(next - 1L, gain, 0.6f), Is.False);
             Assert.That(voice.TryScheduleParameter(next, gain, 0.7f), Is.True);
 
-            Assert.That(next, Is.EqualTo(4_800L + (long)Math.Ceiling(voice.TargetLeadSeconds * voice.SampleRate)));
+            Assert.That(next, Is.EqualTo(4_801L + (long)Math.Ceiling(voice.TargetLeadSeconds * voice.SampleRate)));
             Assert.That(Sink.Calls, Is.EqualTo(new[] { "add osc gain", "schedule 0 0 0.5", "start", $"schedule 0 {next} 0.7" }));
         }
 
@@ -545,18 +545,13 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 ++ExpectCount;
             }
 
-            public void PostParameter(int parameter, float value)
+            public void PostParameter(int parameter, float value, long frame)
             {
                 ++PostCount;
                 if (RecordsCalls)
                 {
                     Calls.Add(FormattableString.Invariant($"post {parameter} {value}"));
                 }
-            }
-
-            public void RepeatParameter(int parameter, long frame)
-            {
-                Calls.Add(FormattableString.Invariant($"repeat {parameter} {frame}"));
             }
 
             public void RestoreParameter(int parameter, float value)

@@ -42,9 +42,9 @@ namespace WallstopStudios.DxAudio
         private DspLiveParameterChannel _copies;
         private long _leadFrames;
 
-        // Where a live change of this update applies on the main thread, and the last frame with a scheduled change.
+        // Where a live change of this update applies on the main thread. The sound is about one lead before it.
         private long _changeFrame;
-        private long _lastScheduledFrame = -1L;
+        private bool _hasSchedule;
         private bool _startPending;
         private bool _started;
 
@@ -76,7 +76,7 @@ namespace WallstopStudios.DxAudio
             _parameters.Clear();
             _slots.Clear();
             _startFrames.Clear();
-            _lastScheduledFrame = -1L;
+            _hasSchedule = false;
             Rewind();
         }
 
@@ -125,8 +125,9 @@ namespace WallstopStudios.DxAudio
                 _ = _copies.TryBind(bound.Address, out _);
             }
 
+            // The sound reaches a scheduled change up to one lead after the copy, or before it in a long frame. The order stays the one of the copy.
+            bool ordered = _started && _hasSchedule;
             bool begins = false;
-            bool repeats = false;
             for (int slot = 0; slot < boundCount; ++slot)
             {
                 if (!channel.TryTake(slot, out float? edge, out float value))
@@ -134,35 +135,23 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
+                // Each hit sounds on its own, so its order does not matter.
                 LinkedParameter parameter = _slots[slot];
+                long frame = ordered && !parameter.IsTrigger ? _changeFrame : -1L;
                 if (edge.HasValue)
                 {
-                    _sink.PostParameter(parameter.Number, edge.Value);
+                    _sink.PostParameter(parameter.Number, edge.Value, frame);
                     _ = _copies.TryWriteBound(slot, edge.Value);
                 }
 
-                _sink.PostParameter(parameter.Number, value);
+                _sink.PostParameter(parameter.Number, value, frame);
                 _ = _copies.TryWriteBound(slot, value);
                 begins = begins || parameter.Begins(edge, value);
-                parameter.Repeats = _started && _changeFrame <= _lastScheduledFrame && !parameter.IsTrigger;
-                repeats = repeats || parameter.Repeats;
-            }
-
-            // After a long frame, the sound can be past an event that comes after these changes, such as the end of a note that starts now.
-            for (int slot = 0; repeats && slot < boundCount; ++slot)
-            {
-                LinkedParameter parameter = _slots[slot];
-                if (parameter.Repeats)
-                {
-                    parameter.Repeats = false;
-                    _sink.RepeatParameter(parameter.Number, _changeFrame);
-                }
             }
 
             if (0 < copy.DrainParameters(_copies) && _started)
             {
-                // The sound comes to these events after the live changes, except to one that plays while the message is on its way.
-                copy.Renderer.RepeatEventsSince(Math.Min(_changeFrame, _sink.GraphFrame));
+                copy.Renderer.RepeatEventsSince(_changeFrame);
             }
 
             if (begins && _started)
@@ -190,7 +179,7 @@ namespace WallstopStudios.DxAudio
 
             LinkedParameter parameter = FindParameter(copy, address);
             _sink.ScheduleParameter(NumberOf(parameter), frame, value);
-            _lastScheduledFrame = Math.Max(_lastScheduledFrame, frame);
+            _hasSchedule = true;
             if (parameter.Begins(value))
             {
                 _startFrames.Insert(CountStartsBefore(frame), frame);
@@ -245,7 +234,7 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        /// <summary>Runs <paramref name="copy"/> to one lead ahead of the sound, where a scheduled change still arrives in time.</summary>
+        /// <summary>Runs <paramref name="copy"/> past one lead ahead of the sound, where a scheduled change still arrives in time.</summary>
         private void Follow(DspLiveGraphProducer copy)
         {
             if (!_started)
@@ -254,7 +243,8 @@ namespace WallstopStudios.DxAudio
             }
 
             long from = copy.NextSchedulableFrame;
-            copy.Renderer.FollowTo(NextSchedulableFrame(copy));
+            // A change that a script scheduled for the first free frame comes before the live changes of the next update, as on the main thread.
+            copy.Renderer.FollowTo(Math.Max(from, _sink.GraphFrame + _leadFrames + 1L));
             int passed = CountStartsBefore(copy.NextSchedulableFrame);
             if (0 < passed && from <= _startFrames[passed - 1])
             {
@@ -322,10 +312,7 @@ namespace WallstopStudios.DxAudio
             /// <summary>The platform's number of the parameter, or -1 before it has one.</summary>
             public int Number { get; set; } = -1;
 
-            /// <summary>Whether the scheduled changes that have passed apply again after the live ones of this update.</summary>
-            public bool Repeats { get; set; }
-
-            /// <summary>Whether each value above 0 is a hit, so that a second one sounds twice.</summary>
+            /// <summary>Whether each value above 0 is a hit.</summary>
             public bool IsTrigger { get; }
 
             private readonly bool _isGate;

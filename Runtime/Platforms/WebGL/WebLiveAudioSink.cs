@@ -169,10 +169,7 @@ namespace WallstopStudios.DxAudio.WebGL
         private static extern void DxAudioWebExpectGraphStart(int handle, double frame);
 
         [DllImport("__Internal")]
-        private static extern void DxAudioWebPostGraph(int handle, int parameter, float value);
-
-        [DllImport("__Internal")]
-        private static extern void DxAudioWebRepeatGraph(int handle, int parameter, double frame);
+        private static extern void DxAudioWebPostGraph(int handle, int parameter, float value, double frame);
 
         [DllImport("__Internal")]
         private static extern void DxAudioWebRestoreGraph(int handle, int parameter, float value);
@@ -290,14 +287,9 @@ namespace WallstopStudios.DxAudio.WebGL
             DxAudioWebBindGraph(_handle, parameter);
         }
 
-        void ILiveGraphSink.PostParameter(int parameter, float value)
+        void ILiveGraphSink.PostParameter(int parameter, float value, long frame)
         {
-            DxAudioWebPostGraph(_handle, parameter, value);
-        }
-
-        void ILiveGraphSink.RepeatParameter(int parameter, long frame)
-        {
-            DxAudioWebRepeatGraph(_handle, parameter, frame);
+            DxAudioWebPostGraph(_handle, parameter, value, frame);
         }
 
         void ILiveGraphSink.RestoreParameter(int parameter, float value)

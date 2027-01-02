@@ -771,12 +771,8 @@ var DxAudioWebBridgeLibrary = {
         DxAudioWebBridge.expectStart(DxAudioWebBridge.streams[handle], ["expect", frame]);
     },
 
-    DxAudioWebPostGraph: function (handle, parameter, value) {
-        DxAudioWebBridge.callGraph(DxAudioWebBridge.streams[handle], ["post", parameter, value]);
-    },
-
-    DxAudioWebRepeatGraph: function (handle, parameter, frame) {
-        DxAudioWebBridge.callGraph(DxAudioWebBridge.streams[handle], ["repeat", parameter, frame]);
+    DxAudioWebPostGraph: function (handle, parameter, value, frame) {
+        DxAudioWebBridge.callGraph(DxAudioWebBridge.streams[handle], ["post", parameter, value, frame]);
     },
 
     DxAudioWebRestoreGraph: function (handle, parameter, value) {

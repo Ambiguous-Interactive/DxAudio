@@ -116,9 +116,9 @@ namespace WallstopStudios.DxAudio.Worklet
         }
 
         [UnmanagedCallersOnly(EntryPoint = "dx_post")]
-        public static void Post(int handle, int parameter, float value)
+        public static void Post(int handle, int parameter, float value, double frame)
         {
-            Voices[handle].Post(parameter, value);
+            Voices[handle].Post(parameter, value, (long)frame);
         }
 
         [UnmanagedCallersOnly(EntryPoint = "dx_drain")]
@@ -131,12 +131,6 @@ namespace WallstopStudios.DxAudio.Worklet
         public static void Restore(int handle, int parameter, float value)
         {
             Voices[handle].Restore(parameter, value);
-        }
-
-        [UnmanagedCallersOnly(EntryPoint = "dx_repeat")]
-        public static void Repeat(int handle, int parameter, double frame)
-        {
-            Voices[handle].Repeat(parameter, (long)frame);
         }
 
         [UnmanagedCallersOnly(EntryPoint = "dx_schedule")]
