@@ -16,7 +16,11 @@ Firefox needs a display for WebGL, also in headless mode. ``xvfb-run`` gives one
 from __future__ import annotations
 
 import importlib
-from typing import Protocol, cast
+import time
+from typing import TYPE_CHECKING, Protocol, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 ENGINES: tuple[str, ...] = ("chromium", "firefox", "webkit")
 # Playwright lifts the rule that a page makes no sound before its first click. The shim holds WebKit's contexts instead.
@@ -53,11 +57,18 @@ class _Mouse(Protocol):
     def click(self, x: float, y: float) -> None: ...
 
 
+class _ConsoleMessage(Protocol):
+    @property
+    def text(self) -> str: ...
+
+
 class _Page(Protocol):
     @property
     def mouse(self) -> _Mouse: ...
     def goto(self, url: str) -> object: ...
     def evaluate(self, expression: str) -> object: ...
+    def on(self, event: str, listener: Callable[[_ConsoleMessage], None]) -> None: ...
+    def wait_for_timeout(self, milliseconds: float) -> None: ...
     def is_closed(self) -> bool: ...
 
 
@@ -98,6 +109,8 @@ class EnginePage:
                 firefox_user_prefs=FIREFOX_PREFERENCES if engine == "firefox" else None
             )
             self._page = self._browser.new_page()
+            self._logs: list[str] = []
+            self._page.on("console", lambda message: self._logs.append(message.text))
         except self._errors as error:
             self._driver.stop()
             raise DriveFailure(f"{engine} did not start: {error}") from error
@@ -108,6 +121,21 @@ class EnginePage:
             self._page.goto(url)
         except self._errors as error:
             raise DriveFailure(f"{self.engine} could not open {url}: {error}") from error
+
+    def wait_for_log(self, text: str, seconds: float) -> bool:
+        """Wait for a console line, and ask the page nothing.
+
+        Playwright counts each ``evaluate`` in Firefox as a click, and the page may then play sound.
+        """
+        deadline = time.monotonic() + seconds
+        try:
+            while not any(text in line for line in self._logs):
+                if time.monotonic() >= deadline or self.poll() is not None:
+                    return False
+                self._page.wait_for_timeout(250.0)
+        except self._errors:
+            return False
+        return True
 
     def evaluate(self, expression: str, *, await_promise: bool = False) -> object:
         # Playwright waits for each promise, so a caller that does not want that must not return one.

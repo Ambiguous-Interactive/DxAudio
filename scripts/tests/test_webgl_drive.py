@@ -680,6 +680,7 @@ def _worklet_page(**overrides: object) -> dict[str, object]:
         "stoppedLevel": 0.0,
         "changeMilliseconds": [0.0, 21.3],
         "otherVoices": 3,
+        "otherVoicesPlaying": 3,
     }
     return {**page, **overrides}
 
@@ -699,6 +700,8 @@ class WorkletPageTests(unittest.TestCase):
             {"gapsAfterOtherVoices": 1},
             {"gapsAfterShow": 1},
             {"gapsOfBlockedThread": 0},
+            {"otherVoicesPlaying": 2},
+            {"otherVoicesPlaying": None},
             {"stallStepDecibels": -39.9},
             {"hideStepDecibels": None},
             {"stallLevel": 0.0},
@@ -769,8 +772,8 @@ class FakeEnginePage:
         if expression.startswith("window.__playWorklet("):
             assert await_promise
             return _worklet_page()
-        if expression == webgl_drive.WAITING_FOR_CLICK_EXPRESSION:
-            return True
+        if self.log and self.log[0].startswith("open index.html"):
+            assert "click" in self.log, "Firefox counts a question to the page as its first click."
         if expression == webgl_drive.VISIBILITY_READY_PROBE_EXPRESSION:
             return "click" in self.log and not self.hides
         if expression == webgl_drive.DONE_PROBE_EXPRESSION:
@@ -781,6 +784,10 @@ class FakeEnginePage:
             self.log.append("show")
             self.hides = True
         return None
+
+    def wait_for_log(self, text: str, seconds: float) -> bool:
+        del seconds
+        return text in '{"event":"phase","name":"live"}'
 
     def evaluate_text(self, expression: str) -> str:
         return json.dumps(self.report) if expression == webgl_drive.REPORT_EXPRESSION else ""
@@ -869,6 +876,17 @@ class EnginePageTests(unittest.TestCase):
                 if "missing" in url:
                     raise FakeError("refused")
 
+            def on(self, event: str, listener: Callable[[types.SimpleNamespace], None]) -> None:
+                assert event == "console"
+                self.listener = listener
+
+            def wait_for_timeout(self, milliseconds: float) -> None:
+                del milliseconds
+                calls.append("wait")
+                if "gone" in calls:
+                    raise FakeError("closed")
+                self.listener(types.SimpleNamespace(text=f"line {calls.count('wait')}"))
+
             def evaluate(self, expression: str) -> object:
                 if expression == "throw":
                     raise FakeError("thrown")
@@ -933,6 +951,17 @@ class EnginePageTests(unittest.TestCase):
         assert page.poll() == 1
         page.close()
         assert self.calls[-2:] == ["close", "stop"]
+
+    def test_a_console_line_ends_the_wait_without_a_question_to_the_page(self) -> None:
+        page = webgl_engines.EnginePage("firefox")
+        assert page.wait_for_log("line 2", 60.0)
+        assert page.wait_for_log("line 1", 0.0)
+        assert self.calls[1:] == ["wait", "wait"]
+        assert not page.wait_for_log("line 99", 0.0)
+        self.calls.append("gone")
+        assert not page.wait_for_log("line 99", 60.0)
+        self.calls.append("crash")
+        assert not page.wait_for_log("line 99", 60.0)
 
     def test_only_firefox_gets_the_preferences_that_hold_the_sound(self) -> None:
         webgl_engines.EnginePage("webkit").close()

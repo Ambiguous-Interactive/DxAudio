@@ -689,18 +689,18 @@ const tests = {
 };
 
 (async () => {
-    const only = process.argv[2];
-    for (const [name, test] of Object.entries(tests)) {
-        if (!only || name.includes(only)) {
-            try {
-                await test();
-            } catch (error) {
-                console.error(`FAILED: ${name}`);
-                throw error;
-            }
+    const only = process.argv[2] || "";
+    const chosen = Object.entries(tests).filter(([name]) => name.includes(only));
+    assert(chosen.length > 0, `No test has a name with "${only}".`);
+    for (const [name, test] of chosen) {
+        try {
+            await test();
+        } catch (error) {
+            console.error(`FAILED: ${name}`);
+            throw error;
         }
     }
-    console.log(`${Object.keys(tests).length} worklet tests passed.`);
+    console.log(`${chosen.length} worklet tests passed.`);
 })().catch((error) => {
     console.error(error);
     process.exitCode = 1;

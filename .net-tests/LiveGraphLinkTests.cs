@@ -92,6 +92,23 @@ namespace WallstopStudios.DxAudio.Tests
             );
         }
 
+        private static DspModuleDefinition CreateRack()
+        {
+            return new DspModuleDefinition(
+                "Rack",
+                new[] { DspModuleNodeDefinition.ForSource("osc", () => new DspPolyBlepOscillator { FrequencyHz = 2_000f }), DspModuleNodeDefinition.ForChain("rack", () =>
+                    {
+                        DspChain chain = new();
+                        chain.Add(new DspFilter());
+                        chain.Add(new DspFilter());
+                        return chain;
+                    }) },
+                new[] { DspModuleEdgeDefinition.ForAudio("osc", "rack") },
+                string.Empty,
+                "rack"
+            );
+        }
+
         private static DspModuleDefinition CreatePulse()
         {
             return new DspModuleDefinition(
@@ -198,7 +215,7 @@ namespace WallstopStudios.DxAudio.Tests
         public void TheSilentCopyHasTheLevelsOfTheGraphThatPlays()
         {
             int compared = 0;
-            int ambiguous = 0;
+            int overlapping = 0;
             for (int seed = 0; seed < 60; ++seed)
             {
                 Random random = new(seed);
@@ -213,12 +230,10 @@ namespace WallstopStudios.DxAudio.Tests
                 // A graph cannot tell a new knob value from the same value of a wire, and no wire runs on the copy.
                 _ = parameters.RemoveAll(item => HasWire(graph, item.Address));
                 List<(DspParameterAddress Address, long Frame)> events = new();
-                HashSet<(string Path, int Effect, string Key)> unclear = new();
                 for (int step = 0; step < 60; ++step)
                 {
                     (DspParameterAddress address, DspParameterDescriptor descriptor) = parameters[random.Next(parameters.Count)];
                     float value = RandomValue(random, descriptor);
-                    (string Path, int Effect, string Key) name = (address.Node.ToString(), address.EffectIndex ?? -1, address.Key);
                     long next = link.NextSchedulableFrame(copy);
                     if (random.Next(3) == 0)
                     {
@@ -226,15 +241,13 @@ namespace WallstopStudios.DxAudio.Tests
                         if (link.TrySchedule(copy, frame, address, value))
                         {
                             events.Add((address, frame));
-                            _ = unclear.Remove(name);
                         }
                     }
                     else if (channel.TryWrite(address, value))
                     {
                         // The copy runs one lead ahead, so it has an event from inside the lead before this change, and the sound after it.
                         long playing = sink.Voice.Frame;
-                        bool overlaps = events.Exists(item => item.Address.Equals(address) && playing <= item.Frame && item.Frame < next);
-                        _ = overlaps ? unclear.Add(name) : unclear.Remove(name);
+                        overlapping += events.Exists(item => item.Address.Equals(address) && playing <= item.Frame && item.Frame < next) ? 1 : 0;
                     }
 
                     link.Pump(copy, channel);
@@ -250,14 +263,12 @@ namespace WallstopStudios.DxAudio.Tests
                 link.Pump(copy, channel);
                 List<(string Path, int Effect, string Key, float Value, bool IsGate)> expected = Capture(sink.Voice.Producer);
                 List<(string Path, int Effect, string Key, float Value, bool IsGate)> actual = Capture(copy);
-                ambiguous += expected.RemoveAll(item => unclear.Contains((item.Path, item.Effect, item.Key)));
-                _ = actual.RemoveAll(item => unclear.Contains((item.Path, item.Effect, item.Key)));
                 compared += expected.Count;
                 Assert.That(actual, Is.EquivalentTo(expected), $"seed {seed}");
             }
 
             Assert.That(compared, Is.GreaterThan(1_000));
-            Assert.That(ambiguous, Is.InRange(1, compared / 20));
+            Assert.That(overlapping, Is.GreaterThan(20));
         }
 
         [Test]
@@ -730,19 +741,7 @@ namespace WallstopStudios.DxAudio.Tests
         [Test]
         public void AChangeOfARackAndOneOfItsEffectApplyInTheOrderOfTheirSlots()
         {
-            DspModuleDefinition rack = new(
-                "Rack",
-                new[] { DspModuleNodeDefinition.ForSource("osc", () => new DspPolyBlepOscillator { FrequencyHz = 2_000f }), DspModuleNodeDefinition.ForChain("rack", () =>
-                    {
-                        DspChain chain = new();
-                        chain.Add(new DspFilter());
-                        chain.Add(new DspFilter());
-                        return chain;
-                    }) },
-                new[] { DspModuleEdgeDefinition.ForAudio("osc", "rack") },
-                string.Empty,
-                "rack"
-            );
+            DspModuleDefinition rack = CreateRack();
             (DspLiveGraphProducer expected, _) = Prepare(rack);
             (DspLiveGraphProducer copy, DspGraph graph) = Prepare(rack);
             HostedSink sink = new() { GraphState = LiveGraphState.Ready };
@@ -794,6 +793,7 @@ namespace WallstopStudios.DxAudio.Tests
 
                 voice.Schedule(gain, 200L, 0.9f);
                 voice.Schedule(gain, 100L, 0.1f);
+                Assert.That(voice.Producer.Renderer.ScheduledEventCount, Is.EqualTo(0 < lateBlocks ? 1 : 2), "A late hit before one that is due already would sound twice.");
                 voice.Schedule(pulseWidth, 100L, 0.25f);
                 for (int block = 0; block < 8; ++block)
                 {
@@ -823,19 +823,22 @@ namespace WallstopStudios.DxAudio.Tests
         public void LateChangesInAnyOrderLeaveTheLevelsOfAVoiceThatGotThemInTime()
         {
             const int Blocks = 9;
-            int dropped = 0;
+            int reordered = 0;
+            DspParameterAddress[] parameters = { new("osc", "gain"), new("rack", "frequencyHz"), new("rack", "0.frequencyHz"), new("rack", "1.frequencyHz") };
             for (int seed = 0; seed < 500; ++seed)
             {
                 Random random = new(seed);
                 WorkletVoice[] voices = new WorkletVoice[2];
                 for (int index = 0; index < voices.Length; ++index)
                 {
-                    (_, DspGraph graph) = Prepare(CreateTone());
+                    (_, DspGraph graph) = Prepare(CreateRack());
                     HostedSink sink = new();
                     Assert.That(new LiveGraphLink().TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
                     voices[index] = sink.Voice;
-                    _ = voices[index].AddParameter(new("osc", "gain"));
-                    _ = voices[index].AddParameter(new("osc", "pulseWidth"));
+                    foreach (DspParameterAddress parameter in parameters)
+                    {
+                        _ = voices[index].AddParameter(parameter);
+                    }
                 }
 
                 // Frames on a coarse grid make ties and frames at the edge of a block common. A tie keeps the last call in both voices.
@@ -844,7 +847,10 @@ namespace WallstopStudios.DxAudio.Tests
                 int changeCount = changes.Length;
                 for (int index = 0; index < changeCount; ++index)
                 {
-                    changes[index] = (random.Next(2), random.Next(Blocks * 2) * (BlockFrames / 2), 0.1f + (0.05f * index));
+                    int changedParameter = random.Next(parameters.Length);
+                    float level = (0.1f + (0.05f * index)) * (0 < changedParameter ? 10_000f : 1f);
+                    changes[index] = (changedParameter, random.Next(Blocks * 2) * (BlockFrames / 2), level);
+                    reordered += 0 < index && changes[index].Frame < changes[index - 1].Frame ? 1 : 0;
                     voices[0].Schedule(changes[index].Parameter, changes[index].Frame, changes[index].Value);
                 }
 
@@ -856,8 +862,6 @@ namespace WallstopStudios.DxAudio.Tests
                         {
                             voices[1].Schedule(parameter, frame, value);
                         }
-
-                        dropped += changeCount - voices[1].Producer.Renderer.ScheduledEventCount;
                     }
 
                     voices[0].Render(BlockFrames);
@@ -869,7 +873,7 @@ namespace WallstopStudios.DxAudio.Tests
                 }
             }
 
-            Assert.That(dropped, Is.GreaterThan(100), "The histories must hold changes that come after a later one.");
+            Assert.That(reordered, Is.GreaterThan(500), "The histories must hold changes that come after a later one.");
         }
 
         [Test]

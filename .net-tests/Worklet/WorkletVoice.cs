@@ -21,7 +21,7 @@ namespace WallstopStudios.DxAudio.Worklet
         private readonly DspLiveParameterChannel _channel;
         private readonly List<DspParameterAddress> _parameters = new();
 
-        // The renderer keeps its schedule for a restart and takes a limited number of changes, so this list has the same limit.
+        // In the order of the frames. The renderer keeps its schedule for a restart and takes a limited number of changes, so this list has the same limit.
         private readonly List<(int Parameter, long Frame, float Value)> _schedule = new();
 
         private long _startFrame = -1L;
@@ -105,18 +105,25 @@ namespace WallstopStudios.DxAudio.Worklet
             _ = _producer.TryApplyParameter(_parameters[parameter], value);
         }
 
-        /// <summary>Schedules a change. One that comes late applies to the audio that renders next.</summary>
+        /// <summary>Schedules a change. One that comes late applies to the audio that renders next, and a later change of the same parameter still wins.</summary>
         public void Schedule(int parameter, long frame, float value)
         {
             long next = _producer.NextSchedulableFrame;
             bool isLate = frame < next;
-            if (!isLate || !IsReplaced(parameter, frame, next))
+            int place = _schedule.Count;
+            while (0 < place && frame < _schedule[place - 1].Frame)
+            {
+                --place;
+            }
+
+            if (!isLate || !IsReplaced(place, parameter, next))
             {
                 _ = _producer.TryScheduleParameter(Math.Max(frame, next), _parameters[parameter], value);
+                RepeatLater(place, parameter, next);
             }
 
             _isLate = _isLate || isLate;
-            _schedule.Add((parameter, frame, value));
+            _schedule.Insert(place, (parameter, frame, value));
         }
 
         /// <summary>Goes back to the first frame and the first levels. Each scheduled change then plays on its own frame, as on the main thread.</summary>
@@ -144,17 +151,34 @@ namespace WallstopStudios.DxAudio.Worklet
         }
 
         // Whether a change for a later frame already applies by the next one, so that its value stays.
-        private bool IsReplaced(int parameter, long frame, long next)
+        private bool IsReplaced(int place, int parameter, long next)
         {
-            foreach ((int other, long scheduled, _) in _schedule)
+            int count = _schedule.Count;
+            for (int index = place; index < count && _schedule[index].Frame <= next; ++index)
             {
-                if (other == parameter && frame < scheduled && scheduled <= next)
+                if (_schedule[index].Parameter == parameter)
                 {
                     return true;
                 }
             }
 
             return false;
+        }
+
+        // An address without an effect changes each effect of its chain, so it and the address of one effect can hide each other.
+        private void RepeatLater(int place, int parameter, long next)
+        {
+            DspParameterAddress late = _parameters[parameter];
+            int count = _schedule.Count;
+            for (int index = place; index < count && _schedule[index].Frame <= next; ++index)
+            {
+                (int other, _, float value) = _schedule[index];
+                DspParameterAddress later = _parameters[other];
+                if (later.Node.Equals(late.Node) && string.Equals(later.Key, late.Key, StringComparison.Ordinal))
+                {
+                    _ = _producer.TryScheduleParameter(next, later, value);
+                }
+            }
         }
     }
 }

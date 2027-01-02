@@ -58,6 +58,8 @@ MODULE_ID_BYTES = 16
 REBUILD = "Run `uv run scripts/web_worklet.py --build` and commit the module with module.json."
 _BLANK = re.compile(r"\s+")
 _CODE = re.compile(r"\S")
+# Two characters that C# reads as one token when nothing is between them.
+_ONE_TOKEN = re.compile(r"\w\w|[-+*/%&|^<>=!?:.]{2}")
 
 
 class WorkletFailure(Exception):
@@ -111,6 +113,9 @@ def strip_comments(source: str) -> str:
             end = index
         # The text after a hole of an interpolated string can look like a comment. Code follows it, before its end.
         if index < end and not masked[index:end].strip():
+            # `new/**/Voice()` is not `newVoice()`.
+            if _ONE_TOKEN.fullmatch("".join(output[-1:])[-1:] + source[end : end + 1]):
+                output.append(" ")
             index = end
             continue
         code = _CODE.search(masked, index)

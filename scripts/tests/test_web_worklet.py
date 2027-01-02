@@ -126,6 +126,9 @@ class CommentTests(unittest.TestCase):
         cases = {
             "a; // b\nc;": "a;\nc;",
             "a /* b\n c */ d": "a  d",
+            "new/**/Voice();": "new Voice();",
+            "a +/* b */+c;": "a + +c;",
+            "f(/* b */1)": "f(1)",
             "/// <summary>x</summary>\n  int a;\r\n\n": "int a;",
             'x = "// y";': 'x = "// y";',
             'x = "/* y */"; // z': 'x = "/* y */";',

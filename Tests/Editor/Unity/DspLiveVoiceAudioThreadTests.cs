@@ -325,7 +325,6 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             Assert.That(voice.NextSchedulableFrame, Is.GreaterThan(48_000L));
 
             voice.StopLive();
-            Sink.GraphFrame = 0L;
             Assert.That(Sink.StopCount, Is.EqualTo(1));
             Assert.That(voice.NextSchedulableFrame, Is.Zero);
             Assert.That(voice.StartLive(), Is.True);
@@ -519,6 +518,7 @@ namespace WallstopStudios.DxAudio.Tests.Editor
             public void Stop()
             {
                 ++StopCount;
+                GraphFrame = 0L;
                 _queuedFrames = 0L;
                 _playedFrames = 0L;
             }

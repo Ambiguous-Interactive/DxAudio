@@ -160,15 +160,16 @@ window.__playWorklet = async function (source, folder, options) {
 
     // Later voices start while the first one plays.
     var others = [];
-    var mark = context.currentTime;
     for (var index = 1; index < settings.voices; ++index) {
         others.push(openVoice());
     }
     for (var other of others) {
         await waitUntilReady(other.handle);
+        library.DxAudioWebStartGraph(other.handle);
     }
     await pause(1200.0);
     result.otherVoices = others.length;
+    result.otherVoicesPlaying = others.filter((voice) => library.DxAudioWebGetGraphFrame(voice.handle) > sampleRate * 0.5).length;
     result.gapsAfterOtherVoices = gaps();
     result.deviceGapsAfterOtherVoices = deviceGaps();
     others.forEach((voice) => library.DxAudioWebDestroyStream(voice.handle));

@@ -683,6 +683,31 @@ namespace WallstopStudios.DxAudio
             RenderedFrames = end;
         }
 
+        /// <summary>Applies the events from <paramref name="frame"/> to the present frame again, after a change that came before them.</summary>
+        internal void RepeatEventsSince(long frame)
+        {
+            int last = _eventIndex;
+            int first = last;
+            while (0 < first && frame <= _events[first - 1].Frame)
+            {
+                --first;
+            }
+
+            if (first == last || !IsPrepared || IsBusy || !CanResumePlayback())
+            {
+                return;
+            }
+
+            using ParameterScope parameters = new(this);
+            using DspGraph.CallScope scope = new(_graph);
+            using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
+            for (int index = first; index < last && !StopPending; ++index)
+            {
+                ScheduledEvent item = _events[index];
+                _ = TryApplyResolved(item.NodeIndex, item.EffectIndex, item.ParameterKey, item.Value, item.CheckAtWrite, item.TargetIndex);
+            }
+        }
+
         internal DspGraph.ControlScope EnterControls()
         {
             return DspGraph.ControlScope.Enter(_graph);

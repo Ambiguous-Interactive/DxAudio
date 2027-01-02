@@ -139,7 +139,12 @@ namespace WallstopStudios.DxAudio
                 begins = begins || parameter.Begins(edge, value);
             }
 
-            _ = copy.DrainParameters(_copies);
+            if (0 < copy.DrainParameters(_copies) && _started)
+            {
+                // The sound comes to these events after the live changes.
+                copy.Renderer.RepeatEventsSince(_sink.GraphFrame);
+            }
+
             if (begins && _started)
             {
                 _sink.ExpectStart(0L);
@@ -219,10 +224,6 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Runs <paramref name="copy"/> to one lead ahead of the sound, where a scheduled change still arrives in time.</summary>
-        /// <remarks>
-        /// A live change less than one lead before a scheduled change of the same parameter comes after it on the copy, and before
-        /// it in the sound. That is only heard when the device changes, or the platform fails, before the next change.
-        /// </remarks>
         private void Follow(DspLiveGraphProducer copy)
         {
             if (!_started)

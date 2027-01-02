@@ -31,7 +31,8 @@ Examples::
     uv run --no-project scripts/unity/unity_validation.py drive \\
         --build-dir "$RUNNER_TEMP/dxaudio-results-6000.5.2f1-webgl/webgl-build"
     uv run --no-project --with playwright==1.66.1 \\
-        scripts/unity/unity_validation.py listen --engine webkit
+        scripts/unity/unity_validation.py listen --engine webkit \\
+        --report-dir "$RUNNER_TEMP/webgl-listen"
 """
 
 from __future__ import annotations
@@ -134,10 +135,7 @@ WEBKIT_MAX_PARAM_LATENCY_MS = 60.0
 # The stall is 250 ms long. A player at 60 fps has no frame of this length by itself.
 LIVE_MINIMUM_STALL_MS = 250.0
 FIRST_CLICK_SECONDS = 5.0
-WAITING_FOR_CLICK_EXPRESSION = (
-    "(() => { const r = window.__audioReport; "
-    "return Boolean(r) && r.phase === 'live' && r.live !== null; })()"
-)
+WAITING_FOR_CLICK_LOG = '"event":"phase","name":"live"'
 VISIBILITY_READY_PROBE_EXPRESSION = (
     "(() => { const r = window.__audioReport; const v = r && r.visibility; "
     "return Boolean(v && v.ready === true && v.triggered !== true); })()"
@@ -1565,17 +1563,11 @@ def _run_visibility_cycle(
     )
 
 
-def _click_when_silent(
-    connection: PageConnection, browser_process: BrowserState, timeout_seconds: float
-) -> None:
+def _click_when_silent(page: EnginePage, timeout_seconds: float) -> None:
     """Make the page's first click when its live voice waits for it."""
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline and browser_process.poll() is None:
-        if connection.evaluate(WAITING_FOR_CLICK_EXPRESSION) is True:
-            time.sleep(1.5)
-            connection.click(300, 200)
-            return
-        time.sleep(0.25)
+    if page.wait_for_log(WAITING_FOR_CLICK_LOG, timeout_seconds):
+        time.sleep(1.5)
+        page.click(300, 200)
 
 
 def _poll_for_report(
@@ -1683,9 +1675,9 @@ def _open_browser(
         _stop_process(process)
 
 
-def _first_click(connection: PageConnection, browser: BrowserState, options: DriveOptions) -> None:
+def _first_click(connection: PageConnection, options: DriveOptions) -> None:
     if options.engine != "chromium":
-        _click_when_silent(connection, browser, options.timeout_seconds)
+        _click_when_silent(cast("EnginePage", connection), options.timeout_seconds)
         return
     if _wait_for_document_ready(connection, 30.0):
         try:
@@ -1731,7 +1723,7 @@ def run_drive(options: DriveOptions) -> int:
             url += "&holdSound=1"
         print(f"WebGL drive: serving {serve_dir} on port {server.port}.", flush=True)
         with _open_browser(options, url, profile_dir) as (connection, browser):
-            _first_click(connection, browser, options)
+            _first_click(connection, options)
             report, stall = _poll_for_report(
                 connection,
                 browser,
@@ -1815,6 +1807,10 @@ def evaluate_worklet_page(result: object, engine: str) -> list[Finding]:
             findings.append(_fail(f"{engine} had {gaps} gap(s) {label}"))
     if _coerce_int(page.get("gapsOfBlockedThread")) == 0:
         findings.append(_fail(f"{engine} counted no gap when the audio thread stood still"))
+    others = _coerce_int(page.get("otherVoices"))
+    playing = _coerce_int(page.get("otherVoicesPlaying"))
+    if playing < others:
+        findings.append(_fail(f"{engine} played only {playing} of {others} later voices"))
     loudest = -200.0
     for key in ("stallStepDecibels", "hideStepDecibels"):
         step = _optional_finite_float(page.get(key))
@@ -1839,7 +1835,7 @@ def evaluate_worklet_page(result: object, engine: str) -> list[Finding]:
             _note(
                 f"{engine} played the worklet: 0 gaps, also in a page stall of 250 ms, loudest step "
                 f"{loudest:.1f} dBFS, a change sounds after at most {worst or 0.0:.1f} ms, "
-                f"{_coerce_int(page.get('otherVoices')) + 1} voices"
+                f"{playing + 1} voices"
             )
         )
     return findings
