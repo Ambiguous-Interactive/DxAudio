@@ -309,7 +309,7 @@ namespace WallstopStudios.DxAudio.Tests
 
             sink.IsPaused = false;
             link.Pump(copy, channel);
-            Assert.That(sink.Calls, Is.EqualTo(new[] { "add osc gain", "bind 0", "add env gate", "bind 1", "post 0 0.75", "post 1 1", "start" }));
+            Assert.That(sink.Calls, Is.EqualTo(new[] { "add osc gain", "bind 0", "add env gate", "bind 1", "post 0 0.75 at 0", "post 1 1 at 0", "start" }));
             Assert.That(link.HasPlayed, Is.True);
 
             link.Pump(copy, channel);
@@ -331,7 +331,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(channel.TryWrite(new("env", "gate"), 0f), Is.True);
             link.Pump(copy, channel);
 
-            Assert.That(sink.Calls, Is.EqualTo(new[] { "add env gate", "bind 0", "post 0 1", "post 0 0" }));
+            Assert.That(sink.Calls, Is.EqualTo(new[] { "add env gate", "bind 0", "post 0 1 at 0", "post 0 0 at 0" }));
         }
 
         [Test]
@@ -1386,8 +1386,83 @@ namespace WallstopStudios.DxAudio.Tests
             }
         }
 
+        // A script opens a gate for the first free frame and closes it live in a later update, all while the graph loads or the output waits.
         [Test]
-        public void TheCopyWaitsWithAClockThatHasNotStarted()
+        public void ATapEndsItsNoteWhileTheVoiceCannotPlay([Values] bool loads, [Values(0, 1, 2, 5)] int updatesAfterTheClose, [Values(1, 2, 3)] int held, [Values] bool opensAgain)
+        {
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
+            DspLiveParameterChannel channel = new(Capacity);
+            HostedSink sink = new() { GraphState = loads ? LiveGraphState.Loading : LiveGraphState.Ready };
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            link.Start(copy);
+            DspParameterAddress gate = new("env", "gate");
+            if (!loads)
+            {
+                link.Pump(copy, channel);
+                sink.Voice.Render(BlockFrames);
+                link.Pump(copy, channel);
+                sink.IsPaused = true;
+            }
+
+            long opened = link.NextSchedulableFrame(copy);
+            Assert.That(link.TrySchedule(copy, opened, gate, 1f), Is.True);
+            Assert.That(link.NextSchedulableFrame(copy), Is.EqualTo(opened), "The frame stays good for the whole update.");
+            for (int update = 0; update < held; ++update)
+            {
+                link.Pump(copy, channel);
+            }
+
+            Assert.That(channel.TryWrite(gate, 0f), Is.True);
+            if (opensAgain)
+            {
+                link.Pump(copy, channel);
+                Assert.That(link.TrySchedule(copy, opened, gate, 1f), Is.False, "An earlier update used this frame.");
+                Assert.That(link.TrySchedule(copy, link.NextSchedulableFrame(copy), gate, 1f), Is.True);
+            }
+
+            for (int update = 0; update < updatesAfterTheClose; ++update)
+            {
+                link.Pump(copy, channel);
+            }
+
+            sink.GraphState = LiveGraphState.Ready;
+            sink.IsPaused = false;
+            for (int update = 0; update < 200; ++update)
+            {
+                link.Pump(copy, channel);
+                sink.Voice.Render(BlockFrames);
+                sink.Voice.Render(BlockFrames);
+            }
+
+            Assert.That(link.HasActiveSources(copy, channel), Is.EqualTo(opensAgain));
+            Assert.That(Capture(sink.Voice.Producer), Has.Some.EqualTo(("env", -1, "gate", opensAgain ? 1f : 0f, true)));
+            Assert.That(Capture(copy), Is.EqualTo(Capture(sink.Voice.Producer)));
+        }
+
+        [Test]
+        public void ANoteOfAGraphThatNeverLoadsSoundsOnTheMainThread()
+        {
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
+            DspLiveParameterChannel channel = new(Capacity);
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(new HostedSink(), graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            link.Start(copy);
+            Assert.That(link.TrySchedule(copy, link.NextSchedulableFrame(copy), new("env", "gate"), 1f), Is.True);
+            for (int update = 0; update < 10; ++update)
+            {
+                link.Pump(copy, channel);
+            }
+
+            link.Close();
+            float[] block = new float[BlockFrames * Channels];
+            copy.Render(block, BlockFrames, Channels, 0L);
+            copy.Render(block, BlockFrames, Channels, BlockFrames);
+            Assert.That(block[block.Length - 1], Is.GreaterThan(0f));
+        }
+
+        [Test]
+        public void TheCopyWaitsWithAClockThatStandsStill()
         {
             (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
             DspLiveParameterChannel channel = new(Capacity);
@@ -1398,7 +1473,7 @@ namespace WallstopStudios.DxAudio.Tests
             long first = link.NextSchedulableFrame(copy);
             Assert.That(link.TrySchedule(copy, first, new("env", "gate"), 1f), Is.True);
 
-            // A title screen before the first click: the voice has started, and the browser plays nothing yet.
+            // The voice has started, and its output plays nothing for many updates.
             for (int update = 0; update < 1_000; ++update)
             {
                 link.Pump(copy, channel);

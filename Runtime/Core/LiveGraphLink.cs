@@ -42,7 +42,7 @@ namespace WallstopStudios.DxAudio
         private DspLiveParameterChannel _copies;
         private long _leadFrames;
 
-        // Where a live change of this update applies on the main thread. The sound is about one lead before it.
+        // The first free frame of this update, where its live changes apply on the main thread. The sound is about one lead before it.
         private long _changeFrame;
 
         // One past the last change that a script scheduled for the first free frame.
@@ -87,6 +87,7 @@ namespace WallstopStudios.DxAudio
             _copies?.ClearPending();
             _startPending = false;
             _started = false;
+            _changeFrame = 0L;
             _pastFrame = 0L;
             HasPlayed = false;
             LastPumpMilliseconds = 0d;
@@ -110,13 +111,14 @@ namespace WallstopStudios.DxAudio
         /// <summary>Sends the changes of <paramref name="channel"/> to the platform and applies them to <paramref name="copy"/>.</summary>
         public void Pump(DspLiveGraphProducer copy, DspLiveParameterChannel channel)
         {
-            if (!CanSend())
+            // While the graph loads or the output waits, a change waits too, and the next one replaces it. Only a schedule for the first free frame needs the order.
+            if (!CanSend() && _pastFrame <= _changeFrame)
             {
                 return;
             }
 
             long startTimestamp = Stopwatch.GetTimestamp();
-            Follow(copy);
+            Follow(copy, copy.NextSchedulableFrame);
             int boundCount = channel.BoundCount;
 
             // A change of a whole rack and one of a single effect in it apply in slot order, so all three channels need the same slots.
@@ -137,7 +139,7 @@ namespace WallstopStudios.DxAudio
 
                 // The sound reaches a scheduled change after the copy, or before it in a long frame, so the order of the copy goes along. A hit needs none.
                 LinkedParameter parameter = _slots[slot];
-                long frame = _started && !parameter.IsTrigger ? _changeFrame : -1L;
+                long frame = parameter.IsTrigger ? -1L : _changeFrame;
                 if (edge.HasValue)
                 {
                     _sink.PostParameter(parameter.Number, edge.Value, frame);
@@ -149,7 +151,7 @@ namespace WallstopStudios.DxAudio
                 begins = begins || parameter.Begins(edge, value);
             }
 
-            if (0 < copy.DrainParameters(_copies) && _started)
+            if (0 < copy.DrainParameters(_copies))
             {
                 copy.Renderer.RepeatEventsSince(_changeFrame);
             }
@@ -202,7 +204,7 @@ namespace WallstopStudios.DxAudio
             return _startPending || (_started && HasWaitingStart(copy, channel)) || (_started && IsReady ? _sink.HasActiveSources : copy.HasActiveSources);
         }
 
-        // A change that waits in the channel is replaced by the next one. A message to a paused audio thread would only pile up.
+        // A message to a paused audio thread would only pile up.
         private bool CanSend()
         {
             return IsReady && !(_pausable != null && _pausable.IsPaused);
@@ -216,7 +218,7 @@ namespace WallstopStudios.DxAudio
                 _started = true;
                 HasPlayed = true;
                 _sink.StartGraph();
-                Follow(copy);
+                Follow(copy, 0L);
             }
         }
 
@@ -235,19 +237,16 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        /// <summary>Runs <paramref name="copy"/> past one lead ahead of the sound, where a scheduled change still arrives in time.</summary>
-        private void Follow(DspLiveGraphProducer copy)
+        /// <summary>
+        /// Runs <paramref name="copy"/> past one lead ahead of the sound, where a scheduled change still arrives in time, and tells the platform about
+        /// the starts from <paramref name="from"/> on.
+        /// </summary>
+        private void Follow(DspLiveGraphProducer copy, long from)
         {
-            if (!_started)
-            {
-                return;
-            }
-
-            long from = copy.NextSchedulableFrame;
             // As on the main thread, a change scheduled for the first free frame comes before the live ones of the next update, also when the clock stood still.
-            copy.Renderer.FollowTo(Math.Max(Math.Max(from, _pastFrame), _sink.GraphFrame + _leadFrames + 1L));
+            copy.Renderer.FollowTo(Math.Max(_pastFrame, _started ? _sink.GraphFrame + _leadFrames + 1L : 0L));
             int passed = CountStartsBefore(copy.NextSchedulableFrame);
-            if (0 < passed && from <= _startFrames[passed - 1])
+            if (_started && 0 < passed && from <= _startFrames[passed - 1])
             {
                 _sink.ExpectStart(_startFrames[passed - 1]);
             }
