@@ -1441,6 +1441,46 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void AGraphThatLoadsGetsOnlyTheChangesThatNeedAnOrder()
+        {
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
+            DspLiveParameterChannel channel = new(Capacity);
+            HostedSink sink = new();
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            link.Start(copy);
+            DspParameterAddress gate = new("env", "gate");
+
+            // Each update uses one frame, so the last note starts some blocks after the first frame.
+            const int Updates = 4 * BlockFrames;
+            for (int update = 0; update < Updates; ++update)
+            {
+                Assert.That(link.TrySchedule(copy, link.NextSchedulableFrame(copy), gate, 0f), Is.True);
+                link.Pump(copy, channel);
+            }
+
+            Assert.That(link.TrySchedule(copy, link.NextSchedulableFrame(copy), gate, 1f), Is.True);
+            link.Pump(copy, channel);
+            int sent = sink.Calls.Count;
+            for (int update = 0; update < 100; ++update)
+            {
+                Assert.That(channel.TryWrite(new("env", "attackSeconds"), 0.01f + (update * 0.001f)), Is.True);
+                link.Pump(copy, channel);
+            }
+
+            Assert.That(sink.Calls.Count, Is.EqualTo(sent), "The next value replaces the one that waits.");
+            sink.GraphState = LiveGraphState.Ready;
+            for (int block = 0; block < 8; ++block)
+            {
+                link.Pump(copy, channel);
+                Assert.That(link.HasActiveSources(copy, channel), Is.True, $"block {block}");
+                sink.Voice.Render(BlockFrames);
+            }
+
+            Assert.That(sink.Voice.Producer.HasActiveSources, Is.True);
+        }
+
+        [Test]
         public void ANoteOfAGraphThatNeverLoadsSoundsOnTheMainThread()
         {
             (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());

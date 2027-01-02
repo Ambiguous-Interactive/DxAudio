@@ -118,7 +118,7 @@ namespace WallstopStudios.DxAudio
             }
 
             long startTimestamp = Stopwatch.GetTimestamp();
-            Follow(copy, copy.NextSchedulableFrame);
+            Follow(copy);
             int boundCount = channel.BoundCount;
 
             // A change of a whole rack and one of a single effect in it apply in slot order, so all three channels need the same slots.
@@ -218,7 +218,7 @@ namespace WallstopStudios.DxAudio
                 _started = true;
                 HasPlayed = true;
                 _sink.StartGraph();
-                Follow(copy, 0L);
+                Follow(copy);
             }
         }
 
@@ -237,16 +237,14 @@ namespace WallstopStudios.DxAudio
             return false;
         }
 
-        /// <summary>
-        /// Runs <paramref name="copy"/> past one lead ahead of the sound, where a scheduled change still arrives in time, and tells the platform about
-        /// the starts from <paramref name="from"/> on.
-        /// </summary>
-        private void Follow(DspLiveGraphProducer copy, long from)
+        /// <summary>Runs <paramref name="copy"/> past one lead ahead of the sound, where a scheduled change still arrives in time.</summary>
+        private void Follow(DspLiveGraphProducer copy)
         {
+            long from = copy.NextSchedulableFrame;
             // As on the main thread, a change scheduled for the first free frame comes before the live ones of the next update, also when the clock stood still.
             copy.Renderer.FollowTo(Math.Max(_pastFrame, _started ? _sink.GraphFrame + _leadFrames + 1L : 0L));
             int passed = CountStartsBefore(copy.NextSchedulableFrame);
-            if (_started && 0 < passed && from <= _startFrames[passed - 1])
+            if (0 < passed && from <= _startFrames[passed - 1])
             {
                 _sink.ExpectStart(_startFrames[passed - 1]);
             }
