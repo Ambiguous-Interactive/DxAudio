@@ -1292,15 +1292,19 @@ namespace WallstopStudios.DxAudio.Tests
             RenderPast(SampleRate * 2L);
             Assert.That(voice.Producer.HasActiveSources, Is.False, "The scheduled close ends the note.");
 
-            // The open waits for the first close. The second one plays in the same block as the open, and comes after it.
-            long next = voice.Producer.NextSchedulableFrame;
-            voice.Schedule(gate, next + 400L, 0f);
-            voice.Schedule(gate, next + 601L, 0f);
-            voice.Post(gate, 1f, next + 600L);
-            voice.Drain();
-            Assert.That(voice.Producer.HasActiveSources, Is.False);
-            RenderPast(next + (SampleRate * 2L));
-            Assert.That(voice.Producer.HasActiveSources, Is.False, "The second close ends the note.");
+            // The open waits for the first close. The second one can play in the same block as the open, and comes after it.
+            long next = 0L;
+            for (int offset = 0; offset < BlockFrames; offset += 5)
+            {
+                next = voice.Producer.NextSchedulableFrame;
+                voice.Schedule(gate, next + 400L, 0f);
+                voice.Schedule(gate, next + 601L + offset, 0f);
+                voice.Post(gate, 1f, next + 600L + offset);
+                voice.Drain();
+                Assert.That(voice.Producer.HasActiveSources, Is.False);
+                RenderPast(next + SampleRate);
+                Assert.That(voice.Producer.HasActiveSources, Is.False, $"The second close ends the note, offset {offset}.");
+            }
 
             // A stop forgets the change that waits, and that the last open waited.
             next = voice.Producer.NextSchedulableFrame;
@@ -1401,6 +1405,18 @@ namespace WallstopStudios.DxAudio.Tests
             }
 
             Assert.That(link.NextSchedulableFrame(copy), Is.EqualTo(first + 1L));
+
+            // A restart begins at the first frame again, also after a late schedule.
+            sink.Clock = 500_000L;
+            link.Pump(copy, channel);
+            Assert.That(link.TrySchedule(copy, link.NextSchedulableFrame(copy), new("env", "gate"), 0f), Is.True);
+            sink.Stop();
+            sink.Clock = 0L;
+            link.Rewind();
+            copy.Reset();
+            link.Start(copy);
+            link.Pump(copy, channel);
+            Assert.That(link.NextSchedulableFrame(copy), Is.EqualTo(first));
         }
 
         [Test]
