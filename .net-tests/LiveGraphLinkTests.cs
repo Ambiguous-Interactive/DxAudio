@@ -1418,7 +1418,6 @@ namespace WallstopStudios.DxAudio.Tests
 
             long opened = link.NextSchedulableFrame(copy);
             Assert.That(link.TrySchedule(copy, opened, gate, 1f), Is.True);
-            Assert.That(link.TrySchedule(copy, copy.NextSchedulableFrame, new("env", "attackSeconds"), 0.02f), Is.True, "An earlier frame changes nothing for the gate.");
             Assert.That(link.NextSchedulableFrame(copy), Is.EqualTo(opened), "The frame stays good for the whole update.");
             for (int update = 0; update < held; ++update)
             {
@@ -1462,7 +1461,13 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
             link.Start(copy);
             DspParameterAddress gate = new("env", "gate");
-            link.Pump(copy, channel);
+            DspParameterAddress attack = new("env", "attackSeconds");
+            for (int update = 0; update < 3; ++update)
+            {
+                Assert.That(link.TrySchedule(copy, link.NextSchedulableFrame(copy), attack, 0.02f), Is.True);
+                link.Pump(copy, channel);
+            }
+
             Assert.That(link.TrySchedule(copy, link.NextSchedulableFrame(copy), gate, 1f), Is.True);
             for (int update = 0; update < updatesBeforeTheRestart; ++update)
             {
@@ -1473,6 +1478,9 @@ namespace WallstopStudios.DxAudio.Tests
             link.Rewind();
             copy.Reset();
             link.Start(copy);
+
+            // The schedule before the restart stays, so the gate still opens some frames after this change.
+            Assert.That(link.TrySchedule(copy, link.NextSchedulableFrame(copy), attack, 0.03f), Is.True);
             link.Pump(copy, channel);
             Assert.That(channel.TryWrite(gate, 0f), Is.True);
             for (int update = 0; update < updatesAfterTheRestart; ++update)
