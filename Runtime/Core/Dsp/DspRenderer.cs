@@ -98,6 +98,8 @@ namespace WallstopStudios.DxAudio
         internal bool TrackLiveParameters { get; set; }
         internal bool StopPending { get; set; }
         internal bool NeedsReset { get; private set; }
+        internal DspGraph Graph => _graph;
+
         internal bool IsBusy => _resolvingParameter || 0 < _parameterDepth || _graph?.IsBusy == true;
 
         private bool _resolvingParameter;
@@ -665,6 +667,47 @@ namespace WallstopStudios.DxAudio
             return writtenFrames;
         }
 
+        /// <summary>Goes on to <paramref name="frame"/> with no audio and applies the events before it, for a graph that plays elsewhere.</summary>
+        internal void FollowTo(long frame)
+        {
+            long end = Math.Min(frame, TotalFrames);
+            if (!IsPrepared || IsBusy || end <= _graphCursorFrame || !CanResumePlayback())
+            {
+                return;
+            }
+
+            using ParameterScope parameters = new(this);
+            ApplyEventsUntil(end - 1L);
+            _bufferedCount = 0;
+            _graphCursorFrame = end;
+            RenderedFrames = end;
+        }
+
+        /// <summary>Applies the events from <paramref name="frame"/> to the present frame again, after a change that came before them.</summary>
+        internal void RepeatEventsSince(long frame)
+        {
+            int last = _eventIndex;
+            int first = last;
+            while (0 < first && frame <= _events[first - 1].Frame)
+            {
+                --first;
+            }
+
+            if (first == last || !IsPrepared || IsBusy || !CanResumePlayback())
+            {
+                return;
+            }
+
+            using ParameterScope parameters = new(this);
+            using DspGraph.CallScope scope = new(_graph);
+            using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
+            for (int index = first; index < last && !StopPending; ++index)
+            {
+                ScheduledEvent item = _events[index];
+                _ = TryApplyResolved(item.NodeIndex, item.EffectIndex, item.ParameterKey, item.Value, item.CheckAtWrite, item.TargetIndex);
+            }
+        }
+
         internal DspGraph.ControlScope EnterControls()
         {
             return DspGraph.ControlScope.Enter(_graph);
@@ -1201,29 +1244,34 @@ namespace WallstopStudios.DxAudio
             }
         }
 
-        private int RenderBlock(int maxFrames, float[] source, int offset)
+        private void ApplyEventsUntil(long frame)
         {
-            long start = _graphCursorFrame;
-            if (_eventIndex < _eventCount && _events[_eventIndex].Frame <= start && !StopPending)
+            if (_eventCount <= _eventIndex || frame < _events[_eventIndex].Frame || StopPending)
             {
-                // A setter may schedule the next frame but cannot keep adding work to this one.
-                _reservedUntil = start + 1;
-                using DspGraph.CallScope scope = new(_graph);
-                using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
-                do
-                {
-                    ScheduledEvent item = _events[_eventIndex++];
-                    _ = TryApplyResolved(item.NodeIndex, item.EffectIndex, item.ParameterKey, item.Value, item.CheckAtWrite, item.TargetIndex);
-                } while (_eventIndex < _eventCount && _events[_eventIndex].Frame <= start && !StopPending);
+                return;
             }
 
+            // A setter may schedule the next frame but cannot keep adding work to this one.
+            _reservedUntil = frame + 1;
+            using DspGraph.CallScope scope = new(_graph);
+            using DspGraph.ControlScope controls = DspGraph.ControlScope.Enter(_graph);
+            do
+            {
+                ScheduledEvent item = _events[_eventIndex++];
+                _ = TryApplyResolved(item.NodeIndex, item.EffectIndex, item.ParameterKey, item.Value, item.CheckAtWrite, item.TargetIndex);
+            } while (_eventIndex < _eventCount && _events[_eventIndex].Frame <= frame && !StopPending);
+        }
+
+        private int RenderBlock(int maxFrames, float[] source, int offset)
+        {
+            ApplyEventsUntil(_graphCursorFrame);
             int frames = ComputeNextStepFrames(maxFrames);
             if (frames <= 0)
             {
                 return 0;
             }
 
-            _reservedUntil = start + frames;
+            _reservedUntil = _graphCursorFrame + frames;
             int samples = frames * Channels;
             if (source == null)
             {

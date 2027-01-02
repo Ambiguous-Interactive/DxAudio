@@ -33,6 +33,8 @@
     "unitypackage",
     "unmuted",
     "Untargeted",
-    "wallstop"
+    "wallstop",
+    "WASI",
+    "worklet"
   ]
 }

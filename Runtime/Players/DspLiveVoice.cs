@@ -12,6 +12,10 @@ namespace WallstopStudios.DxAudio
     /// players through Web Audio.
     /// </summary>
     /// <remarks>
+    /// A WebGL player renders a voice with a graph asset on the browser's audio thread when it can, so that a slow frame does not
+    /// interrupt the sound. <see cref="RendersOnAudioThread"/> tells. There a change sounds with the next block, and no audio waits
+    /// in a queue. A <see cref="DspGraph"/> from code stays on the main thread, because the code can change its nodes at any time.
+    /// <para/>
     /// A bounded, latest-wins <see cref="DspLiveParameterChannel"/> carries parameter changes. Each change replaces the queued
     /// audio past <see cref="FlushKeepSeconds"/>, so it reaches the output within two 60 fps frames and allocates nothing.
     /// Web Audio replaces whole chunks, so a render chunk over 1024 frames adds its own length there.
@@ -39,8 +43,11 @@ namespace WallstopStudios.DxAudio
         /// <summary>Whether playback is active. A pending device change outputs silence until the new layout is ready.</summary>
         public bool IsPlaying => Volatile.Read(ref _isPlaying) != 0;
 
+        /// <summary>Whether the browser's audio thread renders this voice. False in a native player, and until a WebGL player has loaded its module.</summary>
+        public bool RendersOnAudioThread => _link.IsReady;
+
         /// <summary>Whether any source node in the prepared graph still reports active output.</summary>
-        public bool HasActiveSources => IsPrepared && _producer.HasActiveSources;
+        public bool HasActiveSources => IsPrepared && _link.HasActiveSources(_producer, _channel);
 
         /// <summary>Prepared output sample rate in hertz; zero until prepared.</summary>
         public int SampleRate => ActiveSink.SampleRate;
@@ -48,24 +55,24 @@ namespace WallstopStudios.DxAudio
         /// <summary>Prepared interleaved channel count (1 or 2); zero until prepared.</summary>
         public int Channels => ActiveSink.Channels;
 
-        /// <summary>Seconds of audio currently queued ahead of playback, or negative when closed.</summary>
+        /// <summary>Seconds of audio currently queued ahead of playback, or negative when closed. Zero when the audio thread renders.</summary>
         public double BufferedSeconds => ActiveSink.BufferedSeconds;
 
         /// <summary>First graph frame beyond the render lead, or zero before preparation. Read on the main thread.</summary>
         /// <remarks>Call <see cref="TryScheduleParameter"/> between updates. A device change starts a new timeline.</remarks>
-        public long NextSchedulableFrame => IsPrepared ? _producer.NextSchedulableFrame : 0L;
+        public long NextSchedulableFrame => IsPrepared ? _link.NextSchedulableFrame(_producer) : 0L;
 
-        /// <summary>Total callbacks or scheduled chunks that ran out of buffered frames.</summary>
+        /// <summary>Total callbacks or scheduled chunks that ran out of buffered frames, or gaps that the browser's audio thread heard.</summary>
         public int UnderrunCount => ActiveSink.UnderrunCount;
 
-        /// <summary>Total parameter flush-ahead updates issued since preparation or reset.</summary>
+        /// <summary>Total parameter flush-ahead updates issued since preparation or reset. The audio thread needs none.</summary>
         public int FlushCount => _pump.FlushCount;
 
         /// <summary>Wall time spent in the last <see cref="Pump"/> call, in milliseconds.</summary>
-        public double LastPumpMilliseconds => _pump.LastPumpMilliseconds;
+        public double LastPumpMilliseconds => _link.IsReady ? _link.LastPumpMilliseconds : _pump.LastPumpMilliseconds;
 
         /// <summary>Peak wall time spent in any <see cref="Pump"/> call since preparation or reset, in milliseconds.</summary>
-        public double PeakPumpMilliseconds => _pump.PeakPumpMilliseconds;
+        public double PeakPumpMilliseconds => _link.IsReady ? _link.PeakPumpMilliseconds : _pump.PeakPumpMilliseconds;
 
         /// <summary>Total parameter writes coalesced by the latest-wins channel.</summary>
         public int CoalescedParameterCount => Volatile.Read(ref _channel)?.CoalescedCount ?? 0;
@@ -137,6 +144,7 @@ namespace WallstopStudios.DxAudio
         private readonly LiveAudioPump _pump = new();
         private readonly NativeLiveAudioRingSink _sink = new();
         private readonly DspLiveGraphProducer _producer = new();
+        private readonly LiveGraphLink _link = new();
         private ILiveAudioSink _platformSink;
         private DspLiveParameterChannel _channel;
         private float _volume = 1f;
@@ -237,7 +245,9 @@ namespace WallstopStudios.DxAudio
 
         /// <summary>Enqueues a latest-wins target for the parameter at <paramref name="address"/>. A gate hears both of its edges.</summary>
         /// <remarks>
-        /// The change sounds after <see cref="FlushKeepSeconds"/>, and a crossfade of 5 ms replaces the queued audio. Use
+        /// The change sounds after <see cref="FlushKeepSeconds"/>, and a crossfade of 5 ms replaces the queued audio. When
+        /// <see cref="RendersOnAudioThread"/> is true, the audio thread can still have to play an earlier scheduled change of this
+        /// parameter. A gate then waits for it, and a level sounds at once and again after it. Use
         /// <see cref="TryScheduleParameter"/> for a change on an exact frame.
         /// </remarks>
         public bool TrySetParameter(in DspParameterAddress address, float value)
@@ -254,6 +264,10 @@ namespace WallstopStudios.DxAudio
         }
 
         /// <summary>Schedules a sample-accurate parameter event on the underlying renderer timeline.</summary>
+        /// <remarks>
+        /// When <see cref="RendersOnAudioThread"/> is true, the sound goes on while your code runs. If the rest of the frame takes
+        /// longer than <see cref="TargetLeadSeconds"/>, a change for <see cref="NextSchedulableFrame"/> sounds late.
+        /// </remarks>
         public bool TryScheduleParameter(long frame, in DspParameterAddress address, float value)
         {
             if (!TryResume())
@@ -267,7 +281,8 @@ namespace WallstopStudios.DxAudio
             _busy = true;
             try
             {
-                scheduled = _producer.TryScheduleParameter(frame, address, value) && !_producer.Renderer.StopPending;
+                scheduled =
+                    (_link.IsOpen ? _link.TrySchedule(_producer, frame, address, value) : _producer.TryScheduleParameter(frame, address, value)) && !_producer.Renderer.StopPending;
                 completed = true;
             }
             finally
@@ -574,6 +589,24 @@ namespace WallstopStudios.DxAudio
 
         private int PumpCore()
         {
+            if (_link.IsOpen)
+            {
+                if (!_link.HasFailed)
+                {
+                    _link.Pump(_producer, _channel);
+                    return 0;
+                }
+
+                bool played = _link.HasPlayed;
+                _link.Close();
+                if (played)
+                {
+                    // The copy took each hit but did not render it, so go on with a new graph, as after a device change.
+                    _deviceChanged = true;
+                    return 0;
+                }
+            }
+
             int applied = _producer.DrainParameters(_channel);
             if (Interrupted())
             {
@@ -601,6 +634,7 @@ namespace WallstopStudios.DxAudio
             Volatile.Write(ref _isPlaying, Playing);
             if (Volatile.Read(ref _platformSink) != null)
             {
+                _link.Start(_producer);
                 return;
             }
 
@@ -625,6 +659,7 @@ namespace WallstopStudios.DxAudio
                 _controls = null;
                 _pendingFlush = false;
                 ActiveSink.Stop();
+                _link.Rewind();
                 _pump.Reset();
                 // A second stop can follow a graph edit that invalidated the old buffers.
                 _rewindPending = _rewindPending || _producer.IsBusy;
@@ -735,9 +770,15 @@ namespace WallstopStudios.DxAudio
                 // Never turn an old level into a trigger or a gate on an edited graph, or a gate into anything else.
                 bool writes = isGate ? !readable && known && descriptor.IsGate : readable;
                 bool hidden = !isGate && !readable && supported && !(known && descriptor.IsWriteOnly);
-                if (hidden || (writes && !_producer.TryApplyParameter(new(path, key, effect < 0 ? null : effect), value)))
+                DspParameterAddress address = new(path, key, effect < 0 ? null : effect);
+                if (hidden || (writes && !_producer.TryApplyParameter(address, value)))
                 {
                     return false;
+                }
+
+                if (writes)
+                {
+                    _link.Restore(_producer, address, value);
                 }
             }
 
@@ -1108,6 +1149,7 @@ namespace WallstopStudios.DxAudio
         {
             ILiveAudioSink platformSink = Volatile.Read(ref _platformSink);
             Volatile.Write(ref _platformSink, null);
+            _link.Close();
             _listenerVolume = 1f;
             if (platformSink != null)
             {
@@ -1130,6 +1172,7 @@ namespace WallstopStudios.DxAudio
                 _pan = 0f;
             }
 
+            int clampedCapacity = Math.Max(DspLiveParameterChannel.MinimumCapacity, Math.Min(DspLiveParameterChannel.MaximumCapacity, _parameterCapacity));
             if (LiveAudioSinks.HasFactory)
             {
                 if (!LiveAudioSinks.TryCreate(_pump.SampleRate, _pump.Channels, _pump.TargetLeadSeconds, out ILiveAudioSink platformSink))
@@ -1142,6 +1185,10 @@ namespace WallstopStudios.DxAudio
                 _listenerVolume = ReadListenerVolume();
                 _ = _pump.TrySetVolume(platformSink, _volume * _listenerVolume);
                 _ = _pump.TrySetPan(platformSink, _pan);
+                if (_graph != null && _graph.HasOnlyPackageNodes)
+                {
+                    _ = _link.TryOpen(platformSink, graph, _seed, _preparedTotalFrames, clampedCapacity, _pump.TargetLeadSeconds);
+                }
             }
             else if (!_sink.TryOpenVoice(_pump.SampleRate, _pump.Channels, _pump.TargetLeadSeconds, _pump.ChunkFrames, preserveOutput))
             {
@@ -1149,7 +1196,6 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            int clampedCapacity = Math.Max(DspLiveParameterChannel.MinimumCapacity, Math.Min(DspLiveParameterChannel.MaximumCapacity, _parameterCapacity));
             if (_channel == null || _channel.Capacity != clampedCapacity)
             {
                 _bindings = (_graph != null ? (object)_graph : graph, new DspLiveParameterChannel(clampedCapacity));

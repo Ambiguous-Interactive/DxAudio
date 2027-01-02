@@ -1,0 +1,102 @@
+name: Prepare browsers
+description: Installs Playwright's browsers and a virtual sound device. The caller's step needs a limit of 22 minutes.
+
+inputs:
+  engines:
+    description: The browsers, with a space between two. Each one is chromium, firefox or webkit.
+    required: true
+  playwright:
+    description: The Playwright package and its version, such as playwright==1.66.1.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The lists are Playwright 1.66.1's own for ubuntu-24.04 on x64, which its --with-deps option gives to apt. A mirror
+    # stall once held a job until its limit (#242), so the packages install from cached archives, and only a cache
+    # miss downloads. A hosted runner has no sound device, and Firefox starts no audio without one.
+    - name: Name the browser archive cache
+      id: key
+      shell: bash
+      env:
+        ENGINES: ${{ inputs.engines }}
+        COMMON: >-
+          pulseaudio xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic xfonts-scalable
+          fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf
+        CHROMIUM: >-
+          libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2
+          libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6
+          libxfixes3 libxkbcommon0 libxrandr2
+        FIREFOX: >-
+          libasound2t64 libatk1.0-0t64 libavcodec60 libcairo-gobject2 libcairo2 libdbus-1-3 libgdk-pixbuf-2.0-0
+          libglib2.0-0t64 libgtk-3-0t64 libpango-1.0-0 libpangocairo-1.0-0 libx11-6 libx11-xcb1 libxcb-shm0 libxcb1
+          libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1
+        WEBKIT: >-
+          gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-plugins-base gstreamer1.0-plugins-good libicu74
+          libatomic1 libatk-bridge2.0-0t64 libatk1.0-0t64 libcairo-gobject2 libcairo2 libdbus-1-3 libdrm2 libenchant-2-2
+          libepoxy0 libevent-2.1-7t64 libflite1 libgbm1 libgdk-pixbuf-2.0-0 libgles2 libglib2.0-0t64
+          libgstreamer-gl1.0-0 libgstreamer-plugins-bad1.0-0 libgstreamer-plugins-base1.0-0 libgstreamer1.0-0 libgtk-4-1
+          libharfbuzz-icu0 libharfbuzz0b libhyphen0 libjpeg-turbo8 liblcms2-2 libmanette-0.2-0 libopus0 libpango-1.0-0
+          libpangocairo-1.0-0 libpng16-16t64 libsecret-1-0 libvpx9 libwayland-client0 libwayland-egl1 libwayland-server0
+          libwebp7 libwebpdemux2 libwoff1 libx11-6 libxkbcommon0 libxml2 libxslt1.1 libx264-164 libavif16
+      run: |
+        set -euo pipefail
+        read -r -a engines <<< "$ENGINES"
+        list="$COMMON"
+        for engine in "${engines[@]}"; do
+          case "$engine" in
+            chromium) list="$list $CHROMIUM" ;;
+            firefox) list="$list $FIREFOX" ;;
+            webkit) list="$list $WEBKIT" ;;
+            *) echo "::error::Unknown browser: $engine"; exit 2 ;;
+          esac
+        done
+        packages="$(tr ' ' '\n' <<< "$list" | sort -u | tr '\n' ' ')"
+        names="$(sha256sum <<< "$packages" | cut -c1-16)"
+        installer="$(sha256sum .github/scripts/install_apt_packages.py | cut -c1-16)"
+        prefix="browsers-${ImageOS:-unknown}-${RUNNER_ARCH}-$names-$installer-"
+        {
+          echo "packages=$packages"
+          echo "prefix=$prefix"
+          echo "key=$prefix${ImageVersion:-unknown}"
+        } >> "$GITHUB_OUTPUT"
+    - name: Restore the browser archives
+      id: cache
+      continue-on-error: true
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/browser-archives
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.prefix }}
+    - name: Install the packages of the browsers
+      id: install
+      shell: bash
+      env:
+        PACKAGES: ${{ steps.key.outputs.packages }}
+      run: |
+        set -euo pipefail
+        read -r -a packages <<< "$PACKAGES"
+        python3 .github/scripts/install_apt_packages.py --cache "$HOME/browser-archives" --install-seconds 180 "${packages[@]}"
+        # Packages that the image already has need no archives, and then there is no cache to save.
+        if [[ -f "$HOME/browser-archives/packages.txt" ]]; then
+          echo "filled=true" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Save the browser archives
+      if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.install.outputs.filled == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/browser-archives
+        key: ${{ steps.key.outputs.key }}
+    - name: Download the browsers and start a virtual sound device
+      shell: bash
+      env:
+        ENGINES: ${{ inputs.engines }}
+        PLAYWRIGHT: ${{ inputs.playwright }}
+      run: |
+        set -euo pipefail
+        read -r -a engines <<< "$ENGINES"
+        timeout --kill-after=5 300 uv run --no-project --with "$PLAYWRIGHT" python -m playwright install "${engines[@]}"
+        pulseaudio --start --exit-idle-time=-1 --load="module-null-sink"

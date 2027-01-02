@@ -132,7 +132,7 @@ jobs:
       - name: Lint workflow YAML
         uses: ibiqlik/action-yamllint@2576378a8e339169678f9939646ee3ee325e845c
         with:
-          file_or_dir: .github/workflows
+          file_or_dir: .github/workflows .github/actions
           config_file: .github/scripts/yamllint.yml
           strict: true
       - name: Check spelling in product docs
@@ -199,15 +199,74 @@ jobs:
           python3 .github/scripts/test_package_check.py
           python3 .github/scripts/package_check.py
 
+  # The WebAssembly module in the package is a build result, so this job builds it again and compares. It also plays the
+  # module in each browser without Unity, so a change that breaks the audio thread fails before a licensed build.
+  web-worklet:
+    name: Web worklet
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    env:
+      PLAYWRIGHT: playwright==1.66.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        timeout-minutes: 3
+        with:
+          global-json-file: .net-tests/global.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        timeout-minutes: 2
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        timeout-minutes: 2
+        with:
+          version: "0.13.12"
+          enable-cache: false
+      - name: Build the module and compare it with the package
+        id: module
+        timeout-minutes: 6
+        run: uv run --no-project scripts/web_worklet.py --verify --output "$RUNNER_TEMP/worklet"
+      - name: Keep the module that the sources build
+        if: ${{ failure() && steps.module.outcome == 'failure' }}
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dxaudio-worklet
+          path: ${{ runner.temp }}/worklet
+          if-no-files-found: ignore
+      - name: Compare the module with .NET, sample by sample
+        timeout-minutes: 3
+        run: |
+          dotnet run --project .net-tests/WorkletReference -c Release -- "$RUNNER_TEMP/reference" 60
+          node scripts/unity/webgl_worklet_parity.cjs "$RUNNER_TEMP/reference"
+      - name: Prepare the browsers
+        timeout-minutes: 22
+        uses: ./.github/actions/prepare-browsers
+        with:
+          engines: chromium firefox webkit
+          playwright: ${{ env.PLAYWRIGHT }}
+      - name: Play the module in each browser
+        timeout-minutes: 3
+        run: |
+          for engine in chromium firefox webkit; do
+            xvfb-run --auto-servernum uv run --no-project --with "$PLAYWRIGHT" scripts/unity/unity_validation.py listen \
+              --engine "$engine" --report-dir "$RUNNER_TEMP/listen-$engine"
+          done
+
   build-package-safety:
     name: Build and package safety
-    needs: [core-tests, package-checks]
+    needs: [core-tests, package-checks, web-worklet]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require both validation jobs
+      - name: Require each validation job
         env:
           CORE_RESULT: ${{ needs.core-tests.result }}
           PACKAGE_RESULT: ${{ needs.package-checks.result }}
-        run: test "$CORE_RESULT" = success && test "$PACKAGE_RESULT" = success
+          WORKLET_RESULT: ${{ needs.web-worklet.result }}
+        run: test "$CORE_RESULT" = success && test "$PACKAGE_RESULT" = success && test "$WORKLET_RESULT" = success

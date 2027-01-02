@@ -15,6 +15,9 @@
 # Generated Markdown is compared byte-for-byte by the cross-platform harness.
 .llm/skills/index.md text eol=lf
 
+# The WebAssembly module of the web audio thread.
+*.bytes binary
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #

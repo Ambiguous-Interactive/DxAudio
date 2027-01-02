@@ -181,6 +181,12 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
         (
             Step("harness.brand", "Generated brand assets", (*_PYTHON_LAUNCHER, "scripts/brand_check.py"), ("csharp.format",)),
             Step(
+                "harness.web-worklet",
+                "Web worklet module matches its sources",
+                (*_PYTHON_LAUNCHER, "scripts/web_worklet.py"),
+                ("csharp.format",),
+            ),
+            Step(
                 "harness.captures",
                 "Manual screenshots",
                 (*_PYTHON_LAUNCHER, "scripts/unity/unity_validation.py", "check-manual-captures"),
@@ -242,6 +248,8 @@ LANES: Tuple[Tuple[str, Tuple[Step, ...]], ...] = (
             Step("harness.python", "Strict Python policy", ("npm", "run", "lint:python")),
             # CI runs the same script, so a workflow that CI's actionlint rejects fails here first (#256).
             Step("harness.workflows", "Workflow lint (actionlint, shellcheck)", ("npm", "run", "lint:workflows")),
+            # CI runs yamllint with the same rules over the same folders.
+            Step("harness.yaml", "Workflow style (yamllint)", ("npm", "run", "lint:yaml")),
             Step("harness.text", "Repository text checks", (*_PYTHON_LAUNCHER, ".github/scripts/check_text_files.py"), BOTH_FORMATTERS),
             Step("harness.spelling", "Product documentation spelling", ("npm", "run", "lint:spelling"), ("markdown.format",)),
             Step(

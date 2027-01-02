@@ -9,8 +9,9 @@ namespace WallstopStudios.DxAudio
     {
         internal static IReadOnlyList<string> Names => NameList;
 
-        private static readonly TEnum[] Values = Array.FindAll((TEnum[])Enum.GetValues(typeof(TEnum)), value => !EqualityComparer<TEnum>.Default.Equals(value, default));
-        private static readonly string[] NameList = Array.ConvertAll(Values, value => value.ToString());
+        // Enum.GetValues makes an array type at run time, which an ahead-of-time compiler cannot promise.
+        private static readonly string[] NameList = Array.FindAll(Enum.GetNames(typeof(TEnum)), name => !EqualityComparer<TEnum>.Default.Equals(ValueOf(name), default));
+        private static readonly TEnum[] Values = Array.ConvertAll(NameList, ValueOf);
 
         /// <summary>Returns the name of <paramref name="value"/>. A value with no name gives text that <see cref="TryParse"/> refuses.</summary>
         internal static string NameOf(TEnum value)
@@ -26,6 +27,11 @@ namespace WallstopStudios.DxAudio
             int index = Array.FindIndex(NameList, candidate => string.Equals(candidate, trimmed, StringComparison.OrdinalIgnoreCase));
             value = index < 0 ? default : Values[index];
             return 0 <= index;
+        }
+
+        private static TEnum ValueOf(string name)
+        {
+            return Enum.TryParse(name, out TEnum value) ? value : default;
         }
     }
 }

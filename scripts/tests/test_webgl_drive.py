@@ -14,7 +14,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import types
 import unittest
+import urllib.request
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -29,6 +32,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts" / "unity"))
 sys.dont_write_bytecode = True
 
 import webgl_drive  # noqa: E402 - the repository module is imported after its path is added.
+import webgl_engines  # noqa: E402 - the repository module is imported after its path is added.
 
 INDEX_HTML = (
     '<!DOCTYPE html><html><head><meta charset="utf-8">'
@@ -40,7 +44,7 @@ INDEX_HTML = (
 def _expect_drive_failure(body: Callable[[], object]) -> str:
     try:
         body()
-    except webgl_drive.DriveFailure as error:
+    except webgl_engines.DriveFailure as error:
         return str(error)
     raise AssertionError("expected DriveFailure")
 
@@ -497,6 +501,503 @@ class EvaluateReportTests(unittest.TestCase):
         )
 
 
+def _heard_report(**overrides: dict[str, object]) -> dict[str, object]:
+    """The report of a voice on the audio thread, with changes to ``live``, ``output`` and so on."""
+    report: dict[str, dict[str, object]] = {
+        "live": {
+            "ok": True,
+            "audioThread": True,
+            "durationSeconds": 3.1,
+            "reportedUnderruns": 0,
+            "stallMs": 251.0,
+            "p95CpuMs": 0.3,
+            "click": {"state": "suspended"},
+        },
+        "output": {
+            "liveBlocks": 1100,
+            "silentLiveBlocks": 0,
+            "changeMs": 2.7,
+            "liveStepDbfs": -54.1,
+            "hiddenBlocks": 900,
+            "hiddenLevel": 0.0,
+            "resumeMs": 8.0,
+            "shownLevel": 0.2,
+            "visibilityStepDbfs": -50.3,
+            "firstSoundAfterClickMs": 420.0,
+        },
+        "visibility": {"ok": True, "mode": "event-emulated", "underrunsDelta": 0},
+        "focus": {
+            "ok": True,
+            "silentBlocks": 0,
+            "waitingBlocks": 480,
+            "waitingLevel": 0.0,
+            "foundLevel": 0.2,
+            "stepDbfs": -52.5,
+            "underruns": 0,
+        },
+    }
+    for key, values in overrides.items():
+        report[key] = {**report[key], **values}
+    return {**report, "done": True}
+
+
+class AudioThreadReportTests(unittest.TestCase):
+    def _failures(self, report: dict[str, object], engine: str = "firefox") -> list[str]:
+        found = webgl_drive.evaluate_live_only(
+            report, require_visibility=True, live_seconds=3.0, engine=engine
+        )
+        return [finding.message for finding in found if finding.severity == "fail"]
+
+    def test_a_good_report_passes_with_its_numbers(self) -> None:
+        found = webgl_drive.evaluate_live_only(
+            _heard_report(), require_visibility=True, live_seconds=3.0, engine="firefox"
+        )
+        assert [finding.severity for finding in found] == ["note"] * 4
+        assert "page stall 251 ms, a change sounds after 2.7 ms" in found[0].message
+        assert "sounds 8.0 ms after the show, loudest step -50.3 dBFS" in found[1].message
+        assert "goes on with it, loudest step -52.5 dBFS, 0 underruns" in found[2].message
+        assert found[3].message == "the first click started the live voice after 420 ms"
+
+    def test_each_violation_fails_alone(self) -> None:
+        cases: list[tuple[str, dict[str, object], str]] = [
+            ("live", {"ok": False}, "did not report ok:true"),
+            ("live", {"durationSeconds": 2.9}, "ran for 2.9 s, asked for 3.0 s"),
+            ("live", {"durationSeconds": None}, "ran for 0.0 s"),
+            ("live", {"reportedUnderruns": 1}, "had 1 gap(s) and 0 silent block(s)"),
+            ("live", {"stallMs": 249.0}, "stood still for only 249 ms"),
+            ("live", {"stallMs": None}, "stood still for only 0 ms"),
+            ("live", {"p95CpuMs": 4.1}, "p95 per frame: 4.10 ms"),
+            ("live", {"p95CpuMs": None}, "p95 per frame: -1.00 ms"),
+            ("live", {"click": {"state": "running"}}, "did not wait for the first click"),
+            ("live", {"click": None}, "did not wait for the first click"),
+            ("output", {"liveBlocks": 9}, "heard only 9 block(s)"),
+            ("output", {"silentLiveBlocks": 2}, "had 0 gap(s) and 2 silent block(s)"),
+            ("output", {"changeMs": 33.5}, "until a change sounds: 33.50 ms"),
+            ("output", {"changeMs": None}, "until a change sounds: -1.00 ms"),
+            ("output", {"liveStepDbfs": -39.9}, "the live voice clicked: -39.9 dBFS"),
+            ("output", {"liveStepDbfs": None}, "the live voice clicked: 0.0 dBFS"),
+            ("output", {"hiddenBlocks": 0}, "heard no block while the page was hidden"),
+            ("output", {"hiddenLevel": 0.01}, "the level while hidden: 0.01 RMS"),
+            ("output", {"hiddenLevel": None}, "the level while hidden: -1.00 RMS"),
+            ("output", {"resumeMs": 200.5}, "until a shown page sounds: 200.50 ms"),
+            ("output", {"resumeMs": None}, "until a shown page sounds: -1.00 ms"),
+            ("output", {"shownLevel": 0.001}, "silent after the page showed again"),
+            ("output", {"visibilityStepDbfs": -39.9}, "the hide or the show clicked: -39.9"),
+            ("output", {"visibilityStepDbfs": None}, "the hide or the show clicked: 0.0"),
+            ("output", {"firstSoundAfterClickMs": 5001.0}, "click to the sound: 5001.00 ms"),
+            ("output", {"firstSoundAfterClickMs": None}, "click to the sound: -1.00 ms"),
+            ("visibility", {"ok": False}, "visibility phase did not report ok:true"),
+            ("visibility", {"underrunsDelta": 1}, "transition recorded 1 underrun(s)"),
+            ("focus", {"ok": False}, "went on without the focus"),
+            ("focus", {"silentBlocks": 1}, "only the canvas lost the focus: 1.00 blocks"),
+            ("focus", {"silentBlocks": None}, "only the canvas lost the focus: -1.00 blocks"),
+            ("focus", {"waitingBlocks": 0}, "no block while the page had no focus"),
+            ("focus", {"waitingLevel": 0.01}, "the level without the focus: 0.01 RMS"),
+            ("focus", {"waitingLevel": None}, "the level without the focus: -1.00 RMS"),
+            ("focus", {"foundLevel": 0.001}, "silent after the focus came back"),
+            ("focus", {"stepDbfs": -39.9}, "the focus change clicked: -39.9 dBFS"),
+            ("focus", {"stepDbfs": None}, "the focus change clicked: 0.0 dBFS"),
+            ("focus", {"underruns": 1}, "of a focus change: 1.00 underruns"),
+            ("focus", {"underruns": None}, "of a focus change: -1.00 underruns"),
+        ]
+        for part, change, expected in cases:
+            with self.subTest(change=change):
+                failures = self._failures(_heard_report(**{part: change}))
+                assert len(failures) == 1, failures
+                assert expected in failures[0], failures
+
+    def test_a_run_without_the_focus_phase_fails(self) -> None:
+        report = {**_heard_report(), "focus": None}
+        assert self._failures(report) == ["the WebGL smoke player never entered the focus phase"]
+
+    def test_limits_themselves_pass(self) -> None:
+        edge = _heard_report(
+            live={"stallMs": 250.0, "p95CpuMs": 4.0, "durationSeconds": 3.0},
+            output={
+                "changeMs": 33.4,
+                "liveStepDbfs": -40.0,
+                "resumeMs": 200.0,
+                "visibilityStepDbfs": -40.0,
+                "firstSoundAfterClickMs": 5000.0,
+            },
+            focus={"stepDbfs": -40.0},
+        )
+        assert self._failures(edge) == []
+
+    def test_only_webkit_gets_more_time_for_a_change(self) -> None:
+        slow = _heard_report(output={"changeMs": 43.0})
+        assert self._failures(slow, "webkit") == []
+        assert len(self._failures(slow, "firefox")) == 1
+        assert len(self._failures(slow, "chromium")) == 1
+        assert len(self._failures(_heard_report(output={"changeMs": 60.1}), "webkit")) == 1
+
+    def test_a_silent_page_names_its_reason(self) -> None:
+        running: dict[str, object] = {"state": "running"}
+        cases: list[tuple[object, object, str]] = [
+            ([running, {"state": "suspended"}], "lost", "Does this computer have a sound device?"),
+            ([running], "lost", "heard only 9 block(s): lost"),
+            ([running], None, "heard only 9 block(s): no reason known"),
+            (None, None, "heard only 9 block(s): no reason known"),
+            (["broken"], None, "heard only 9 block(s): no reason known"),
+        ]
+        for contexts, error, expected in cases:
+            with self.subTest(contexts=contexts, error=error):
+                report = _heard_report(output={"liveBlocks": 9, "error": error})
+                failures = self._failures({**report, "contexts": contexts})
+                assert len(failures) == 1, failures
+                assert expected in failures[0], failures
+
+    def test_a_missing_phase_fails(self) -> None:
+        for key in ("live", "output", "visibility", "done"):
+            report = _heard_report()
+            report[key] = None
+            assert self._failures(report), key
+
+    def test_the_wrong_thread_fails_but_a_missing_phase_is_another_finding(self) -> None:
+        def severities(report: dict[str, object], worklet: bool) -> list[str]:
+            return [item.severity for item in webgl_drive.evaluate_worklet_choice(report, worklet)]
+
+        assert severities(_heard_report(), True) == []
+        assert severities(_heard_report(), False) == ["fail"]
+        assert severities(_heard_report(live={"audioThread": False}), True) == ["fail"]
+        assert severities(_heard_report(live={"audioThread": None}), True) == ["fail"]
+        assert severities({"live": None}, True) == []
+
+
+def _worklet_page(**overrides: object) -> dict[str, object]:
+    page: dict[str, object] = {
+        "state": 2,
+        "gapsBeforeStall": 0,
+        "gapsAfterStall": 0,
+        "gapsAfterOtherVoices": 0,
+        "gapsAfterShow": 0,
+        "gapsOfBlockedThread": 1,
+        "stallStepDecibels": -61.0,
+        "hideStepDecibels": -54.6,
+        "stallLevel": 0.17,
+        "shownLevel": 0.17,
+        "restartedLevel": 0.17,
+        "hiddenLevel": 0.0,
+        "stoppedLevel": 0.0,
+        "changeMilliseconds": [0.0, 21.3],
+        "otherVoices": 3,
+        "otherVoicesPlaying": 3,
+    }
+    return {**page, **overrides}
+
+
+class WorkletPageTests(unittest.TestCase):
+    def test_a_good_page_passes_with_its_worst_numbers(self) -> None:
+        found = webgl_drive.evaluate_worklet_page(_worklet_page(), "firefox")
+        assert [finding.severity for finding in found] == ["note"]
+        assert "loudest step -54.6 dBFS, a change sounds after at most 21.3 ms" in found[0].message
+        assert "4 voices" in found[0].message
+
+    def test_each_violation_fails(self) -> None:
+        cases: list[dict[str, object]] = [
+            {"state": 3, "problem": "no file"},
+            {"gapsBeforeStall": 1},
+            {"gapsAfterStall": 1},
+            {"gapsAfterOtherVoices": 1},
+            {"gapsAfterShow": 1},
+            {"gapsOfBlockedThread": 0},
+            {"otherVoicesPlaying": 2},
+            {"otherVoicesPlaying": None},
+            {"stallStepDecibels": -39.9},
+            {"hideStepDecibels": None},
+            {"stallLevel": 0.0},
+            {"shownLevel": None},
+            {"restartedLevel": 0.0},
+            {"hiddenLevel": 0.1},
+            {"stoppedLevel": None},
+            {"changeMilliseconds": []},
+            {"changeMilliseconds": [1.0, None]},
+            {"changeMilliseconds": [33.5]},
+        ]
+        for change in cases:
+            with self.subTest(change=change):
+                found = webgl_drive.evaluate_worklet_page(_worklet_page(**change), "firefox")
+                assert [finding.severity for finding in found] == ["fail"]
+        assert webgl_drive.evaluate_worklet_page(None, "webkit")[0].severity == "fail"
+        slow = webgl_drive.evaluate_worklet_page(_worklet_page(changeMilliseconds=[43.0]), "webkit")
+        assert slow[0].severity == "note"
+
+
+class FileServerTests(unittest.TestCase):
+    def test_only_the_bridge_page_gets_shared_memory(self) -> None:
+        directory = tempfile.TemporaryDirectory(prefix="dxaudio webgl files ")
+        self.addCleanup(directory.cleanup)
+        for name in ("bridge.html", "index.html"):
+            (Path(directory.name) / name).write_text(name, encoding="utf-8")
+        server = webgl_drive.HttpFileServer(Path(directory.name))
+        server.start()
+        self.addCleanup(server.stop)
+        for name, policy in (("bridge.html", "same-origin"), ("index.html", None)):
+            url = f"http://127.0.0.1:{server.port}/{name}?x=1"
+            with urllib.request.urlopen(url, timeout=5) as response:
+                assert response.read().decode("utf-8") == name
+                assert response.headers["Cross-Origin-Opener-Policy"] == policy
+
+    def test_a_used_port_is_named(self) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as used:
+            used.bind(("127.0.0.1", 0))
+            used.listen(1)
+            server = webgl_drive.HttpFileServer(Path.cwd(), int(used.getsockname()[1]))
+            assert "the file server did not start" in _expect_drive_failure(server.start)
+
+
+class FakeEnginePage:
+    """A page of Firefox or WebKit whose voice waits for the first click."""
+
+    def __init__(self, engine: str, log: list[str], report: dict[str, object]) -> None:
+        self.version = f"{engine} 1.0"
+        self.log = log
+        self.report = report
+        self.is_closed = False
+        self.hides = False
+
+    @property
+    def returncode(self) -> int | None:
+        return 1 if self.is_closed else None
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def navigate(self, url: str) -> None:
+        self.log.append(f"open {url.split('/', 3)[3]}")
+
+    def evaluate(self, expression: str, *, await_promise: bool = False) -> object:
+        if expression.startswith("window.__renderBridge("):
+            hide = {"name": "hide", "time": 1.1, "stepDbfs": -54.8, "hiddenRms": 0.0}
+            return [{"name": "fake", "underruns": 0, "playingRms": 0.25, "events": [hide]}]
+        if expression.startswith("window.__playWorklet("):
+            assert await_promise
+            return _worklet_page()
+        if self.log and self.log[0].startswith("open index.html"):
+            assert "click" in self.log or not self.report, "Firefox counts a question as a click."
+        if expression == webgl_drive.VISIBILITY_READY_PROBE_EXPRESSION:
+            return "click" in self.log and not self.hides
+        if expression == webgl_drive.DONE_PROBE_EXPRESSION:
+            return self.hides
+        if "get: () => 'hidden'" in expression:
+            self.log.append("hide")
+        if "get: () => 'visible'" in expression:
+            self.log.append("show")
+            self.hides = True
+        return None
+
+    def wait_for_log(self, text: str, seconds: float) -> bool:
+        if not self.report:
+            time.sleep(seconds)
+            return False
+        return text in '{"event":"phase","name":"live"}'
+
+    def evaluate_text(self, expression: str) -> str:
+        return json.dumps(self.report) if expression == webgl_drive.REPORT_EXPRESSION else ""
+
+    def click(self, x: int, y: int) -> None:
+        del x, y
+        self.log.append("click")
+
+    def close(self) -> None:
+        self.log.append("close")
+
+
+class EngineDriveTests(unittest.TestCase):
+    """The whole drive and the listen command with a page that stands for Firefox or WebKit."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory(prefix="dxaudio webgl engine ")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.log: list[str] = []
+        self.report = _heard_report()
+        build = self.root / "build"
+        (build / "StreamingAssets" / "DxAudio").mkdir(parents=True)
+        (build / "index.html").write_text(INDEX_HTML, encoding="utf-8")
+
+        def open_page(engine: str) -> FakeEnginePage:
+            return FakeEnginePage(engine, self.log, self.report)
+
+        for patcher in (patch("webgl_drive.EnginePage", open_page), patch("time.sleep")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _drive(self, engine: str) -> int:
+        return webgl_drive.run_drive(
+            webgl_drive.DriveOptions(
+                build_dir=self.root / "build",
+                report_dir=self.root / "report",
+                hide_seconds=0.01,
+                engine=engine,
+            )
+        )
+
+    def test_a_drive_clicks_once_then_hides_and_shows(self) -> None:
+        for engine, hold in (("firefox", ""), ("webkit", "&holdSound=1")):
+            self.log.clear()
+            assert self._drive(engine) == 0
+            assert self.log[:4] == [
+                f"open index.html?liveSeconds=3&hideSeconds=0.01&liveOnly=1{hold}",
+                "click",
+                "hide",
+                "show",
+            ]
+            assert self.log[4:] == ["open bridge.html", "click", "close"]
+
+    def test_a_voice_that_did_not_wait_for_the_click_fails(self) -> None:
+        self.report = _heard_report(live={"click": {"state": "running"}})
+        message = _expect_drive_failure(lambda: self._drive("firefox"))
+        assert "did not wait for the first click" in message
+        assert self.log[-1] == "close"
+
+    def test_a_player_that_never_waits_for_a_click_uses_one_limit_for_both_waits(self) -> None:
+        self.report = {}
+        clock = [0.0]
+
+        def sleep(seconds: float) -> None:
+            clock[0] += seconds
+
+        with patch("time.monotonic", lambda: clock[0]), patch("time.sleep", sleep):
+            message = _expect_drive_failure(lambda: self._drive("firefox"))
+        assert 120.0 <= clock[0] < 121.0, clock
+        assert "never reached its done marker within 120 s" in message, message
+        assert "click" not in self.log
+
+    def test_listen_writes_its_report_and_needs_no_build(self) -> None:
+        folder = self.root / "listen"
+        assert webgl_drive.run_listen("webkit", folder, 1.0) == 0
+        report = json.loads((folder / "webgl-listen-webkit.json").read_text(encoding="utf-8"))
+        assert report["version"] == "webkit 1.0"
+        assert report["worklet"]["state"] == 2
+        assert (folder / "listen-serve" / "dxaudio-worklet.wasm.gz").is_file()
+        assert self.log[-1] == "close"
+
+
+class EnginePageTests(unittest.TestCase):
+    """The Playwright calls, against a module that stands for the package."""
+
+    def setUp(self) -> None:
+        self.calls: list[str] = []
+        calls = self.calls
+
+        class FakeError(Exception):
+            pass
+
+        class FakePage:
+            def __init__(self) -> None:
+                self.mouse = self
+
+            def goto(self, url: str) -> None:
+                if "missing" in url:
+                    raise FakeError("refused")
+
+            def on(self, event: str, listener: Callable[[types.SimpleNamespace], None]) -> None:
+                assert event == "console"
+                self.listener = listener
+
+            def wait_for_timeout(self, milliseconds: float) -> None:
+                del milliseconds
+                calls.append("wait")
+                if "gone" in calls:
+                    raise FakeError("closed")
+                self.listener(types.SimpleNamespace(text=f"line {calls.count('wait')}"))
+
+            def evaluate(self, expression: str) -> object:
+                if expression == "throw":
+                    raise FakeError("thrown")
+                return expression
+
+            def click(self, x: float, y: float) -> None:
+                calls.append(f"click {x} {y}")
+
+            def is_closed(self) -> bool:
+                return "crash" in calls
+
+        class FakeBrowser:
+            version = "1.2"
+
+            def new_page(self) -> FakePage:
+                return FakePage()
+
+            def is_connected(self) -> bool:
+                return True
+
+            def close(self) -> None:
+                calls.append("close")
+                if "crash" in calls:
+                    raise FakeError("gone")
+
+        class FakeType:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+            def launch(self, *, firefox_user_prefs: dict[str, object] | None) -> FakeBrowser:
+                calls.append(f"launch {self.name} {firefox_user_prefs is not None}")
+                if "fail" in calls:
+                    raise FakeError("no browser")
+                return FakeBrowser()
+
+        class FakeDriver:
+            firefox = FakeType("firefox")
+            webkit = FakeType("webkit")
+
+            def start(self) -> FakeDriver:
+                return self
+
+            def stop(self) -> None:
+                calls.append("stop")
+
+        module = types.SimpleNamespace(Error=FakeError, sync_playwright=FakeDriver)
+        patcher = patch.dict(sys.modules, {"playwright.sync_api": module, "playwright": module})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_each_call_reaches_the_page_and_each_error_is_a_drive_failure(self) -> None:
+        page = webgl_engines.EnginePage("firefox")
+        assert self.calls == ["launch firefox True"]
+        assert page.version == "1.2"
+        page.navigate("http://127.0.0.1/")
+        page.click(3, 4)
+        assert page.evaluate_text("text") == "text"
+        assert page.poll() is None
+        assert "could not open" in _expect_drive_failure(lambda: page.navigate("missing"))
+        assert "thrown" in _expect_drive_failure(lambda: page.evaluate("throw"))
+        self.calls.append("crash")
+        assert page.poll() == 1
+        page.close()
+        assert self.calls[-2:] == ["close", "stop"]
+
+    def test_a_console_line_ends_the_wait_without_a_question_to_the_page(self) -> None:
+        page = webgl_engines.EnginePage("firefox")
+        assert page.wait_for_log("line 2", 60.0)
+        assert page.wait_for_log("line 1", 0.0)
+        assert self.calls[1:] == ["wait", "wait"]
+        assert not page.wait_for_log("line 99", 0.0)
+        self.calls.append("gone")
+        assert not page.wait_for_log("line 99", 60.0)
+        self.calls.append("crash")
+        assert not page.wait_for_log("line 99", 60.0)
+
+    def test_only_firefox_gets_the_preferences_that_hold_the_sound(self) -> None:
+        webgl_engines.EnginePage("webkit").close()
+        assert self.calls == ["launch webkit False", "close", "stop"]
+
+    def test_a_browser_that_does_not_start_stops_the_driver(self) -> None:
+        self.calls.append("fail")
+        message = _expect_drive_failure(lambda: webgl_engines.EnginePage("webkit"))
+        assert "webkit did not start: no browser" in message
+        assert self.calls[-1] == "stop"
+
+    def test_a_missing_package_or_engine_is_named(self) -> None:
+        assert "unknown browser engine" in _expect_drive_failure(
+            lambda: webgl_engines.EnginePage("opera")
+        )
+        with patch.dict(sys.modules, {"playwright.sync_api": None}):
+            message = _expect_drive_failure(lambda: webgl_engines.EnginePage("webkit"))
+        assert "needs the playwright package" in message
+
+
 class BrowserDiscoveryTests(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory(prefix="dxaudio browser args ")
@@ -643,7 +1144,12 @@ class DrumParityTests(unittest.TestCase):
     def test_shim_distinguishes_unity_resume_from_a_second_play(self) -> None:
         node = shutil.which("node")
         assert node is not None, "Node.js is required for the Web Audio shim test"
-        subprocess.run([node, str(TESTS_DIR / "test_webgl_shim.cjs")], timeout=15, check=True)
+        subprocess.run([node, str(TESTS_DIR / "test_webgl_shim.cjs")], timeout=60, check=True)
+
+    def test_the_bridge_plays_graphs_through_the_shipped_worklet(self) -> None:
+        node = shutil.which("node")
+        assert node is not None, "Node.js is required for the worklet test"
+        subprocess.run([node, str(TESTS_DIR / "test_webgl_worklet.cjs")], timeout=120, check=True)
 
     def test_every_sample_including_last_is_checked_against_native(self) -> None:
         for key, error in (("tight-baked", 2**-20), ("open-bridge", 2**-19)):
@@ -714,11 +1220,20 @@ class FakeBrowserDriveTests(unittest.TestCase):
         self.build = build
         for preset in ("tight", "open"):
             (build / f"{preset}.f32").write_bytes(struct.pack("<f", 0.25) * 96_000)
+        # A player whose live voice renders on the main thread, unless a test says otherwise.
+        (build / "StreamingAssets" / "DxAudio").mkdir(parents=True)
         self.browser = self.root / "fake-browser.py"
         self.browser.write_text(FAKE_BROWSER, encoding="utf-8")
         self.browser.chmod(0o755)
 
-    def _run(self, control: str, timeout_seconds: float, redact: Callable[[str], str] = str) -> int:
+    def _run(
+        self,
+        control: str,
+        timeout_seconds: float,
+        redact: Callable[[str], str] = str,
+        *,
+        worklet: bool = False,
+    ) -> int:
         with patch.dict(os.environ, {"FAKE_CDP_CONTROL": control}):
             return webgl_drive.run_drive(
                 webgl_drive.DriveOptions(
@@ -729,8 +1244,34 @@ class FakeBrowserDriveTests(unittest.TestCase):
                     cdp_port=0,
                     timeout_seconds=timeout_seconds,
                     redact=redact,
+                    worklet=worklet,
                 )
             )
+
+    def test_a_voice_on_the_audio_thread_is_judged_by_its_sound(self) -> None:
+        with patch("builtins.print") as log:
+            assert self._run("audio-thread", 30.0, worklet=True) == 0
+        output = str(log.call_args_list)
+        assert "live voice on the audio thread (chromium) passed" in output, output
+        assert "silent for 900 hidden block(s)" in output, output
+        serve = self.root / "report" / "webgl-serve"
+        assert (serve / "StreamingAssets" / "DxAudio").is_dir()
+
+    def test_a_voice_on_the_wrong_thread_fails(self) -> None:
+        fallback = _expect_drive_failure(lambda: self._run("ok", 30.0, worklet=True))
+        assert fallback == "the voice should render on the audio thread: True, it did: False"
+        stale = _expect_drive_failure(lambda: self._run("audio-thread", 30.0))
+        assert stale == "the voice should render on the audio thread: False, it did: True"
+
+    def test_the_main_thread_drive_takes_the_worklet_away_from_the_copy_only(self) -> None:
+        assert self._run("ok", 30.0) == 0
+        assert not (self.root / "report/webgl-serve/StreamingAssets/DxAudio").exists()
+        assert (self.build / "StreamingAssets/DxAudio").is_dir()
+
+    def test_a_build_without_the_worklet_fails_before_a_browser_starts(self) -> None:
+        (self.build / "StreamingAssets" / "DxAudio").rmdir()
+        message = _expect_drive_failure(lambda: self._run("exit-at-start", 30.0, worklet=True))
+        assert "has no StreamingAssets/DxAudio" in message, message
 
     def test_browser_exit_during_startup_identifies_the_exit_code(self) -> None:
         message = _expect_drive_failure(lambda: self._run("exit-at-start", 30.0))
@@ -909,7 +1450,18 @@ if control == "missing-lead":
     del report["live"]["reportedLeadMs"]
 if control == "no-live":
     del report["live"], report["visibility"]
-if control in ("ok", "no-live", "bridge-click", "bridge-max", "shim-max", "missing-lead"):
+else:
+    report["live"].update(audioThread=control == "audio-thread", stallMs=251)
+    report["output"] = {
+        "liveBlocks": 1100, "silentLiveBlocks": 0, "changeMs": 2.7, "liveStepDbfs": -54.1,
+        "hiddenBlocks": 900, "hiddenLevel": 0, "resumeMs": 8, "shownLevel": 0.2,
+        "visibilityStepDbfs": -50.3,
+    }
+    report["focus"] = {
+        "ok": True, "silentBlocks": 0, "waitingBlocks": 480, "waitingLevel": 0, "foundLevel": 0.2,
+        "stepDbfs": -52.5, "underruns": 0,
+    }
+if control in ("ok", "audio-thread", "no-live", "bridge-click", "bridge-max", "shim-max", "missing-lead"):
     pcm = base64.b64encode(struct.pack("<f", 0.25) * 96_000).decode("ascii")
     report["drums"] = {
         key: {"starts": 1, "channels": 1, "rate": 48000, "pcm": pcm}

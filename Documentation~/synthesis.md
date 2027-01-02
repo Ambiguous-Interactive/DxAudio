@@ -641,18 +641,37 @@ as one with **Play On Enable**, waits for that input and then plays from its beg
 code for it.
 
 When the browser tab hides, the voice fades out over 50 ms and pauses. When the tab shows again, the voice
-fades back in and goes on. It drops the audio that waited in the queue, up to the render lead.
+fades back in and goes on. It drops the audio that waited in the queue, up to the render lead. The voice also
+pauses when the page loses the focus while `Application.runInBackground` is off, because Unity then runs no frames.
 
 The voice plays through Web Audio, beside Unity's mixer:
 
 - It follows `AudioListener.volume` and `AudioListener.pause`. A pause makes the voice silent, but its graph goes on.
 - Of the `AudioSource` settings, only `ignoreListenerVolume` and `ignoreListenerPause` have an effect. Mixer groups,
   audio filters and 3D sound have none. Use `TrySetVolume` and `TrySetPan`.
-- Keep the render chunk at 1024 frames or less. A parameter change waits for the chunk that plays.
 
-The voice renders on the main thread, so a long frame beyond the render lead (100 ms by default)
-causes an audible gap. Watch `UnderrunCount`, `LastPumpMilliseconds` and `PeakPumpMilliseconds` to
-keep frame cost within budget, or bake long beds at build time.
+A voice with a `DspGraphAsset` renders on the browser's audio thread, so a slow frame or a garbage collection
+does not interrupt it. You do nothing for this. `RendersOnAudioThread` tells where a voice renders:
+
+| The voice renders on | When                                                                                                  | A long frame                                       |
+| -------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| The audio thread     | The graph is an asset with only nodes from this package, and the page comes from `https` or localhost | Does not interrupt the sound                       |
+| The main thread      | In each other case                                                                                    | Makes a gap after the render lead (100 ms default) |
+
+- A graph that your code builds stays on the main thread, because your code can change its nodes at any time. So does
+  an asset with a source or an effect of your own.
+- Firefox before 113, Safari before 16.4 and a browser that refuses the sample rate of the voice also use the main
+  thread.
+- Call `TryPrepare` while the game loads. The first voice downloads the renderer, which is 0.6 MB. `StartLive`
+  waits for it. If the download fails or takes over 10 seconds, the voice renders on the main thread.
+- A build holds the renderer in `StreamingAssets/DxAudio`, with the licenses of the code in it. Keep that folder
+  with your build.
+- On the main thread, keep the render chunk at 1024 frames or less, because a parameter change waits for the chunk
+  that plays. Watch `UnderrunCount` and `PeakPumpMilliseconds`, or bake long beds at build time.
+
+The tests of this package play a WebGL build in Chromium 158, Firefox 162 and WebKit 27, the engine of Safari. They
+check that a voice has no gap, also while the main thread stops for 250 ms, and that no click is above -40 dBFS.
+A parameter change on the audio thread sounds within two frames in Chromium and Firefox. WebKit can take about 43 ms.
 
 ## Compare a take across platforms
 

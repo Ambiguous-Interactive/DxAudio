@@ -79,7 +79,7 @@ def case_plan_prints_the_full_lane_table(python: str) -> None:
         f"the plan must list the five lanes in order, got: {','.join(names)}",
     )
     steps = step_names(plan)
-    assert_true(len(steps) == 31, f"the plan must list 31 steps, got {len(steps)}")
+    assert_true(len(steps) == 33, f"the plan must list 33 steps, got {len(steps)}")
     assert_true(len(steps) == len(set(steps)), "step names must be unique")
     for name in steps:
         assert_true(
@@ -160,6 +160,10 @@ def case_plan_carries_commands_and_dependencies(python: str) -> None:
     assert_true(
         steps["harness.workflows"]["args"] == ["npm", "run", "lint:workflows"],
         f"the workflow step must run the script that CI runs, got: {steps['harness.workflows']['args']}",
+    )
+    assert_true(
+        steps["harness.yaml"]["args"] == ["npm", "run", "lint:yaml"],
+        f"the gate must run yamllint before CI does, got: {steps['harness.yaml']['args']}",
     )
 
 

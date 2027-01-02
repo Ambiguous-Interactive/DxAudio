@@ -284,6 +284,40 @@ namespace WallstopStudios.DxAudio
             Interlocked.Decrement(ref _clearing);
         }
 
+        /// <summary>Takes the pending value of a slot, and the value that it replaced on the other side of 0.5, for a graph that plays elsewhere.</summary>
+        internal bool TryTake(int slot, out float? edge, out float value)
+        {
+            int bits = _drainThread == 0 && Volatile.Read(ref _clearing) == 0 ? Consume(slot) : Empty;
+            if (bits == Empty)
+            {
+                edge = null;
+                value = 0f;
+                return false;
+            }
+
+            DspRenderer.Broadcast update = ReadUpdate(slot, bits);
+            edge = update.Edge;
+            value = BitConverter.Int32BitsToSingle(update.Bits);
+            return true;
+        }
+
+        /// <summary>Reads what <see cref="TryTake"/> would take, and leaves it there.</summary>
+        internal bool TryPeek(int slot, out float? edge, out float value)
+        {
+            int bits = Volatile.Read(ref _pending[slot]);
+            if (!HasValue(bits))
+            {
+                edge = null;
+                value = 0f;
+                return false;
+            }
+
+            int other = Volatile.Read(ref _edges[slot]);
+            edge = HasValue(other) ? BitConverter.Int32BitsToSingle(other) : null;
+            value = BitConverter.Int32BitsToSingle(bits);
+            return true;
+        }
+
         internal Span<uint> RefusedLevels(int slot)
         {
             return new Span<uint>(_refused, slot * WordsPerSlot, WordsPerSlot);

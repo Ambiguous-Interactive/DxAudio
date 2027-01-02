@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>wasi-wasm</RuntimeIdentifier>
+    <OutputType>Library</OutputType>
+    <AssemblyName>dxaudio-worklet</AssemblyName>
+    <LangVersion>9.0</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- The compiler package replaces the WebAssembly workload of the SDK. -->
+    <MSBuildEnableWorkloadResolver>false</MSBuildEnableWorkloadResolver>
+    <SelfContained>true</SelfContained>
+    <PublishTrimmed>true</PublishTrimmed>
+    <!-- A player downloads the module, so leave out what the audio thread never uses. -->
+    <OptimizationPreference>Size</OptimizationPreference>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <StackTraceSupport>false</StackTraceSupport>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <EventSourceSupport>false</EventSourceSupport>
+    <DebugType>none</DebugType>
+    <NativeDebugSymbols>false</NativeDebugSymbols>
+    <!-- After a change, copy the notices of the runtime.wasi-wasm package to Runtime/Platforms/WebGL/Worklet/LICENSES.txt. -->
+    <LlvmCompilerVersion>10.0.0-rc.1.26357.1</LlvmCompilerVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <!-- Only what a live graph needs, so that an edit elsewhere asks for no new module. -->
+    <Compile
+      Include="../../Runtime/Core/Dsp/*.cs"
+      Exclude="
+      ../../Runtime/Core/Dsp/*Options.cs;
+      ../../Runtime/Core/Dsp/DspBake*.cs;
+      ../../Runtime/Core/Dsp/DspKnobLock.cs;
+      ../../Runtime/Core/Dsp/DspKnobRange*.cs;
+      ../../Runtime/Core/Dsp/DspVibe*.cs;
+      ../../Runtime/Core/Dsp/DspWav?*.cs;
+      ../../Runtime/Core/Dsp/AudioMeasure.cs;
+      ../../Runtime/Core/Dsp/DspClipProcessor.cs;
+      ../../Runtime/Core/Dsp/DspFactoryVibes.cs;
+      ../../Runtime/Core/Dsp/DspLoopRenderer.cs;
+      ../../Runtime/Core/Dsp/DspPoolSlot.cs;
+      ../../Runtime/Core/Dsp/DspRenderStream.cs;
+      ../../Runtime/Core/Dsp/DspSlotPool.cs;
+      ../../Runtime/Core/Dsp/DspWarmCache.cs;
+      ../../Runtime/Core/Dsp/IDspFrameSink.cs"
+    />
+    <Compile Include="../../Runtime/Core/Dsp/DspWaveform.cs" />
+    <Compile Include="../../Runtime/Core/AudioMath.cs" />
+    <Compile Include="../../Runtime/Core/DspLiveGraphProducer.cs" />
+    <Compile Include="../../Runtime/Core/DxAudioHashCode.cs" />
+    <Compile Include="../../Runtime/Core/ILiveAudioProducer.cs" />
+    <Compile Include="../../Runtime/Core/ISfxRandom.cs" />
+    <Compile Include="../../Runtime/Core/SfxRandomMath.cs" />
+    <Compile Include="../../Runtime/Core/SfxRandomSeeds.cs" />
+    <Compile Include="../../Runtime/Core/SfxRandomStreamState.cs" />
+    <Compile Include="../../Runtime/Core/SfxXoshiro256StarStar.cs" />
+    <Compile Include="../../Runtime/Core/TruePeakFilter.cs" />
+    <Compile Include="../../Runtime/Core/UnityObjects.cs" />
+    <!-- Without this, the linker wraps the module in a component, which no browser reads. -->
+    <LinkerArg Include="-Wl,--skip-wit-component" />
+    <PackageReference Include="Microsoft.DotNet.ILCompiler.LLVM" Version="[$(LlvmCompilerVersion)]" />
+    <PackageReference Include="runtime.$(NETCoreSdkPortableRuntimeIdentifier).Microsoft.DotNet.ILCompiler.LLVM" Version="[$(LlvmCompilerVersion)]" />
+  </ItemGroup>
+</Project>

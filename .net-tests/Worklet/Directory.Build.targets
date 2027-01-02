@@ -1,0 +1,3 @@
+<Project>
+  <!-- This is no test project, so it takes no settings and no analyzers from the folder above. The tests compile its shared code with them. -->
+</Project>

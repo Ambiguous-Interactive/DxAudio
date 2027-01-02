@@ -16,7 +16,8 @@ namespace WallstopStudios.DxAudio.Validation
         (amplitude 0.5) and one cue shaped through a chain plus graph (amplitude 0.25) play in sequence with a
         silent gap so the shim measures ratio 0.500 on Web. Phase 2 verifies warmed synthetic clip playback.
         Phase 3 runs DspLiveVoice through the auto-registered WebLiveAudioSink bridge, measuring parameter-change
-        latency, pump cost per frame, underruns, and click-free tab hide/show recovery.
+        latency, pump cost per frame, underruns, and click-free tab hide/show recovery. The browser's audio thread renders
+        the voice, or the main thread when the page cannot load the worklet. Then the page loses the focus for a moment. The URL field liveOnly=1 runs only this phase.
     */
     [AddComponentMenu("Wallstop Studios/DxAudio/Validation/Web GL Smoke Player")]
     public sealed class WebGlSmokePlayer : MonoBehaviour
@@ -26,6 +27,8 @@ namespace WallstopStudios.DxAudio.Validation
         private const string LogPrefix = "dxaudio-web-smoke";
         private const double DefaultLiveSeconds = 3.0d;
         private const double DefaultHideSeconds = 30.0d;
+        private const double MaximumStartSeconds = 60.0d;
+        private const double MaximumFocusSeconds = 10.0d;
 
         private readonly RuntimeObjectScope _ownedObjects = new();
         private SfxCue _dryCue;
@@ -41,6 +44,7 @@ namespace WallstopStudios.DxAudio.Validation
         private DspLiveVoice _visVoice;
         private bool _visSawHidden;
         private double _visResumedAt = -1d;
+        private double _visLastFrame;
 #endif
 
         private static AudioClip MakeTone(string name, float frequencyHz, float amplitude, float seconds)
@@ -237,6 +241,14 @@ namespace WallstopStudios.DxAudio.Validation
                 yield break;
             }
 
+#if UNITY_WEBGL && !UNITY_EDITOR
+            if (0d < QuerySeconds("liveOnly", 0d))
+            {
+                yield return RunLiveControl();
+                Debug.Log($"{LogPrefix} {{\"event\":\"done\",\"voices\":{player.VoiceCount},\"held\":{player.HeldVoiceCount}}}");
+                yield break;
+            }
+#endif
             bool dry = player.Play(_dryCue);
             Debug.Log($"{LogPrefix} {{\"event\":\"played\",\"cue\":\"dry\",\"ok\":{(dry ? "true" : "false")}}}");
             yield return new WaitForSeconds(GapSeconds);
@@ -352,6 +364,17 @@ namespace WallstopStudios.DxAudio.Validation
                 yield break;
             }
 
+            // The sound starts with the first click, and a voice on the audio thread first loads its module.
+            double waitStart = Time.realtimeSinceStartupAsDouble;
+            while (voice.NextSchedulableFrame < voice.SampleRate / 10 && Time.realtimeSinceStartupAsDouble - waitStart < MaximumStartSeconds)
+            {
+                yield return null;
+            }
+
+            bool audioThread = voice.RendersOnAudioThread;
+            double startMs = (Time.realtimeSinceStartupAsDouble - waitStart) * 1000d;
+            Debug.Log($"{LogPrefix} {{\"event\":\"live-start\",\"audioThread\":{(audioThread ? "true" : "false")},\"startMs\":{FormatInvariant(startMs)}}}");
+
             const double binWidthMs = 0.01d;
             int[] cpuHistogram = new int[4096];
             int cpuSampleCount = 0;
@@ -384,7 +407,7 @@ namespace WallstopStudios.DxAudio.Validation
                 double p95CpuMs = HistogramPercentile95(cpuHistogram, cpuSampleCount, binWidthMs);
                 int underruns = voice.UnderrunCount;
                 Debug.Log(
-                    $"{LogPrefix} {{\"event\":\"live\",\"ok\":true,\"option\":\"DspLiveVoice\",\"underruns\":{underruns},\"flushes\":{voice.FlushCount},\"maxLeadMs\":{FormatInvariant(maxLeadMs)},\"p95CpuMs\":{FormatInvariant(p95CpuMs)},\"peakCpuMs\":{FormatInvariant(voice.PeakPumpMilliseconds)},\"durationSeconds\":{FormatInvariant(durationSeconds)}}}"
+                    $"{LogPrefix} {{\"event\":\"live\",\"ok\":true,\"option\":\"DspLiveVoice\",\"audioThread\":{(voice.RendersOnAudioThread ? "true" : "false")},\"underruns\":{underruns},\"flushes\":{voice.FlushCount},\"maxLeadMs\":{FormatInvariant(maxLeadMs)},\"p95CpuMs\":{FormatInvariant(p95CpuMs)},\"peakCpuMs\":{FormatInvariant(voice.PeakPumpMilliseconds)},\"durationSeconds\":{FormatInvariant(durationSeconds)}}}"
                 );
 
                 if (0d < hideSeconds)
@@ -393,6 +416,7 @@ namespace WallstopStudios.DxAudio.Validation
                     _visVoice = voice;
                     _visSawHidden = false;
                     _visResumedAt = -1d;
+                    _visLastFrame = Time.realtimeSinceStartupAsDouble;
                     Debug.Log($"{LogPrefix} {{\"event\":\"visibility-ready\",\"hideSeconds\":{FormatInvariant(hideSeconds)},\"underrunsBefore\":{underruns}}}");
                     double visStart = Time.realtimeSinceStartupAsDouble;
                     double maxVisWindow = hideSeconds + 15.0d;
@@ -413,6 +437,26 @@ namespace WallstopStudios.DxAudio.Validation
                     );
                 }
 
+                if (voice.RendersOnAudioThread)
+                {
+                    // Without the focus this player gets no frames, and the audio thread must wait for it.
+                    int focusUnderruns = voice.UnderrunCount;
+                    Debug.Log($"{LogPrefix} {{\"event\":\"focus-ready\"}}");
+                    double focusStart = Time.realtimeSinceStartupAsDouble;
+                    double lastFrame = focusStart;
+                    bool stood = false;
+                    while (!stood && lastFrame - focusStart < MaximumFocusSeconds)
+                    {
+                        yield return null;
+                        double now = Time.realtimeSinceStartupAsDouble;
+                        stood = 1d <= now - lastFrame;
+                        lastFrame = now;
+                    }
+
+                    yield return new WaitForSecondsRealtime(0.5f);
+                    Debug.Log($"{LogPrefix} {{\"event\":\"live-focus\",\"ok\":{(stood ? "true" : "false")},\"underruns\":{voice.UnderrunCount - focusUnderruns}}}");
+                }
+
                 voice.StopLive();
             }
             finally
@@ -431,10 +475,22 @@ namespace WallstopStudios.DxAudio.Validation
         {
             if (_visVoice != null)
             {
-                // A change in each frame, as from a slider, replaces the queue before its first chunk plays.
-                _ = _visVoice.TrySetParameter(new DspParameterAddress("osc", "gain"), 0.70f + (0.05f * (Time.frameCount & 1)));
+                // A change in each frame, as from a slider, replaces the queue before its first chunk plays. It is too small to click.
+                _ = _visVoice.TrySetParameter(new DspParameterAddress("osc", "gain"), 0.75f - (0.002f * (Time.frameCount & 1)));
                 double buffered = _visVoice.BufferedSeconds;
-                if (!_visSawHidden && buffered <= 0.001d)
+                double now = Time.realtimeSinceStartupAsDouble;
+                double frameSeconds = now - _visLastFrame;
+                _visLastFrame = now;
+                if (_visVoice.RendersOnAudioThread)
+                {
+                    // The audio thread has no queue that could tell. A hidden page gets no frames.
+                    if (!_visSawHidden && 1d <= frameSeconds)
+                    {
+                        _visSawHidden = true;
+                        _visResumedAt = now;
+                    }
+                }
+                else if (!_visSawHidden && buffered <= 0.001d)
                 {
                     _visSawHidden = true;
                 }

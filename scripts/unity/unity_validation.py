@@ -75,6 +75,7 @@ if TYPE_CHECKING:
 import doc_examples
 import editor_workers
 import webgl_drive
+import webgl_engines
 
 TOOLING_ROOT = Path(__file__).resolve().parents[2]
 UNITY_VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+f\d+$")
@@ -2854,9 +2855,21 @@ def drive(options: argparse.Namespace) -> int:
                 live_seconds=live_seconds,
                 hide_seconds=hide_seconds,
                 redact=safe_report,
+                engine=str(options.engine),
+                worklet=options.worklet == "on",
             )
         )
-    except webgl_drive.DriveFailure as error:
+    except webgl_engines.DriveFailure as error:
+        raise ValidationFailure(safe_report(str(error))) from error
+
+
+def listen(options: argparse.Namespace) -> int:
+    """Render the Web Audio bridge and play the worklet in one browser, without a build."""
+    try:
+        return webgl_drive.run_listen(
+            str(options.engine), Path(options.report_dir), float(options.live_seconds)
+        )
+    except webgl_engines.DriveFailure as error:
         raise ValidationFailure(safe_report(str(error))) from error
 
 
@@ -2935,7 +2948,17 @@ def build_parser() -> argparse.ArgumentParser:
     drive_parser.add_argument("--timeout-seconds", type=int, default=120)
     drive_parser.add_argument("--live-seconds", type=float, default=3.0)
     drive_parser.add_argument("--hide-seconds", type=float, default=30.0)
+    drive_parser.add_argument("--engine", choices=webgl_engines.ENGINES, default="chromium")
+    drive_parser.add_argument("--worklet", choices=("on", "off"), default="on")
     drive_parser.set_defaults(handler=drive)
+    listen_parser = subparsers.add_parser(
+        "listen",
+        help="render the Web Audio bridge and play the worklet in one browser, without a build",
+    )
+    listen_parser.add_argument("--engine", choices=webgl_engines.ENGINES, required=True)
+    listen_parser.add_argument("--report-dir", required=True)
+    listen_parser.add_argument("--live-seconds", type=float, default=3.0)
+    listen_parser.set_defaults(handler=listen)
     compare_parser = subparsers.add_parser(
         "compare-graph-canvas",
         help="validate Studio and Mix Monitor captures and compare graph repaint times",

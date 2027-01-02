@@ -17,6 +17,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Add the optional `WallstopStudios.DxAudio.Components` assembly with allocation-free `SfxEmitter`, `MusicTriggerZone` and `MusicDuckZone` scene trigger components ([#467](https://github.com/Ambiguous-Interactive/DxAudio/issues/467)).
 - Add `DspRenderer.RenderVersion` to `DspAssetBaker` hashes so cached WAVs re-bake once when rendered audio changes ([#580](https://github.com/Ambiguous-Interactive/DxAudio/issues/580)).
 - Play `DspLiveVoice` in WebGL builds with the same calls as in a native player, and fade it out and in when the browser tab hides and shows ([#538](https://github.com/Ambiguous-Interactive/DxAudio/issues/538)).
+- Render a `DspLiveVoice` with a graph asset on the browser's audio thread in WebGL builds, so that a slow frame does not interrupt it, and read `RendersOnAudioThread` to see where it renders ([#538](https://github.com/Ambiguous-Interactive/DxAudio/issues/538)).
 
 ### Changed
 
@@ -37,6 +38,7 @@ All notable changes to this package are documented here. The format follows [Kee
 - Keep a non-looping `MusicTrack` alive when the game pauses its `AudioSource` directly instead of ending it on the next update ([#596](https://github.com/Ambiguous-Interactive/DxAudio/issues/596)).
 - Let modes that leave a `DspResonatorBank` fade smoothly without bow pull or new strikes instead of cutting to zero and clicking ([#587](https://github.com/Ambiguous-Interactive/DxAudio/issues/587)).
 - Start a `WebLiveAudioSink` stream on the first click, touch or key when it opened before one, and change its volume and pan without a click ([#538](https://github.com/Ambiguous-Interactive/DxAudio/issues/538)).
+- Change the volume and pan of a `WebLiveAudioSink` stream and hide its tab without a click in Firefox, and hide a tab without a click just after the stream starts ([#610](https://github.com/Ambiguous-Interactive/DxAudio/issues/610)).
 - Play a `WebLiveAudioSink` stream that gets a flush in each frame, which stayed silent, and give it the level and balance of a native player ([#538](https://github.com/Ambiguous-Interactive/DxAudio/issues/538)).
 
 ## [0.9.0] - 2026-12-27

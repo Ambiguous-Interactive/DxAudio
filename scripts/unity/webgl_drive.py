@@ -18,18 +18,31 @@ because the smoke player authors the shaped clip at half amplitude). A ratio
 outside the inert band means the chains actually ran, which contradicts the
 recorded platform facts and fails the lane until the record is updated.
 
+A live voice renders on the browser's audio thread. ``--worklet off`` takes the
+worklet's files away, so that it renders on the main thread as on a page without
+``https``. ``--engine firefox`` and ``--engine webkit`` drive only the live voice:
+it must stay silent before the first click and start with it.
+
+``listen`` needs no build. It renders the bridge and plays the worklet in an empty
+page of one browser.
+
 Examples::
 
     uv run --no-project scripts/unity/unity_validation.py drive \\
         --build-dir "$RUNNER_TEMP/dxaudio-results-6000.5.2f1-webgl/webgl-build"
+    uv run --no-project --with playwright==1.66.1 \\
+        scripts/unity/unity_validation.py listen --engine webkit \\
+        --report-dir "$RUNNER_TEMP/webgl-listen"
 """
 
 from __future__ import annotations
 
 import base64
 import contextlib
+import gzip
 import hashlib
 import http.client
+import http.server
 import json
 import os
 import shutil
@@ -37,21 +50,33 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from functools import partial
 from math import isfinite, sqrt
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from webgl_engines import DriveFailure, EnginePage
+
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
+
+    from webgl_engines import BrowserState, PageConnection
 
 SHIM_SCRIPT_TAG = '<script src="shim.js"></script>'
 SHIM_NAME = "webgl_shim.js"
 BRIDGE_RENDER_NAME = "webgl_bridge_render.js"
 BRIDGE_SOURCE = Path("Runtime/Platforms/WebGL/Plugins/WebGL/DxAudioWebBridge.jslib")
+WORKLET_PAGE_NAME = "webgl_worklet_page.js"
+WORKLET_SOURCE = Path("Runtime/Platforms/WebGL/Worklet")
+# Where the build step puts the worklet's files in a player.
+WORKLET_FOLDER = Path("StreamingAssets/DxAudio")
+# An empty page with shared memory, which Firefox needs to hold the audio thread. A player gets none, as on most servers.
+BRIDGE_PAGE_NAME = "bridge.html"
 SMOKE_MARKER = "dxaudio-web-smoke"
 REPORT_EXPRESSION = "JSON.stringify(window.__audioReport)"
 DONE_PROBE_EXPRESSION = (
@@ -96,6 +121,8 @@ SILENT_RMS = 0.01
 SYNTHETIC_CLIP_TOLERANCE = 0.01
 SHAPED_SILENCE_DIVISOR = 20.0
 LIVE_MINIMUM_CHUNKS = 10
+# LiveGraphState.Ready
+LIVE_GRAPH_READY = 2
 LIVE_MAX_LEAD_MS = 150.0
 LIVE_MAX_PARAM_LATENCY_MS = 33.4
 LIVE_MAX_P95_CPU_MS = 4.0
@@ -103,15 +130,17 @@ LIVE_PARAM_STEP_RATIO = 1.5
 VISIBILITY_MAX_RESUME_MS = 200.0
 BRIDGE_MAX_CLICK_DBFS = -40.0
 BRIDGE_MAX_HIDDEN_RMS = 0.001
+# WebKit's own message path to its audio thread took up to 43 ms, in steps of 10.7 ms.
+WEBKIT_MAX_PARAM_LATENCY_MS = 60.0
+# The stall is 250 ms long. A player at 60 fps has no frame of this length by itself.
+LIVE_MINIMUM_STALL_MS = 250.0
+FIRST_CLICK_SECONDS = 5.0
+WAITING_FOR_CLICK_LOG = '"event":"phase","name":"live"'
 VISIBILITY_READY_PROBE_EXPRESSION = (
     "(() => { const r = window.__audioReport; const v = r && r.visibility; "
     "return Boolean(v && v.ready === true && v.triggered !== true); })()"
 )
 MAX_FRAME_BYTES = 64 * 1024 * 1024
-
-
-class DriveFailure(Exception):
-    """A rejected WebGL drive run."""
 
 
 def _identity(text: str) -> str:
@@ -131,6 +160,8 @@ class DriveOptions:
     live_seconds: float = 3.0
     hide_seconds: float = 30.0
     redact: Callable[[str], str] = _identity
+    engine: str = "chromium"
+    worklet: bool = True
 
 
 @dataclass(frozen=True)
@@ -428,6 +459,162 @@ def evaluate_live_report(live: Mapping[str, object], minimum_seconds: float = 0.
     return findings
 
 
+def _limit(
+    findings: list[Finding], label: str, value: float | None, maximum: float, unit: str
+) -> None:
+    if value is None or value < 0.0 or maximum < value:
+        findings.append(
+            _fail(f"{label}: {value if value is not None else -1.0:.2f} {unit}, limit {maximum:g}")
+        )
+
+
+def _silence_reason(report: Mapping[str, object]) -> str:
+    """Say why a page gave no sound, as far as the report tells."""
+    contexts = [_as_mapping(item) or {} for item in _as_list(report.get("contexts")) or []]
+    if any(context.get("state") == "suspended" for context in contexts):
+        return "its audio context never ran. Does this computer have a sound device?"
+    output = _as_mapping(report.get("output")) or {}
+    return str(output.get("error") or "no reason known")
+
+
+def evaluate_audio_thread_report(
+    report: Mapping[str, object], minimum_seconds: float = 0.0, engine: str = "chromium"
+) -> list[Finding]:
+    """Judge a voice on the audio thread from the samples that the bridge sent to the speakers."""
+    findings: list[Finding] = []
+    live = _child_mapping(report, "live")
+    output = _as_mapping(report.get("output")) or {}
+    if live.get("ok") is not True:
+        findings.append(_fail("the WebGL live voice did not report ok:true"))
+    duration = _optional_finite_float(live.get("durationSeconds")) or 0.0
+    if duration < minimum_seconds:
+        findings.append(
+            _fail(f"the live voice ran for {duration:.1f} s, asked for {minimum_seconds:.1f} s")
+        )
+    blocks = _coerce_int(output.get("liveBlocks"))
+    if blocks < LIVE_MINIMUM_CHUNKS:
+        findings.append(_fail(f"the shim heard only {blocks} block(s): {_silence_reason(report)}"))
+    silent = _coerce_int(output.get("silentLiveBlocks"))
+    underruns = _coerce_int(live.get("reportedUnderruns"))
+    if silent > 0 or underruns > 0:
+        findings.append(
+            _fail(f"the live voice had {underruns} gap(s) and {silent} silent block(s)")
+        )
+    stall = _optional_finite_float(live.get("stallMs"))
+    if stall is None or stall < LIVE_MINIMUM_STALL_MS:
+        findings.append(_fail(f"the page stood still for only {stall or 0.0:.0f} ms"))
+    change = _optional_finite_float(output.get("changeMs"))
+    change_limit = WEBKIT_MAX_PARAM_LATENCY_MS if engine == "webkit" else LIVE_MAX_PARAM_LATENCY_MS
+    _limit(findings, "the time until a change sounds", change, change_limit, "ms")
+    cpu = _optional_finite_float(live.get("p95CpuMs"))
+    _limit(findings, "the main thread's p95 per frame", cpu, LIVE_MAX_P95_CPU_MS, "ms")
+    step = _optional_finite_float(output.get("liveStepDbfs"))
+    if step is None or step > BRIDGE_MAX_CLICK_DBFS:
+        findings.append(
+            _fail(f"the live voice clicked: {step if step is not None else 0.0:.1f} dBFS")
+        )
+    if not findings and change is not None and cpu is not None and step is not None:
+        findings.append(
+            _note(
+                f"WebGL live voice on the audio thread ({engine}) passed: {duration:.1f} s, "
+                f"{blocks} block(s), 0 gaps, page stall {stall or 0.0:.0f} ms, a change sounds after "
+                f"{change:.1f} ms, loudest step {step:.1f} dBFS, p95 CPU {cpu:.2f} ms"
+            )
+        )
+    return findings
+
+
+def evaluate_heard_visibility(report: Mapping[str, object]) -> list[Finding]:
+    """Judge a hide and a show of a voice on the audio thread by its sound."""
+    findings: list[Finding] = []
+    visibility = _child_mapping(report, "visibility")
+    output = _as_mapping(report.get("output")) or {}
+    if visibility.get("ok") is not True:
+        findings.append(_fail("the WebGL live visibility phase did not report ok:true"))
+    hidden_blocks = _coerce_int(output.get("hiddenBlocks"))
+    if hidden_blocks == 0:
+        findings.append(_fail("the shim heard no block while the page was hidden"))
+    hidden = _optional_finite_float(output.get("hiddenLevel"))
+    _limit(findings, "the level while hidden", hidden, BRIDGE_MAX_HIDDEN_RMS, "RMS")
+    resume = _optional_finite_float(output.get("resumeMs"))
+    _limit(findings, "the time until a shown page sounds", resume, VISIBILITY_MAX_RESUME_MS, "ms")
+    if _coerce_float(output.get("shownLevel")) < SILENT_RMS:
+        findings.append(_fail("the live voice was silent after the page showed again"))
+    step = _optional_finite_float(output.get("visibilityStepDbfs"))
+    if step is None or step > BRIDGE_MAX_CLICK_DBFS:
+        findings.append(
+            _fail(f"the hide or the show clicked: {step if step is not None else 0.0:.1f} dBFS")
+        )
+    gaps = _coerce_int(visibility.get("underrunsDelta"))
+    if gaps > 0:
+        findings.append(_fail(f"the WebGL tab hide/show transition recorded {gaps} underrun(s)"))
+    if not findings and resume is not None and step is not None:
+        findings.append(
+            _note(
+                f"WebGL tab hide/show passed: silent for {hidden_blocks} hidden block(s), sounds "
+                f"{resume:.1f} ms after the show, loudest step {step:.1f} dBFS, 0 underruns "
+                f"(mode {visibility.get('mode') or 'unknown'})"
+            )
+        )
+    return findings
+
+
+def evaluate_lost_focus(report: Mapping[str, object]) -> list[Finding]:
+    """Judge a voice on the audio thread while the player has no focus and so no frames."""
+    findings: list[Finding] = []
+    focus = _as_mapping(report.get("focus"))
+    if focus is None:
+        return [_fail("the WebGL smoke player never entered the focus phase")]
+    if focus.get("ok") is not True:
+        findings.append(_fail("the player went on without the focus"))
+    silent = _optional_finite_float(focus.get("silentBlocks"))
+    _limit(findings, "the silence when only the canvas lost the focus", silent, 0.0, "blocks")
+    if _coerce_int(focus.get("waitingBlocks")) == 0:
+        findings.append(_fail("the shim heard no block while the page had no focus"))
+    waiting = _optional_finite_float(focus.get("waitingLevel"))
+    _limit(findings, "the level without the focus", waiting, BRIDGE_MAX_HIDDEN_RMS, "RMS")
+    if _coerce_float(focus.get("foundLevel")) < SILENT_RMS:
+        findings.append(_fail("the live voice was silent after the focus came back"))
+    step = _optional_finite_float(focus.get("stepDbfs"))
+    if step is None or step > BRIDGE_MAX_CLICK_DBFS:
+        findings.append(
+            _fail(f"the focus change clicked: {step if step is not None else 0.0:.1f} dBFS")
+        )
+    gaps = _optional_finite_float(focus.get("underruns"))
+    _limit(findings, "the underruns of a focus change", gaps, 0.0, "underruns")
+    if not findings and step is not None:
+        findings.append(
+            _note(
+                "WebGL lost focus passed: the voice waits without the focus and goes on with it, "
+                f"loudest step {step:.1f} dBFS, 0 underruns"
+            )
+        )
+    return findings
+
+
+def evaluate_first_click(report: Mapping[str, object]) -> list[Finding]:
+    """Judge a page that may make no sound before its first click."""
+    click = _as_mapping(_child_mapping(report, "live").get("click")) or {}
+    sound = _optional_finite_float(
+        (_as_mapping(report.get("output")) or {}).get("firstSoundAfterClickMs")
+    )
+    findings: list[Finding] = []
+    if click.get("state") == "running" or not click:
+        findings.append(_fail(f"the sound did not wait for the first click: {dict(click)}"))
+    _limit(
+        findings,
+        "the time from the first click to the sound",
+        sound,
+        FIRST_CLICK_SECONDS * 1e3,
+        "ms",
+    )
+    if not findings:
+        findings.append(
+            _note(f"the first click started the live voice after {sound or 0.0:.0f} ms")
+        )
+    return findings
+
+
 def evaluate_visibility_report(visibility: Mapping[str, object]) -> list[Finding]:
     """Judge the player's stale audio, hidden pushes, resume latency and level after a hide."""
     findings: list[Finding] = []
@@ -676,9 +863,10 @@ def compare_drum_buffers(report: dict[str, object], build: Path) -> list[Finding
 
 
 def _evaluate_phases(
-    report: Mapping[str, object], require_visibility: bool, live_seconds: float
+    report: Mapping[str, object], require_visibility: bool, live_seconds: float, engine: str
 ) -> list[Finding]:
     findings: list[Finding] = []
+    on_audio_thread = False
     if "synthetic" in report:
         synthetic = _as_mapping(report.get("synthetic"))
         if synthetic is None:
@@ -695,13 +883,46 @@ def _evaluate_phases(
         if live is None:
             findings.append(_fail("the WebGL smoke player never entered the live-control phase"))
         else:
-            findings.extend(evaluate_live_report(live, live_seconds))
+            on_audio_thread = live.get("audioThread") is True
+            findings.extend(
+                evaluate_audio_thread_report(report, live_seconds, engine)
+                if on_audio_thread
+                else evaluate_live_report(live, live_seconds)
+            )
     visibility = _as_mapping(report.get("visibility"))
     if visibility is not None:
-        findings.extend(evaluate_visibility_report(visibility))
+        findings.extend(
+            evaluate_heard_visibility(report)
+            if on_audio_thread
+            else evaluate_visibility_report(visibility)
+        )
     elif require_visibility:
         findings.append(_fail("the WebGL smoke player never entered the visibility phase"))
+    if on_audio_thread:
+        findings.extend(evaluate_lost_focus(report))
     return findings
+
+
+def evaluate_live_only(
+    report: Mapping[str, object], *, require_visibility: bool, live_seconds: float, engine: str
+) -> list[Finding]:
+    """Judge a run that played only the live voice, in a browser that waits for a click."""
+    findings: list[Finding] = []
+    if report.get("done") is not True:
+        findings.append(_fail("the smoke player did not reach its done marker"))
+    phases = {key: report.get(key) for key in ("live", "output", "visibility", "focus", "contexts")}
+    findings.extend(_evaluate_phases(phases, require_visibility, live_seconds, engine))
+    findings.extend(evaluate_first_click(report))
+    return findings
+
+
+def evaluate_worklet_choice(report: Mapping[str, object], worklet: bool) -> list[Finding]:
+    """A voice that falls back to the main thread still sounds, so only this shows it."""
+    live = _as_mapping(report.get("live"))
+    actual = None if live is None else live.get("audioThread")
+    if live is None or actual is worklet:
+        return []
+    return [_fail(f"the voice should render on the audio thread: {worklet}, it did: {actual}")]
 
 
 def evaluate_report(
@@ -722,7 +943,7 @@ def evaluate_report(
             )
         )
     # A report with no measured output must still show each phase that the drive asked for.
-    findings.extend(_evaluate_phases(report, require_visibility, live_seconds))
+    findings.extend(_evaluate_phases(report, require_visibility, live_seconds, "chromium"))
     events = _audio_events(report)
     if not events:
         surface = _surface_inventory(report)
@@ -833,59 +1054,42 @@ def _free_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def _url_ok(url: str) -> bool:
-    request = urllib.request.Request(url, method="GET")  # noqa: S310 - fixed loopback URL.
-    try:
-        with urllib.request.urlopen(request, timeout=2) as response:  # noqa: S310 - fixed loopback URL.
-            return bool(response.status == 200)
-    except (OSError, http.client.HTTPException):
-        return False
+class _FileHandler(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self) -> None:
+        if self.path.startswith("/" + BRIDGE_PAGE_NAME):
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        super().end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - http.server's name
+        pass
 
 
 class HttpFileServer:
-    """One ``http.server`` subprocess serving the patched build copy."""
+    """Serves one folder on this computer, for which a browser allows an audio worklet."""
 
     def __init__(self, root: Path, port: int = 0) -> None:
         self._root = root
         self._requested_port = port
-        self._process: subprocess.Popen[bytes] | None = None
+        self._server: http.server.ThreadingHTTPServer | None = None
         self.port = 0
 
     def start(self) -> None:
-        port = self._requested_port if self._requested_port > 0 else _free_port()
-        command = [
-            sys.executable,
-            "-m",
-            "http.server",
-            str(port),
-            "--bind",
-            "127.0.0.1",
-            "--directory",
-            str(self._root),
-        ]
-        self._process = subprocess.Popen(  # noqa: S603 - fixed interpreter and repository layout.
-            command,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=sys.platform != "win32",
-        )
-        self.port = port
-        deadline = time.monotonic() + 15.0
-        url = f"http://127.0.0.1:{port}/index.html"
-        while time.monotonic() < deadline:
-            if self._process.poll() is not None:
-                raise DriveFailure(
-                    f"the static file server exited with code {self._process.returncode}."
-                )
-            if _url_ok(url):
-                return
-            time.sleep(0.1)
-        self.stop()
-        raise DriveFailure("the static file server never served index.html.")
+        handler = partial(_FileHandler, directory=str(self._root))
+        try:
+            self._server = http.server.ThreadingHTTPServer(
+                ("127.0.0.1", self._requested_port), handler
+            )
+        except OSError as error:
+            raise DriveFailure(f"the file server did not start: {error}") from error
+        self.port = int(self._server.server_address[1])
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
     def stop(self) -> None:
-        _stop_process(self._process)
-        self._process = None
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+            self._server = None
 
 
 def _stop_process(process: subprocess.Popen[bytes] | None) -> None:
@@ -1038,6 +1242,11 @@ class CdpConnection:
             return None
         return inner.get("value")
 
+    def navigate(self, url: str) -> None:
+        self.call("Page.navigate", url=url)
+        if not _wait_for_document_ready(self, 10.0):
+            raise DriveFailure(f"the browser did not open {url} in time.")
+
     def evaluate_text(self, expression: str) -> str:
         value = self.evaluate(expression)
         return value if isinstance(value, str) else ""
@@ -1179,7 +1388,7 @@ def _connect_to_page(
     return CdpConnection(host, port, parts.path or "/", timeout_seconds=10.0)
 
 
-def _wait_for_document_ready(connection: CdpConnection, timeout_seconds: float) -> bool:
+def _wait_for_document_ready(connection: PageConnection, timeout_seconds: float) -> bool:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         state = connection.evaluate_text(READY_PROBE_EXPRESSION)
@@ -1189,7 +1398,7 @@ def _wait_for_document_ready(connection: CdpConnection, timeout_seconds: float) 
     return False
 
 
-def _read_report(connection: CdpConnection) -> tuple[dict[str, object], str]:
+def _read_report(connection: PageConnection) -> tuple[dict[str, object], str]:
     """Read the shim report once, returning it (possibly empty) with a problem note.
 
     The report read never raises: a broken socket or malformed payload must
@@ -1210,21 +1419,27 @@ def _read_report(connection: CdpConnection) -> tuple[dict[str, object], str]:
     return report, ""
 
 
-def _render_bridge(connection: CdpConnection) -> object:
-    """Render the Web Audio bridge in this browser, in an empty page without the shim."""
-    script = Path(__file__).resolve().with_name(BRIDGE_RENDER_NAME)
+def _run_page_script(
+    connection: PageConnection, base_url: str, name: str, call: str, arguments: Sequence[object]
+) -> object:
+    """Call one function of a page script in an empty page without the shim."""
+    script = Path(__file__).resolve().with_name(name)
     source = (script.parents[2] / BRIDGE_SOURCE).read_text(encoding="utf-8")
+    values = ", ".join(json.dumps(value) for value in (source, *arguments))
     try:
-        connection.call("Page.navigate", url="about:blank")
-        if not _wait_for_document_ready(connection, 10.0):
-            return None
-        connection.evaluate(script.read_text(encoding="utf-8"))
-        return connection.evaluate(
-            f"window.__renderBridge({json.dumps(source)})", await_promise=True
-        )
+        connection.navigate(f"{base_url}/{BRIDGE_PAGE_NAME}")
+        connection.evaluate(script.read_text(encoding="utf-8") + "\nundefined;")
+        # A worklet voice starts with a click here too.
+        connection.click(20, 20)
+        return connection.evaluate(f"window.{call}({values})", await_promise=True)
     except DriveFailure as error:
-        print(f"WebGL drive: the bridge render failed ({error}).", flush=True)
+        print(f"WebGL drive: {call} failed ({error}).", flush=True)
         return None
+
+
+def _render_bridge(connection: PageConnection, base_url: str) -> object:
+    """Render the Web Audio bridge in this browser, sample by sample."""
+    return _run_page_script(connection, base_url, BRIDGE_RENDER_NAME, "__renderBridge", ())
 
 
 def _stall_summary(report: Mapping[str, object]) -> str:
@@ -1238,7 +1453,7 @@ def _stall_summary(report: Mapping[str, object]) -> str:
     )
 
 
-def _sleep_while_alive(browser_process: subprocess.Popen[bytes], seconds: float) -> bool:
+def _sleep_while_alive(browser_process: BrowserState, seconds: float) -> bool:
     """Sleep up to ``seconds`` while polling for unexpected browser exit."""
     end = time.monotonic() + max(0.0, seconds)
     while time.monotonic() < end:
@@ -1249,23 +1464,16 @@ def _sleep_while_alive(browser_process: subprocess.Popen[bytes], seconds: float)
     return browser_process.poll() is None
 
 
-def _run_visibility_cycle(
-    connection: CdpConnection,
-    browser_process: subprocess.Popen[bytes],
-    hide_seconds: float,
-    page_url_prefix: str = "",
-) -> None:
-    """Hide the page tab for ``hide_seconds`` and show it again via CDP or visibilitychange."""
-    connection.evaluate("window.__audioReport.visibility.triggered = true;")
-    mode = ""
+def _activate_blank_tab(
+    connection: CdpConnection, page_url_prefix: str
+) -> tuple[str, str, float] | None:
+    """Put another tab in front. Returns the page, the new tab and the time, or None."""
     page_id = ""
     blank_id = ""
-    started = 0.0
     try:
         targets = connection.call("Target.getTargets")
-        infos = _as_list(targets.get("targetInfos")) or []
         fallback_page_id = ""
-        for entry in infos:
+        for entry in _as_list(targets.get("targetInfos")) or []:
             mapping = _as_mapping(entry)
             if (
                 mapping
@@ -1279,30 +1487,49 @@ def _run_visibility_cycle(
                     break
                 if not fallback_page_id:
                     fallback_page_id = candidate_id
-        if not page_id:
-            page_id = fallback_page_id
+        page_id = page_id or fallback_page_id
         if page_id:
             created = connection.call("Target.createTarget", url="about:blank")
             blank_id = str(created.get("targetId") or "")
-            if blank_id:
-                started = time.monotonic()
-                connection.call("Target.activateTarget", targetId=blank_id)
-                time.sleep(0.15)
-                if connection.evaluate("document.hidden === true") is True:
-                    mode = "cdp-tab"
-                else:
-                    with contextlib.suppress(DriveFailure):
-                        connection.call("Target.activateTarget", targetId=page_id)
-                        connection.call("Target.closeTarget", targetId=blank_id)
-                    blank_id = ""
+        if blank_id:
+            started = time.monotonic()
+            connection.call("Target.activateTarget", targetId=blank_id)
+            time.sleep(0.15)
+            if connection.evaluate("document.hidden === true") is True:
+                return page_id, blank_id, started
+            connection.call("Target.activateTarget", targetId=page_id)
+            connection.call("Target.closeTarget", targetId=blank_id)
     except DriveFailure:
-        blank_id = ""
+        pass
+    return None
 
-    if not mode:
+
+def _run_visibility_cycle(
+    connection: PageConnection,
+    browser_process: BrowserState,
+    hide_seconds: float,
+    page_url_prefix: str = "",
+) -> None:
+    """Hide the page tab for ``hide_seconds`` and show it again via CDP or visibilitychange."""
+    connection.evaluate("window.__audioReport.visibility.triggered = true;")
+    tabs = (
+        _activate_blank_tab(connection, page_url_prefix)
+        if isinstance(connection, CdpConnection)
+        else None
+    )
+    if tabs is not None:
+        mode = "cdp-tab"
+        started = tabs[2]
+    else:
+        # A hidden page gets no frames, so hold them too.
         mode = "event-emulated"
         started = time.monotonic()
         connection.evaluate(
             "(() => {"
+            "const native = window.requestAnimationFrame; const held = [];"
+            "window.requestAnimationFrame = (callback) => { held.push(callback); return 0; };"
+            "window.__showFrames = () => { window.requestAnimationFrame = native;"
+            " held.forEach((callback) => native.call(window, callback)); };"
             "Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });"
             "Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });"
             "document.dispatchEvent(new Event('visibilitychange'));"
@@ -1316,18 +1543,18 @@ def _run_visibility_cycle(
     if not alive:
         return
 
-    if mode == "cdp-tab" and page_id:
+    if tabs is not None and isinstance(connection, CdpConnection):
         with contextlib.suppress(DriveFailure):
-            connection.call("Target.activateTarget", targetId=page_id)
-        if blank_id:
-            with contextlib.suppress(DriveFailure):
-                connection.call("Target.closeTarget", targetId=blank_id)
+            connection.call("Target.activateTarget", targetId=tabs[0])
+        with contextlib.suppress(DriveFailure):
+            connection.call("Target.closeTarget", targetId=tabs[1])
     else:
         connection.evaluate(
             "(() => {"
             "Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });"
             "Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });"
             "document.dispatchEvent(new Event('visibilitychange'));"
+            "window.__showFrames();"
             "})()"
         )
 
@@ -1336,9 +1563,17 @@ def _run_visibility_cycle(
     )
 
 
+def _click_when_silent(page: EnginePage, timeout_seconds: float) -> None:
+    """Make the page's first click when its live voice waits for it."""
+    if page.wait_for_log(WAITING_FOR_CLICK_LOG, timeout_seconds):
+        time.sleep(1.5)
+        page.click(300, 200)
+
+
 def _poll_for_report(
-    connection: CdpConnection,
-    browser_process: subprocess.Popen[bytes],
+    connection: PageConnection,
+    browser_process: BrowserState,
+    started: float,
     timeout_seconds: float,
     hide_seconds: float = 0.0,
     page_url_prefix: str = "",
@@ -1349,7 +1584,7 @@ def _poll_for_report(
     finished run. Neither a broken socket nor a malformed report raises here:
     the caller keeps whatever partial evidence exists.
     """
-    deadline = time.monotonic() + timeout_seconds
+    deadline = started + timeout_seconds
     visibility_handled = False
     while time.monotonic() < deadline:
         if browser_process.poll() is not None:
@@ -1407,6 +1642,63 @@ def _refuse_related_paths(build_dir: Path, workspace_dir: Path) -> None:
         )
 
 
+@contextlib.contextmanager
+def _open_browser(
+    options: DriveOptions, url: str, profile_dir: Path
+) -> Generator[tuple[PageConnection, BrowserState]]:
+    """Open the page in Chromium itself, or in an engine that Playwright starts."""
+    if options.engine != "chromium":
+        page = EnginePage(options.engine)
+        print(f"WebGL drive: {options.engine} {page.version}.", flush=True)
+        try:
+            page.navigate(url)
+            yield page, page
+        finally:
+            page.close()
+        return
+
+    browser = find_browser(options.browser)
+    cdp_port = options.cdp_port if options.cdp_port > 0 else _free_port()
+    print(f"WebGL drive: launching {browser} headless on CDP port {cdp_port}.", flush=True)
+    process = subprocess.Popen(  # noqa: S603 - browser path is resolved by find_browser.
+        [browser, *browser_arguments(cdp_port, profile_dir, url)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=sys.platform != "win32",
+    )
+    connection: CdpConnection | None = None
+    try:
+        connection = _connect_to_page(cdp_port, 30.0, process)
+        yield connection, process
+    finally:
+        if connection is not None:
+            connection.close()
+        _stop_process(process)
+
+
+def _first_click(connection: PageConnection, options: DriveOptions) -> None:
+    if options.engine != "chromium":
+        _click_when_silent(cast("EnginePage", connection), options.timeout_seconds)
+        return
+    if _wait_for_document_ready(connection, 30.0):
+        try:
+            connection.click(20, 20)
+        except DriveFailure as error:
+            detail = options.redact(str(error))
+            print(f"WebGL drive: the synthetic click was refused ({detail}).", flush=True)
+
+
+def _prepare_worklet(serve_dir: Path, worklet: bool) -> None:
+    folder = serve_dir / WORKLET_FOLDER
+    if not worklet:
+        shutil.rmtree(folder, ignore_errors=True)
+    elif not folder.is_dir():
+        raise DriveFailure(
+            f"the WebGL build has no {WORKLET_FOLDER}, so its live voices cannot render on the "
+            "audio thread. Build it again, or pass --worklet off."
+        )
+
+
 def run_drive(options: DriveOptions) -> int:
     """Serve the build, drive it headless, judge the report, and keep the evidence."""
     shim_path = Path(__file__).resolve().with_name(SHIM_NAME)
@@ -1414,53 +1706,39 @@ def run_drive(options: DriveOptions) -> int:
     serve_dir = options.report_dir / "webgl-serve"
     profile_dir = options.report_dir / "browser-profile"
     report_path = options.report_dir / "webgl-drive-report.json"
+    live_only = options.engine != "chromium"
     _refuse_related_paths(options.build_dir, serve_dir)
     _refuse_related_paths(options.build_dir, profile_dir)
     options.report_dir.mkdir(parents=True, exist_ok=True)
     report_path.unlink(missing_ok=True)
     index_path = stage_serve_copy(options.build_dir, serve_dir, shim_path)
+    _prepare_worklet(serve_dir, options.worklet)
+    (serve_dir / BRIDGE_PAGE_NAME).write_text("<!DOCTYPE html><p>Listening.</p>", encoding="utf-8")
     server = HttpFileServer(serve_dir, options.port)
-    browser_process: subprocess.Popen[bytes] | None = None
-    connection: CdpConnection | None = None
     try:
         server.start()
+        base_url = f"http://127.0.0.1:{server.port}"
         query = f"?liveSeconds={options.live_seconds:g}&hideSeconds={options.hide_seconds:g}"
-        url = f"http://127.0.0.1:{server.port}/{index_path.name}{query}"
-        browser = find_browser(options.browser)
-        cdp_port = options.cdp_port if options.cdp_port > 0 else _free_port()
-        arguments = browser_arguments(cdp_port, profile_dir, url)
+        url = f"{base_url}/{index_path.name}{query}{'&liveOnly=1' if live_only else ''}"
+        if options.engine == "webkit":
+            url += "&holdSound=1"
         print(f"WebGL drive: serving {serve_dir} on port {server.port}.", flush=True)
-        print(
-            f"WebGL drive: launching {browser} headless on CDP port {cdp_port}.",
-            flush=True,
-        )
-        browser_process = subprocess.Popen(  # noqa: S603 - browser path is resolved by find_browser.
-            [browser, *arguments],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=sys.platform != "win32",
-        )
-        connection = _connect_to_page(cdp_port, 30.0, browser_process)
-        if _wait_for_document_ready(connection, 30.0):
-            try:
-                connection.click(20, 20)
-            except DriveFailure as error:
-                detail = options.redact(str(error))
-                print(
-                    f"WebGL drive: the synthetic click was refused ({detail}).",
-                    flush=True,
-                )
-        page_prefix = f"http://127.0.0.1:{server.port}/"
-        report, stall = _poll_for_report(
-            connection, browser_process, options.timeout_seconds, options.hide_seconds, page_prefix
-        )
-        bridge_render = _render_bridge(connection) if report else None
+        with _open_browser(options, url, profile_dir) as (connection, browser):
+            # One limit for both waits, so that the report is written before the limit of the CI step.
+            opened = time.monotonic()
+            _first_click(connection, options)
+            report, stall = _poll_for_report(
+                connection,
+                browser,
+                opened,
+                options.timeout_seconds,
+                options.hide_seconds,
+                f"{base_url}/",
+            )
+            bridge_render = _render_bridge(connection, base_url) if report else None
     finally:
-        if connection is not None:
-            connection.close()
-        _stop_process(browser_process)
         server.stop()
-    drum_findings = compare_drum_buffers(report, options.build_dir)
+    drum_findings = [] if live_only else compare_drum_buffers(report, options.build_dir)
     if report:
         report["bridgeRender"] = bridge_render
         report_path.write_text(
@@ -1475,30 +1753,132 @@ def run_drive(options: DriveOptions) -> int:
             f"WebGL drive: no report to keep after {time.monotonic() - started:.1f}s.",
             flush=True,
         )
-    _print_measurement(report)
-    findings = evaluate_report(
-        report,
-        require_visibility=options.hide_seconds > 0.0,
-        live_seconds=options.live_seconds,
-    )
+    require_visibility = options.hide_seconds > 0.0
+    if live_only:
+        findings = evaluate_live_only(
+            report,
+            require_visibility=require_visibility,
+            live_seconds=options.live_seconds,
+            engine=options.engine,
+        )
+    else:
+        _print_measurement(report)
+        findings = evaluate_report(
+            report, require_visibility=require_visibility, live_seconds=options.live_seconds
+        )
     findings.extend(drum_findings)
     if report:
+        findings.extend(evaluate_worklet_choice(report, options.worklet))
         findings.extend(evaluate_bridge_render(bridge_render))
     if stall:
         findings.insert(0, _fail(stall))
+    _raise_failures(findings, options.redact)
+    _write_step_summary(report_path, findings, options.redact)
+    print("WebGL drive PASSED.", flush=True)
+    return 0
+
+
+def _raise_failures(findings: Sequence[Finding], redact: Callable[[str], str]) -> None:
+    """Print each note and warning. The CLI prints the exception once with all failures."""
     failures: list[str] = []
     for finding in findings:
-        message = options.redact(finding.message)
+        message = redact(finding.message)
         if finding.severity == "fail":
-            # The CLI prints the exception once with all failures.
             failures.append(message)
         else:
             prefix = "::warning::" if finding.severity == "warning" else ""
             print(f"{prefix}{message}", flush=True)
     if failures:
         raise DriveFailure("\n".join(failures))
-    _write_step_summary(report_path, findings, options.redact)
-    print("WebGL drive PASSED.", flush=True)
+
+
+def evaluate_worklet_page(result: object, engine: str) -> list[Finding]:
+    """Judge the shipped bridge and worklet in an empty page, where each sample is recorded."""
+    page = _as_mapping(result)
+    if page is None:
+        return [_fail(f"{engine} did not play the worklet")]
+    if page.get("state") != LIVE_GRAPH_READY:
+        return [_fail(f"{engine} did not load the worklet: {page.get('problem') or page}")]
+    findings: list[Finding] = []
+    for key, label in (
+        ("gapsBeforeStall", "before the stall"),
+        ("gapsAfterStall", "in a page stall of 250 ms"),
+        ("gapsAfterOtherVoices", "while other voices started"),
+        ("gapsAfterShow", "after the page showed again"),
+    ):
+        gaps = _coerce_int(page.get(key))
+        if gaps > 0:
+            findings.append(_fail(f"{engine} had {gaps} gap(s) {label}"))
+    if _coerce_int(page.get("gapsOfBlockedThread")) == 0:
+        findings.append(_fail(f"{engine} counted no gap when the audio thread stood still"))
+    others = _coerce_int(page.get("otherVoices"))
+    playing = _coerce_int(page.get("otherVoicesPlaying"))
+    if playing < others:
+        findings.append(_fail(f"{engine} played only {playing} of {others} later voices"))
+    loudest = -200.0
+    for key in ("stallStepDecibels", "hideStepDecibels"):
+        step = _optional_finite_float(page.get(key))
+        if step is None or step > BRIDGE_MAX_CLICK_DBFS:
+            findings.append(_fail(f"{engine} clicked ({key} {step} dBFS)"))
+        else:
+            loudest = max(loudest, step)
+    findings.extend(
+        _fail(f"{engine} was silent ({key})")
+        for key in ("stallLevel", "shownLevel", "restartedLevel")
+        if _coerce_float(page.get(key)) < SILENT_RMS
+    )
+    for key in ("hiddenLevel", "stoppedLevel"):
+        level = _optional_finite_float(page.get(key))
+        _limit(findings, f"{engine} {key}", level, BRIDGE_MAX_HIDDEN_RMS, "RMS")
+    changes = [_optional_finite_float(v) for v in _as_list(page.get("changeMilliseconds")) or []]
+    worst = None if not changes or None in changes else max(v for v in changes if v is not None)
+    limit = WEBKIT_MAX_PARAM_LATENCY_MS if engine == "webkit" else LIVE_MAX_PARAM_LATENCY_MS
+    _limit(findings, f"{engine}, the time until a change sounds", worst, limit, "ms")
+    if not findings:
+        findings.append(
+            _note(
+                f"{engine} played the worklet: 0 gaps, also in a page stall of 250 ms, loudest step "
+                f"{loudest:.1f} dBFS, a change sounds after at most {worst or 0.0:.1f} ms, "
+                f"{playing + 1} voices"
+            )
+        )
+    return findings
+
+
+def run_listen(engine: str, report_dir: Path, live_seconds: float) -> int:
+    """Render the bridge and play the worklet in an empty page of one browser, without a build."""
+    repository = Path(__file__).resolve().parents[2]
+    serve_dir = report_dir / "listen-serve"
+    shutil.rmtree(serve_dir, ignore_errors=True)
+    serve_dir.mkdir(parents=True)
+    (serve_dir / BRIDGE_PAGE_NAME).write_text("<!DOCTYPE html><p>Listening.</p>", encoding="utf-8")
+    worklet = repository / WORKLET_SOURCE
+    shutil.copy2(worklet / "dxaudio-worklet.js", serve_dir)
+    module = (worklet / "dxaudio-worklet.wasm.bytes").read_bytes()
+    (serve_dir / "dxaudio-worklet.wasm.gz").write_bytes(gzip.compress(module))
+    server = HttpFileServer(serve_dir)
+    server.start()
+    try:
+        page = EnginePage(engine)
+        print(f"WebGL listen: {engine} {page.version}.", flush=True)
+        try:
+            base_url = f"http://127.0.0.1:{server.port}"
+            bridge = _render_bridge(page, base_url)
+            settings = {"voices": 4, "seconds": live_seconds}
+            played = _run_page_script(
+                page, base_url, WORKLET_PAGE_NAME, "__playWorklet", ("/", settings)
+            )
+        finally:
+            page.close()
+    finally:
+        server.stop()
+    report = {"engine": engine, "version": page.version, "bridge": bridge, "worklet": played}
+    (report_dir / f"webgl-listen-{engine}.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
+    findings = evaluate_bridge_render(bridge) + evaluate_worklet_page(played, engine)
+    _raise_failures(findings, _identity)
+    print("WebGL listen PASSED.", flush=True)
     return 0
 
 

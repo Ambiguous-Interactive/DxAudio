@@ -79,6 +79,7 @@
     "lint:release-secrets": "uv run --no-project scripts/uv_environment.py --repair && uv run scripts/lint_release_secrets.py",
     "lint:python": "uv run --no-project scripts/uv_environment.py --repair && uv run --project scripts/python~ --isolated --locked python scripts/python~/check.py",
     "lint:workflows": "uv run --no-project scripts/uv_environment.py --repair && uv run --project scripts/python~ --isolated --locked --only-group workflows actionlint",
+    "lint:yaml": "uv run --no-project scripts/uv_environment.py --repair && uv run --project scripts/python~ --isolated --locked --only-group workflows yamllint --strict --config-file .github/scripts/yamllint.yml .github/workflows .github/actions",
     "lint:spelling": "cspell --config .github/scripts/cspell.json --no-progress README.md \"Documentation~/**/*.md\" \"Samples~/**/*.md\"",
     "format:md": "uv run --no-project scripts/uv_environment.py --repair && uv run scripts/markdown_check.py --write all",
     "format:md:check": "uv run --no-project scripts/uv_environment.py --repair && uv run scripts/markdown_check.py all",

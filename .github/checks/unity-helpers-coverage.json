@@ -263,7 +263,7 @@
     "build-safety": {
       "path": ".github/workflows/ci.yml",
       "job": "build-package-safety",
-      "run": "test \"$CORE_RESULT\" = success && test \"$PACKAGE_RESULT\" = success",
+      "run": "test \"$CORE_RESULT\" = success && test \"$PACKAGE_RESULT\" = success && test \"$WORKLET_RESULT\" = success",
       "files": []
     },
     "manual-build": {
