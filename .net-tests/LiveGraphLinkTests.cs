@@ -691,6 +691,7 @@ namespace WallstopStudios.DxAudio.Tests
             for (int pass = 0; pass < 2; ++pass)
             {
                 voice.Reset();
+                Assert.That(voice.Producer.Renderer.ScheduledEventCount, Is.EqualTo(4), "Each change plays once.");
                 foreach ((int blocks, float level) in new[] { (3, 0.3f), (2, 0.9f), (4, 0.7f), (12, 0.5f) })
                 {
                     for (int block = 0; block < blocks; ++block)
@@ -848,19 +849,44 @@ namespace WallstopStudios.DxAudio.Tests
             voice.Post(second, 0.8f);
             voice.Drain();
 
+            voice.Repeat(first, 0L);
+            Assert.That(Capture(voice.Producer), Is.EqualTo(new[] { ("second", -1, "gain", 0.8f, false) }), "A passed event of another node stays replaced.");
+            voice.Schedule(voice.AddParameter(new("first", "pulseWidth")), 110L, 0.25f);
+            voice.Schedule(first, 40L, 0.2f);
+            Assert.That(Capture(voice.Producer), Has.Some.EqualTo(("first", -1, "gain", 0.2f, false)), "Later changes of another node and of another key do not replace it.");
+
             long next = voice.Producer.NextSchedulableFrame;
             voice.Schedule(first, next, 0.6f);
             voice.Schedule(first, 50L, 0.1f);
-            Assert.That(
-                Capture(voice.Producer),
-                Has.None.Matches<(string Path, int Effect, string Key, float Value, bool IsGate)>(item => string.Equals(item.Path, "first", StringComparison.Ordinal)),
-                "The change that is due with the next frame replaces the late one."
-            );
+            Assert.That(Capture(voice.Producer), Has.Some.EqualTo(("first", -1, "gain", 0.2f, false)), "The change that is due with the next frame replaces the late one.");
             voice.Schedule(first, next + (4 * BlockFrames), 0.7f);
             voice.Schedule(first, 60L, 0.1f);
             voice.Render(BlockFrames);
             voice.Render(BlockFrames);
-            Assert.That(Capture(voice.Producer), Is.EquivalentTo(new[] { ("first", -1, "gain", 0.6f, false), ("second", -1, "gain", 0.8f, false) }));
+            Assert.That(
+                Capture(voice.Producer),
+                Is.EquivalentTo(new[] { ("first", -1, "gain", 0.6f, false), ("first", -1, "pulseWidth", 0.25f, false), ("second", -1, "gain", 0.8f, false) })
+            );
+        }
+
+        [Test]
+        public void ALateChangeOfARackLeavesTheLastLaterChangeOfEachEffect()
+        {
+            (_, DspGraph graph) = Prepare(CreateRack());
+            HostedSink sink = new();
+            Assert.That(new LiveGraphLink().TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            WorkletVoice voice = sink.Voice;
+            int effect = voice.AddParameter(new("rack", "0.frequencyHz"));
+            int rack = voice.AddParameter(new("rack", "frequencyHz"));
+            for (int block = 0; block < 4; ++block)
+            {
+                voice.Render(BlockFrames);
+            }
+
+            voice.Schedule(effect, 200L, 4_000f);
+            voice.Schedule(effect, 300L, 5_000f);
+            voice.Schedule(rack, 100L, 8_000f);
+            Assert.That(Capture(voice.Producer), Is.EquivalentTo(new[] { ("rack", 0, "frequencyHz", 5_000f, false), ("rack", 1, "frequencyHz", 8_000f, false) }));
         }
 
         [Test]
