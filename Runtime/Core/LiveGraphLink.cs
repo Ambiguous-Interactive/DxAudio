@@ -86,7 +86,6 @@ namespace WallstopStudios.DxAudio
             _copies?.ClearPending();
             _startPending = false;
             _started = false;
-            _changeFrame = 0L;
             HasPlayed = false;
             LastPumpMilliseconds = 0d;
             PeakPumpMilliseconds = 0d;
@@ -97,7 +96,7 @@ namespace WallstopStudios.DxAudio
         {
             _startPending = IsOpen && !_started;
             StartWhenReady(copy);
-            _changeFrame = _started ? copy.NextSchedulableFrame : 0L;
+            _changeFrame = copy.NextSchedulableFrame;
         }
 
         /// <summary>The first graph frame that a new change can still reach.</summary>
@@ -172,7 +171,7 @@ namespace WallstopStudios.DxAudio
             }
 
             StartWhenReady(copy);
-            _changeFrame = _started ? copy.NextSchedulableFrame : 0L;
+            _changeFrame = copy.NextSchedulableFrame;
             LastPumpMilliseconds = (Stopwatch.GetTimestamp() - startTimestamp) * 1000d / Stopwatch.Frequency;
             PeakPumpMilliseconds = Math.Max(PeakPumpMilliseconds, LastPumpMilliseconds);
         }

@@ -993,6 +993,30 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void ACloseOnTheFrameOfTheLiveOpenEndsTheNoteAfterALongFrame()
+        {
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
+            DspLiveParameterChannel channel = new(Capacity);
+            HostedSink sink = new() { GraphState = LiveGraphState.Ready };
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            link.Pump(copy, channel);
+            link.Start(copy);
+            DspParameterAddress gate = new("env", "gate");
+            Assert.That(link.TrySchedule(copy, copy.NextSchedulableFrame, gate, 0f), Is.True);
+            Assert.That(channel.TryWrite(gate, 1f), Is.True);
+            for (int block = 0; block < 100; ++block)
+            {
+                sink.Voice.Render(BlockFrames);
+            }
+
+            link.Pump(copy, channel);
+            sink.Voice.Render(BlockFrames);
+            Assert.That(Capture(sink.Voice.Producer), Has.Some.EqualTo(("env", -1, "gate", 0f, true)));
+            Assert.That(Capture(copy), Has.Some.EqualTo(("env", -1, "gate", 0f, true)));
+        }
+
+        [Test]
         public void ANoteRightAfterAScheduledCloseStaysOpen()
         {
             (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
