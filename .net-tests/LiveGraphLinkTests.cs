@@ -1388,8 +1388,14 @@ namespace WallstopStudios.DxAudio.Tests
 
         // A script opens a gate for the first free frame and closes it live in a later update, all while the graph loads or the output waits.
         [Test]
-        public void ATapEndsItsNoteWhileTheVoiceCannotPlay([Values] bool loads, [Values(0, 1, 2, 5)] int updatesAfterTheClose, [Values(1, 2, 3)] int held, [Values] bool opensAgain)
+        public void ATapEndsItsNoteWhileTheVoiceCannotPlay(
+            [Values("load", "pause", "pause in a frame")] string wait,
+            [Values(0, 1, 2, 5)] int updatesAfterTheClose,
+            [Values(1, 2, 3)] int held,
+            [Values] bool opensAgain
+        )
         {
+            bool loads = string.Equals(wait, "load", StringComparison.Ordinal);
             (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
             DspLiveParameterChannel channel = new(Capacity);
             HostedSink sink = new() { GraphState = loads ? LiveGraphState.Loading : LiveGraphState.Ready };
@@ -1402,11 +1408,17 @@ namespace WallstopStudios.DxAudio.Tests
                 link.Pump(copy, channel);
                 sink.Voice.Render(BlockFrames);
                 link.Pump(copy, channel);
+                if (string.Equals(wait, "pause in a frame", StringComparison.Ordinal))
+                {
+                    sink.Voice.Render(BlockFrames);
+                }
+
                 sink.IsPaused = true;
             }
 
             long opened = link.NextSchedulableFrame(copy);
             Assert.That(link.TrySchedule(copy, opened, gate, 1f), Is.True);
+            Assert.That(link.TrySchedule(copy, copy.NextSchedulableFrame, new("env", "attackSeconds"), 0.02f), Is.True, "An earlier frame changes nothing for the gate.");
             Assert.That(link.NextSchedulableFrame(copy), Is.EqualTo(opened), "The frame stays good for the whole update.");
             for (int update = 0; update < held; ++update)
             {
@@ -1438,6 +1450,58 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(link.HasActiveSources(copy, channel), Is.EqualTo(opensAgain));
             Assert.That(Capture(sink.Voice.Producer), Has.Some.EqualTo(("env", -1, "gate", opensAgain ? 1f : 0f, true)));
             Assert.That(Capture(copy), Is.EqualTo(Capture(sink.Voice.Producer)));
+        }
+
+        [Test]
+        public void ATapEndsItsNoteWhenTheVoiceRestartsWhileItsGraphLoads([Values(0, 1, 2)] int updatesBeforeTheRestart, [Values(0, 1, 2)] int updatesAfterTheRestart)
+        {
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
+            DspLiveParameterChannel channel = new(Capacity);
+            HostedSink sink = new();
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            link.Start(copy);
+            DspParameterAddress gate = new("env", "gate");
+            link.Pump(copy, channel);
+            Assert.That(link.TrySchedule(copy, link.NextSchedulableFrame(copy), gate, 1f), Is.True);
+            for (int update = 0; update < updatesBeforeTheRestart; ++update)
+            {
+                link.Pump(copy, channel);
+            }
+
+            sink.Stop();
+            link.Rewind();
+            copy.Reset();
+            link.Start(copy);
+            link.Pump(copy, channel);
+            Assert.That(channel.TryWrite(gate, 0f), Is.True);
+            for (int update = 0; update < updatesAfterTheRestart; ++update)
+            {
+                link.Pump(copy, channel);
+            }
+
+            sink.GraphState = LiveGraphState.Ready;
+            for (int update = 0; update < 200; ++update)
+            {
+                link.Pump(copy, channel);
+                sink.Voice.Render(BlockFrames);
+                sink.Voice.Render(BlockFrames);
+            }
+
+            Assert.That(link.HasActiveSources(copy, channel), Is.False);
+
+            // A new graph has no schedule, so its first free frame is 0 again.
+            sink.GraphState = LiveGraphState.Loading;
+            link.Rewind();
+            copy.Reset();
+            link.Start(copy);
+            Assert.That(link.TrySchedule(copy, link.NextSchedulableFrame(copy), gate, 1f), Is.True);
+            link.Close();
+            (copy, graph) = Prepare(CreatePulse());
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            link.Start(copy);
+            link.Pump(copy, channel);
+            Assert.That(link.NextSchedulableFrame(copy), Is.Zero);
         }
 
         [Test]

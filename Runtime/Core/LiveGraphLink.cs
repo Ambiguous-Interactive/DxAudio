@@ -79,6 +79,7 @@ namespace WallstopStudios.DxAudio
             _slots.Clear();
             _startFrames.Clear();
             Rewind();
+            _pastFrame = 0L;
         }
 
         /// <summary>Forgets the start and the changes that wait. The sink's own stop rewinds the graph.</summary>
@@ -86,9 +87,10 @@ namespace WallstopStudios.DxAudio
         {
             _copies?.ClearPending();
             _startPending = false;
+            // Before the first start, the kept schedule plays again on the frames that it used while the voice waited.
+            _pastFrame = _started ? 0L : _pastFrame;
             _started = false;
             _changeFrame = 0L;
-            _pastFrame = 0L;
             HasPlayed = false;
             LastPumpMilliseconds = 0d;
             PeakPumpMilliseconds = 0d;
@@ -179,7 +181,8 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
-            _pastFrame = frame == copy.NextSchedulableFrame ? frame + 1L : _pastFrame;
+            // The sound can have gone on since the last pump, so the first free frame of the voice can be past the one of the copy.
+            _pastFrame = frame <= NextSchedulableFrame(copy) ? Math.Max(_pastFrame, frame + 1L) : _pastFrame;
 
             LinkedParameter parameter = FindParameter(copy, address);
             _sink.ScheduleParameter(NumberOf(parameter), frame, value);
