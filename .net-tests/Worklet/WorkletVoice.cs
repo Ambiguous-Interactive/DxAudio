@@ -32,7 +32,7 @@ namespace WallstopStudios.DxAudio.Worklet
 
         private readonly List<int> _repeated = new();
 
-        // Live changes with their frame: the ones of this message, and the ones that wait for a scheduled change before them.
+        // Live changes with their frame: the ones of this message, and the ones that apply after a scheduled change before them.
         private readonly List<(int Parameter, long Frame)> _posted = new();
         private readonly List<(int Parameter, long Frame, float Value)> _waiting = new();
 
@@ -130,15 +130,23 @@ namespace WallstopStudios.DxAudio.Worklet
                 (bool isGate, bool waited) = _gates[parameter];
                 bool waits = HasScheduled(parameter, first, CountBefore(frame)) || (isGate && (IsWaiting(parameter) || (!isOpen && waited)));
                 _gates[parameter] = (isGate, isOpen ? waits : waited);
-                if (waits)
+                if (!waits)
+                {
+                    // No scheduled change is before this one, so the older ones need not wait either.
+                    ApplyWaiting(parameter, long.MaxValue);
+                    _posted.Add((parameter, frame));
+                }
+                else if (isGate)
                 {
                     _waiting.Add((parameter, frame, value));
                     return;
                 }
-
-                // No scheduled change is before this one, so the older ones need not wait either.
-                ApplyWaiting(parameter, long.MaxValue);
-                _posted.Add((parameter, frame));
+                else
+                {
+                    // A level applies now, for a note of this message, and again in its place. An older value would only come back.
+                    RemoveWaiting(parameter);
+                    _waiting.Add((parameter, frame, value));
+                }
             }
 
             _ = _channel.TryWrite(_parameters[parameter], value);
@@ -235,6 +243,17 @@ namespace WallstopStudios.DxAudio.Worklet
             }
 
             _waiting.RemoveRange(kept, count - kept);
+        }
+
+        private void RemoveWaiting(int parameter)
+        {
+            for (int index = _waiting.Count - 1; 0 <= index; --index)
+            {
+                if (_waiting[index].Parameter == parameter)
+                {
+                    _waiting.RemoveAt(index);
+                }
+            }
         }
 
         private bool IsWaiting(int parameter)

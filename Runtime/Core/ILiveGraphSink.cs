@@ -22,7 +22,7 @@ namespace WallstopStudios.DxAudio
         void BindParameter(int parameter);
 
         /// <summary>Queues a live change of a bound parameter. All the changes of one frame arrive together.</summary>
-        /// <param name="frame">Where the change comes in the order of the scheduled ones, or -1 when the order does not matter. It applies at once when that gives the same result.</param>
+        /// <param name="frame">Where the change comes in the order of the scheduled ones, or -1 when the order does not matter. A gate waits for a scheduled change before that frame. A level applies at once, and again after such a change.</param>
         void PostParameter(int parameter, float value, long frame);
 
         /// <summary>Sets a parameter back to the value it had on an earlier output.</summary>

@@ -582,7 +582,7 @@ const tests = {
         }
     },
 
-    async "waits with a live change for the scheduled one before it"() {
+    async "applies a live change again after the scheduled one before it"() {
         const page = openPage();
         const handle = await page.ready();
         page.addParameter(handle, "tone", "gain");
@@ -596,7 +596,7 @@ const tests = {
         }
         const at = (from, to) => levels.filter(([frame]) => from < frame && frame < to).map(([, level]) => level);
         const isNear = (expected) => (level) => Math.abs(level - expected) < 0.001;
-        assert(at(3000, 4500).length > 0 && at(3000, 4500).every(isNear(0.5)), `before the event: ${at(3000, 4500)}`);
+        assert(at(3000, 4500).length > 0 && at(3000, 4500).every(isNear(0.1)), `before the event: ${at(3000, 4500)}`);
         assert(at(7500, 10500).length > 0 && at(7500, 10500).every(isNear(0.4)), `after the event: ${at(7500, 10500)}`);
         assert(at(13500, 20000).length > 0 && at(13500, 20000).every(isNear(0.1)), `after the change: ${at(13500, 20000)}`);
     },

@@ -44,7 +44,9 @@ namespace WallstopStudios.DxAudio
 
         // Where a live change of this update applies on the main thread. The sound is about one lead before it.
         private long _changeFrame;
-        private bool _hasSchedule;
+
+        // One past the last change that a script scheduled for the first free frame.
+        private long _pastFrame;
         private bool _startPending;
         private bool _started;
 
@@ -76,7 +78,6 @@ namespace WallstopStudios.DxAudio
             _parameters.Clear();
             _slots.Clear();
             _startFrames.Clear();
-            _hasSchedule = false;
             Rewind();
         }
 
@@ -86,6 +87,7 @@ namespace WallstopStudios.DxAudio
             _copies?.ClearPending();
             _startPending = false;
             _started = false;
+            _pastFrame = 0L;
             HasPlayed = false;
             LastPumpMilliseconds = 0d;
             PeakPumpMilliseconds = 0d;
@@ -125,8 +127,6 @@ namespace WallstopStudios.DxAudio
                 _ = _copies.TryBind(bound.Address, out _);
             }
 
-            // The sound reaches a scheduled change up to one lead after the copy, or before it in a long frame. The order stays the one of the copy.
-            bool ordered = _started && _hasSchedule;
             bool begins = false;
             for (int slot = 0; slot < boundCount; ++slot)
             {
@@ -135,9 +135,9 @@ namespace WallstopStudios.DxAudio
                     continue;
                 }
 
-                // Each hit sounds on its own, so its order does not matter.
+                // The sound reaches a scheduled change after the copy, or before it in a long frame, so the order of the copy goes along. A hit needs none.
                 LinkedParameter parameter = _slots[slot];
-                long frame = ordered && !parameter.IsTrigger ? _changeFrame : -1L;
+                long frame = _started && !parameter.IsTrigger ? _changeFrame : -1L;
                 if (edge.HasValue)
                 {
                     _sink.PostParameter(parameter.Number, edge.Value, frame);
@@ -177,9 +177,10 @@ namespace WallstopStudios.DxAudio
                 return false;
             }
 
+            _pastFrame = frame == copy.NextSchedulableFrame ? frame + 1L : _pastFrame;
+
             LinkedParameter parameter = FindParameter(copy, address);
             _sink.ScheduleParameter(NumberOf(parameter), frame, value);
-            _hasSchedule = true;
             if (parameter.Begins(value))
             {
                 _startFrames.Insert(CountStartsBefore(frame), frame);
@@ -243,8 +244,8 @@ namespace WallstopStudios.DxAudio
             }
 
             long from = copy.NextSchedulableFrame;
-            // A change that a script scheduled for the first free frame comes before the live changes of the next update, as on the main thread.
-            copy.Renderer.FollowTo(Math.Max(from, _sink.GraphFrame + _leadFrames + 1L));
+            // As on the main thread, a change scheduled for the first free frame comes before the live ones of the next update, also when the clock stood still.
+            copy.Renderer.FollowTo(Math.Max(Math.Max(from, _pastFrame), _sink.GraphFrame + _leadFrames + 1L));
             int passed = CountStartsBefore(copy.NextSchedulableFrame);
             if (0 < passed && from <= _startFrames[passed - 1])
             {

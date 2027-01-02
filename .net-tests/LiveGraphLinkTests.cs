@@ -1229,6 +1229,181 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
+        public void ALiveNoteHasTheLevelOfItsUpdateWhileAScheduledLevelIsToCome()
+        {
+            DspModuleDefinition bell = new(
+                "Bell",
+                new[] { DspModuleNodeDefinition.ForSource("bell", () => new DspFmBell { BaseFrequencyHz = 220f }), DspModuleNodeDefinition.ForJunction("out") },
+                new[] { DspModuleEdgeDefinition.ForAudio("bell", "out") },
+                string.Empty,
+                "out"
+            );
+            (_, DspGraph graph) = Prepare(bell);
+            HostedSink sink = new();
+            Assert.That(new LiveGraphLink().TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            WorkletVoice voice = sink.Voice;
+            int pitch = voice.AddParameter(new("bell", "baseFrequencyHz"));
+            int trigger = voice.AddParameter(new("bell", "trigger"));
+            voice.Schedule(pitch, 2_000L, 440f);
+            voice.Post(pitch, 700f, 2_500L);
+            voice.Drain();
+            voice.Post(pitch, 880f, 3_500L);
+            voice.Post(trigger, 1f, -1L);
+            voice.Drain();
+            Assert.That(voice.Producer.HasActiveSources, Is.True);
+            List<float> pitches = new();
+            float last = 0f;
+            while (voice.Producer.NextSchedulableFrame < 4_500L)
+            {
+                float now = Capture(voice.Producer).Find(change => string.Equals(change.Key, "baseFrequencyHz", StringComparison.Ordinal)).Value;
+                if (!last.Equals(now))
+                {
+                    pitches.Add(now);
+                    last = now;
+                }
+
+                voice.Render(BlockFrames);
+            }
+
+            Assert.That(pitches, Is.EqualTo(new[] { 880f, 440f, 880f }), "The older live value does not come back.");
+        }
+
+        [Test]
+        public void ALiveGateKeepsItsPlaceAmongTheScheduledOnes()
+        {
+            (_, DspGraph graph) = Prepare(CreatePulse());
+            HostedSink sink = new();
+            Assert.That(new LiveGraphLink().TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            WorkletVoice voice = sink.Voice;
+            int gate = voice.AddParameter(new("env", "gate"));
+            void RenderPast(long frame)
+            {
+                while (voice.Producer.NextSchedulableFrame <= frame)
+                {
+                    voice.Render(BlockFrames);
+                }
+            }
+
+            // A scheduled change on the frame of the live one comes after it, so nothing is before the live one.
+            voice.Schedule(gate, 600L, 0f);
+            voice.Post(gate, 1f, 600L);
+            voice.Drain();
+            Assert.That(voice.Producer.HasActiveSources, Is.True);
+            RenderPast(SampleRate * 2L);
+            Assert.That(voice.Producer.HasActiveSources, Is.False, "The scheduled close ends the note.");
+
+            // The open waits for the first close. The second one plays in the same block as the open, and comes after it.
+            long next = voice.Producer.NextSchedulableFrame;
+            voice.Schedule(gate, next + 400L, 0f);
+            voice.Schedule(gate, next + 601L, 0f);
+            voice.Post(gate, 1f, next + 600L);
+            voice.Drain();
+            Assert.That(voice.Producer.HasActiveSources, Is.False);
+            RenderPast(next + (SampleRate * 2L));
+            Assert.That(voice.Producer.HasActiveSources, Is.False, "The second close ends the note.");
+
+            // A stop forgets the change that waits, and that the last open waited.
+            next = voice.Producer.NextSchedulableFrame;
+            voice.Schedule(gate, next + 400L, 0f);
+            voice.Post(gate, 1f, next + 600L);
+            voice.Drain();
+            voice.Reset();
+            while (voice.Producer.NextSchedulableFrame <= next + 1_200L)
+            {
+                Assert.That(voice.Producer.HasActiveSources, Is.False, $"frame {voice.Frame}");
+                voice.Render(BlockFrames);
+            }
+
+            next = voice.Producer.NextSchedulableFrame;
+            Assert.That(voice.Producer.TryApplyParameter(new("env", "gate"), 1f), Is.True);
+            Assert.That(voice.Producer.HasActiveSources, Is.True);
+            voice.Post(gate, 0f, next + SampleRate);
+            voice.Drain();
+            RenderPast(next + (SampleRate / 2));
+            Assert.That(voice.Producer.HasActiveSources, Is.False, "This close does not wait.");
+        }
+
+        [Test]
+        public void ATapInOneUpdateWaitsForTheScheduledChangeBeforeIt()
+        {
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
+            DspLiveParameterChannel channel = new(Capacity);
+            HostedSink sink = new() { GraphState = LiveGraphState.Ready };
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            link.Start(copy);
+            DspParameterAddress gate = new("env", "gate");
+            long close = link.NextSchedulableFrame(copy);
+            Assert.That(link.TrySchedule(copy, close, gate, 0f), Is.True);
+            link.Pump(copy, channel);
+            Assert.That(channel.TryWrite(gate, 1f), Is.True);
+            Assert.That(channel.TryWrite(gate, 0f), Is.True);
+            link.Pump(copy, channel);
+            while (sink.Voice.Producer.NextSchedulableFrame <= close)
+            {
+                Assert.That(sink.Voice.Producer.HasActiveSources, Is.False, $"frame {sink.Voice.Frame}");
+                sink.Voice.Render(BlockFrames);
+            }
+
+            Assert.That(link.HasActiveSources(copy, channel), Is.True, "The tap is still to come.");
+        }
+
+        [Test]
+        public void ATapEndsItsNoteWhenTheClockOfTheBrowserStandsStill([Values(1, 2, 3)] int held, [Values(128, 512, 1_024, 2_048)] int clockStep)
+        {
+            for (int start = 0; start < 32; ++start)
+            {
+                (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
+                DspLiveParameterChannel channel = new(Capacity);
+                HostedSink sink = new() { GraphState = LiveGraphState.Ready, Clock = 0L };
+                LiveGraphLink link = new();
+                Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+                link.Start(copy);
+                DspParameterAddress gate = new("env", "gate");
+                for (int update = 0; update < 200; ++update)
+                {
+                    if (update == start)
+                    {
+                        Assert.That(link.TrySchedule(copy, link.NextSchedulableFrame(copy), gate, 1f), Is.True);
+                    }
+                    else if (update == start + held)
+                    {
+                        Assert.That(channel.TryWrite(gate, 0f), Is.True);
+                    }
+
+                    link.Pump(copy, channel);
+                    sink.Voice.Render(BlockFrames);
+                    sink.Voice.Render(BlockFrames);
+                    sink.Clock = sink.Voice.Frame / clockStep * clockStep;
+                }
+
+                Assert.That(Capture(sink.Voice.Producer), Has.Some.EqualTo(("env", -1, "gate", 0f, true)), $"opened in update {start}");
+                Assert.That(Capture(copy), Has.Some.EqualTo(("env", -1, "gate", 0f, true)), $"opened in update {start}");
+            }
+        }
+
+        [Test]
+        public void TheCopyWaitsWithAClockThatHasNotStarted()
+        {
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
+            DspLiveParameterChannel channel = new(Capacity);
+            HostedSink sink = new() { GraphState = LiveGraphState.Ready, Clock = 0L };
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            link.Start(copy);
+            long first = link.NextSchedulableFrame(copy);
+            Assert.That(link.TrySchedule(copy, first, new("env", "gate"), 1f), Is.True);
+
+            // A title screen before the first click: the voice has started, and the browser plays nothing yet.
+            for (int update = 0; update < 1_000; ++update)
+            {
+                link.Pump(copy, channel);
+            }
+
+            Assert.That(link.NextSchedulableFrame(copy), Is.EqualTo(first + 1L));
+        }
+
+        [Test]
         public void ATapShorterThanTheLeadEndsItsNote()
         {
             for (int held = 1; held < 8; ++held)
@@ -1292,7 +1467,7 @@ namespace WallstopStudios.DxAudio.Tests
         }
 
         [Test]
-        public void ALiveChangeWaitsForAScheduledOneThatComesBeforeIt()
+        public void ALiveLevelSoundsAtOnceAndAgainAfterAScheduledOneBeforeIt()
         {
             (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreateTone());
             DspLiveParameterChannel channel = new(Capacity);
@@ -1313,7 +1488,7 @@ namespace WallstopStudios.DxAudio.Tests
             Assert.That(channel.TryWrite(new("osc", "pulseWidth"), 0.3f), Is.True);
             link.Pump(copy, channel);
             Assert.That(Capture(copy), Has.Some.EqualTo(("osc", -1, "gain", 0.4f, false)));
-            Assert.That(Capture(sink.Voice.Producer), Is.EqualTo(new[] { ("osc", -1, "pulseWidth", 0.3f, false) }), "Nothing is before the change of another parameter.");
+            Assert.That(Capture(sink.Voice.Producer), Is.EquivalentTo(new[] { ("osc", -1, "gain", 0.4f, false), ("osc", -1, "pulseWidth", 0.3f, false) }));
             sink.Voice.Render(BlockFrames);
             Assert.That(Capture(sink.Voice.Producer), Has.Some.EqualTo(("osc", -1, "gain", 0.9f, false)));
 
@@ -1578,7 +1753,8 @@ namespace WallstopStudios.DxAudio.Tests
             public bool IsPaused { get; set; }
             public bool Refuses { get; set; }
             public LiveGraphState GraphState { get; set; } = LiveGraphState.Loading;
-            public long GraphFrame => Voice.Frame;
+            public long GraphFrame => Clock ?? Voice.Frame;
+            public long? Clock { get; set; }
             public bool HasActiveSources => Voice.HasActiveSources;
             public string Error { get; private set; } = string.Empty;
             public List<string> Calls { get; } = new();
