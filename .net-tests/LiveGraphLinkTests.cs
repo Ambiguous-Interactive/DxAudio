@@ -961,7 +961,12 @@ namespace WallstopStudios.DxAudio.Tests
                 Assert.That(!opensFirst || channel.TryWrite(gate, 1f), Is.True);
                 Assert.That(link.TrySchedule(copy, end, gate, 0f), Is.True);
                 Assert.That(opensFirst || channel.TryWrite(gate, 1f), Is.True);
-                link.Start(copy);
+                if (!plays)
+                {
+                    link.Pump(copy, channel);
+                    link.Start(copy);
+                }
+
                 for (int frame = 0; frame < SampleRate / 2; frame += BlockFrames)
                 {
                     sink.Voice.Render(BlockFrames);
@@ -1047,7 +1052,8 @@ namespace WallstopStudios.DxAudio.Tests
         public void ALongFrameLeavesTheLevelsOfAVoiceOnTheMainThread()
         {
             int repeated = 0;
-            for (int seed = 0; seed < 300; ++seed)
+            DspParameterAddress[] parameters = { new("osc", "gain"), new("rack", "frequencyHz"), new("rack", "0.frequencyHz"), new("rack", "1.frequencyHz") };
+            for (int seed = 0; seed < 600; ++seed)
             {
                 Random random = new(seed);
                 (DspLiveGraphProducer expected, _) = Prepare(CreateRack());
@@ -1056,33 +1062,42 @@ namespace WallstopStudios.DxAudio.Tests
                 DspLiveParameterChannel channel = new(Capacity);
                 HostedSink sink = new() { GraphState = LiveGraphState.Ready };
                 LiveGraphLink link = new();
-
-                // Without a lead, no event is between the sound and the frame where a change applies on the main thread.
-                Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, 0d), Is.True);
-                link.Start(copy);
-                DspParameterAddress[] parameters = { new("osc", "gain"), new("rack", "frequencyHz"), new("rack", "0.frequencyHz"), new("rack", "1.frequencyHz") };
-                float[] block = new float[BlockFrames * Channels];
+                Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, seed % 2 == 0 ? LeadSeconds : 10d * LeadSeconds), Is.True);
+                List<(string Node, long Frame)> events = new();
+                int start = random.Next(5);
                 for (int step = 0; step < 25; ++step)
                 {
+                    bool plays = start < step;
+                    int blocks = random.Next(3) == 0 ? random.Next(100) : 6;
+                    blocks = plays ? blocks : 0;
+                    int early = random.Next(blocks + 1);
+                    for (int index = 0; index < early; ++index)
+                    {
+                        sink.Voice.Render(BlockFrames);
+                    }
+
                     for (int change = random.Next(4); 0 < change; --change)
                     {
                         int parameter = random.Next(parameters.Length);
+                        string node = parameters[parameter].Node.ToString();
                         float value = (float)random.NextDouble() * (0 < parameter ? 10_000f : 1f);
+                        long next = link.NextSchedulableFrame(copy);
                         if (random.Next(2) == 0)
                         {
-                            // An event inside a block makes the graph render ahead of it, and then the two voices stand on other frames.
-                            long frame = link.NextSchedulableFrame(copy) + (random.Next(16) * BlockFrames);
+                            long frame = next + random.Next(6_000);
                             Assert.That(link.TrySchedule(copy, frame, parameters[parameter], value), Is.True);
                             Assert.That(expected.TryScheduleParameter(frame, parameters[parameter], value), Is.True);
-                            continue;
+                            events.Add((node, frame));
                         }
-
-                        Assert.That(channel.TryWrite(parameters[parameter], value), Is.True);
-                        Assert.That(expectedChannel.TryWrite(parameters[parameter], value), Is.True);
+                        else if (!plays || !events.Exists(item => string.Equals(item.Node, node, StringComparison.Ordinal) && sink.Voice.Frame <= item.Frame && item.Frame < next))
+                        {
+                            // An event inside the lead comes after this change in the sound, and before it on the main thread.
+                            Assert.That(channel.TryWrite(parameters[parameter], value), Is.True);
+                            Assert.That(expectedChannel.TryWrite(parameters[parameter], value), Is.True);
+                        }
                     }
 
-                    int blocks = random.Next(3) == 0 ? random.Next(20) : 1;
-                    for (int index = 0; index < blocks; ++index)
+                    for (int index = early; index < blocks; ++index)
                     {
                         sink.Voice.Render(BlockFrames);
                     }
@@ -1091,17 +1106,58 @@ namespace WallstopStudios.DxAudio.Tests
                     link.Pump(copy, channel);
                     repeated += sink.Calls.FindIndex(calls, call => call.StartsWith("repeat", StringComparison.Ordinal)) < 0 ? 0 : 1;
                     _ = expected.DrainParameters(expectedChannel);
-                    while (expected.RenderedFrames < sink.Voice.Frame)
+                    if (step == start)
                     {
-                        expected.Render(block, BlockFrames, Channels, expected.RenderedFrames);
+                        // A voice updates once before its start, and a change after the start comes after the first lead.
+                        link.Start(copy);
                     }
 
-                    Assert.That(Capture(sink.Voice.Producer), Is.EquivalentTo(Capture(expected)), $"seed {seed}, step {step}");
+                    expected.Renderer.FollowTo(copy.NextSchedulableFrame);
                     Assert.That(Capture(copy), Is.EquivalentTo(Capture(expected)), $"seed {seed}, step {step}, the copy");
                 }
+
+                while (sink.Voice.Frame < copy.NextSchedulableFrame)
+                {
+                    sink.Voice.Render(BlockFrames);
+                }
+
+                link.Pump(copy, channel);
+                while (sink.Voice.Frame < copy.NextSchedulableFrame + 6_000L)
+                {
+                    sink.Voice.Render(BlockFrames);
+                }
+
+                expected.Renderer.FollowTo(sink.Voice.Frame);
+                Assert.That(Capture(sink.Voice.Producer), Is.EquivalentTo(Capture(expected)), $"seed {seed}");
             }
 
-            Assert.That(repeated, Is.GreaterThan(500));
+            Assert.That(repeated, Is.GreaterThan(1_000));
+        }
+
+        [Test]
+        public void ALiveCloseAfterTheStartEndsANoteOfTheFirstLead()
+        {
+            (DspLiveGraphProducer copy, DspGraph graph) = Prepare(CreatePulse());
+            DspLiveParameterChannel channel = new(Capacity);
+            HostedSink sink = new() { GraphState = LiveGraphState.Ready };
+            LiveGraphLink link = new();
+            Assert.That(link.TryOpen(sink, graph, 7UL, long.MaxValue, Capacity, LeadSeconds), Is.True);
+            DspParameterAddress gate = new("env", "gate");
+            Assert.That(link.TrySchedule(copy, 0L, gate, 1f), Is.True);
+            link.Pump(copy, channel);
+            link.Start(copy);
+            for (int pump = 0; pump < 100; ++pump)
+            {
+                Assert.That(pump != 0 || channel.TryWrite(gate, 0f), Is.True);
+                for (int block = 0; block < 6; ++block)
+                {
+                    sink.Voice.Render(BlockFrames);
+                }
+
+                link.Pump(copy, channel);
+            }
+
+            Assert.That(link.HasActiveSources(copy, channel), Is.False);
         }
 
         [Test]

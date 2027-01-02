@@ -1573,6 +1573,7 @@ def _click_when_silent(page: EnginePage, timeout_seconds: float) -> None:
 def _poll_for_report(
     connection: PageConnection,
     browser_process: BrowserState,
+    started: float,
     timeout_seconds: float,
     hide_seconds: float = 0.0,
     page_url_prefix: str = "",
@@ -1583,7 +1584,7 @@ def _poll_for_report(
     finished run. Neither a broken socket nor a malformed report raises here:
     the caller keeps whatever partial evidence exists.
     """
-    deadline = time.monotonic() + timeout_seconds
+    deadline = started + timeout_seconds
     visibility_handled = False
     while time.monotonic() < deadline:
         if browser_process.poll() is not None:
@@ -1616,7 +1617,7 @@ def _poll_for_report(
                     break
         time.sleep(0.15 if not visibility_handled and hide_seconds > 0.0 else 0.5)
     else:
-        stall = f"the smoke never reached its done marker within {timeout_seconds:.0f} s"
+        stall = f"the smoke never reached its done marker within {timeout_seconds:g} s"
     report, problem = _read_report(connection)
     if stall:
         return report, f"{stall} ({problem or _stall_summary(report)})"
@@ -1729,7 +1730,8 @@ def run_drive(options: DriveOptions) -> int:
             report, stall = _poll_for_report(
                 connection,
                 browser,
-                max(0.0, options.timeout_seconds - (time.monotonic() - opened)),
+                opened,
+                options.timeout_seconds,
                 options.hide_seconds,
                 f"{base_url}/",
             )

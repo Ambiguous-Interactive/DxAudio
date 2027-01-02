@@ -97,6 +97,7 @@ namespace WallstopStudios.DxAudio
         {
             _startPending = IsOpen && !_started;
             StartWhenReady(copy);
+            _changeFrame = _started ? copy.NextSchedulableFrame : 0L;
         }
 
         /// <summary>The first graph frame that a new change can still reach.</summary>

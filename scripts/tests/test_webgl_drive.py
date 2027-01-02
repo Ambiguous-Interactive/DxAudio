@@ -861,7 +861,7 @@ class EngineDriveTests(unittest.TestCase):
         with patch("time.monotonic", lambda: clock[0]), patch("time.sleep", sleep):
             message = _expect_drive_failure(lambda: self._drive("firefox"))
         assert 120.0 <= clock[0] < 121.0, clock
-        assert "never reached its done marker" in message, message
+        assert "never reached its done marker within 120 s" in message, message
         assert "click" not in self.log
 
     def test_listen_writes_its_report_and_needs_no_build(self) -> None:
