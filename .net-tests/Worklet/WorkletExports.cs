@@ -133,6 +133,12 @@ namespace WallstopStudios.DxAudio.Worklet
             Voices[handle].Restore(parameter, value);
         }
 
+        [UnmanagedCallersOnly(EntryPoint = "dx_repeat")]
+        public static void Repeat(int handle, int parameter, double frame)
+        {
+            Voices[handle].Repeat(parameter, (long)frame);
+        }
+
         [UnmanagedCallersOnly(EntryPoint = "dx_schedule")]
         public static void Schedule(int handle, int parameter, double frame, float value)
         {

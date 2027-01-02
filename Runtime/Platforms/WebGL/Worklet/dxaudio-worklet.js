@@ -268,6 +268,9 @@
                 case "expect":
                     wasm.dx_expect(this.handle, call[1]);
                     break;
+                case "repeat":
+                    wasm.dx_repeat(this.handle, call[1], call[2]);
+                    break;
                 case "restore":
                     wasm.dx_restore(this.handle, call[1], call[2]);
                     break;

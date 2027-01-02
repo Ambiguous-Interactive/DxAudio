@@ -21,8 +21,13 @@ namespace WallstopStudios.DxAudio.Worklet
         private readonly DspLiveParameterChannel _channel;
         private readonly List<DspParameterAddress> _parameters = new();
 
+        // For each parameter, the first one with the same node and key. Such addresses can reach the same effect.
+        private readonly List<int> _targets = new();
+
         // In the order of the frames. The renderer keeps its schedule for a restart and takes a limited number of changes, so this list has the same limit.
         private readonly List<(int Parameter, long Frame, float Value)> _schedule = new();
+
+        private readonly List<int> _repeated = new();
 
         private long _startFrame = -1L;
         private bool _isLate;
@@ -72,8 +77,16 @@ namespace WallstopStudios.DxAudio.Worklet
 
         public int AddParameter(in DspParameterAddress address)
         {
+            int number = _parameters.Count;
+            int target = 0;
+            while (target < number && !(_parameters[target].Node.Equals(address.Node) && string.Equals(_parameters[target].Key, address.Key, StringComparison.Ordinal)))
+            {
+                ++target;
+            }
+
             _parameters.Add(address);
-            return _parameters.Count - 1;
+            _targets.Add(target);
+            return number;
         }
 
         /// <summary>Gives the parameter the next place in the order in which <see cref="Drain"/> applies the changes.</summary>
@@ -105,24 +118,35 @@ namespace WallstopStudios.DxAudio.Worklet
             _ = _producer.TryApplyParameter(_parameters[parameter], value);
         }
 
+        /// <summary>Applies the scheduled changes of a parameter from <paramref name="frame"/> again, when they have passed. They come after a live change that arrived late.</summary>
+        public void Repeat(int parameter, long frame)
+        {
+            int end = CountBefore(_producer.NextSchedulableFrame);
+            for (int index = CountBefore(frame); index < end; ++index)
+            {
+                (int other, _, float value) = _schedule[index];
+                if (_targets[other] == _targets[parameter])
+                {
+                    _ = _producer.TryApplyParameter(_parameters[other], value);
+                }
+            }
+        }
+
         /// <summary>Schedules a change. One that comes late applies to the audio that renders next, and a later change of the same parameter still wins.</summary>
         public void Schedule(int parameter, long frame, float value)
         {
             long next = _producer.NextSchedulableFrame;
-            bool isLate = frame < next;
-            int place = _schedule.Count;
-            while (0 < place && frame < _schedule[place - 1].Frame)
+            int place = CountBefore(frame + 1L);
+            if (next <= frame)
             {
-                --place;
+                _ = _producer.TryScheduleParameter(frame, _parameters[parameter], value);
+            }
+            else
+            {
+                _isLate = true;
+                ApplyLate(place, parameter, value, CountBefore(next + 1L));
             }
 
-            if (!isLate || !IsReplaced(place, parameter, next))
-            {
-                _ = _producer.TryScheduleParameter(Math.Max(frame, next), _parameters[parameter], value);
-                RepeatLater(place, parameter, next);
-            }
-
-            _isLate = _isLate || isLate;
             _schedule.Insert(place, (parameter, frame, value));
         }
 
@@ -150,35 +174,56 @@ namespace WallstopStudios.DxAudio.Worklet
             _producer.Render(Block, frames, _producer.Channels, _producer.RenderedFrames);
         }
 
-        // Whether a change for a later frame already applies by the next one, so that its value stays.
-        private bool IsReplaced(int place, int parameter, long next)
+        // The changes from place to end are for later frames, and each of them has applied already or does so with the next frame.
+        private void ApplyLate(int place, int parameter, float value, int end)
         {
-            int count = _schedule.Count;
-            for (int index = place; index < count && _schedule[index].Frame <= next; ++index)
+            int target = _targets[parameter];
+            for (int index = place; index < end; ++index)
             {
-                if (_schedule[index].Parameter == parameter)
+                int other = _schedule[index].Parameter;
+                if (other == parameter || (_targets[other] == target && !_parameters[other].EffectIndex.HasValue))
                 {
-                    return true;
+                    return;
                 }
             }
 
-            return false;
+            _ = _producer.TryApplyParameter(_parameters[parameter], value);
+            if (_parameters[parameter].EffectIndex.HasValue)
+            {
+                return;
+            }
+
+            // An address without an effect changed each effect of its chain, so the last later change of each single effect applies again.
+            _repeated.Clear();
+            for (int index = end - 1; place <= index; --index)
+            {
+                (int other, _, float later) = _schedule[index];
+                if (_targets[other] == target && !_repeated.Contains(other))
+                {
+                    _repeated.Add(other);
+                    _ = _producer.TryApplyParameter(_parameters[other], later);
+                }
+            }
         }
 
-        // An address without an effect changes each effect of its chain, so it and the address of one effect can hide each other.
-        private void RepeatLater(int place, int parameter, long next)
+        private int CountBefore(long frame)
         {
-            DspParameterAddress late = _parameters[parameter];
-            int count = _schedule.Count;
-            for (int index = place; index < count && _schedule[index].Frame <= next; ++index)
+            int low = 0;
+            int high = _schedule.Count;
+            while (low < high)
             {
-                (int other, _, float value) = _schedule[index];
-                DspParameterAddress later = _parameters[other];
-                if (later.Node.Equals(late.Node) && string.Equals(later.Key, late.Key, StringComparison.Ordinal))
+                int middle = low + ((high - low) / 2);
+                if (_schedule[middle].Frame < frame)
                 {
-                    _ = _producer.TryScheduleParameter(next, later, value);
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle;
                 }
             }
+
+            return low;
         }
     }
 }

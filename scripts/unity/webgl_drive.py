@@ -1616,7 +1616,7 @@ def _poll_for_report(
                     break
         time.sleep(0.15 if not visibility_handled and hide_seconds > 0.0 else 0.5)
     else:
-        stall = f"the smoke never reached its done marker within {timeout_seconds:g} s"
+        stall = f"the smoke never reached its done marker within {timeout_seconds:.0f} s"
     report, problem = _read_report(connection)
     if stall:
         return report, f"{stall} ({problem or _stall_summary(report)})"
@@ -1723,11 +1723,13 @@ def run_drive(options: DriveOptions) -> int:
             url += "&holdSound=1"
         print(f"WebGL drive: serving {serve_dir} on port {server.port}.", flush=True)
         with _open_browser(options, url, profile_dir) as (connection, browser):
+            # One limit for both waits, so that the report is written before the limit of the CI step.
+            opened = time.monotonic()
             _first_click(connection, options)
             report, stall = _poll_for_report(
                 connection,
                 browser,
-                options.timeout_seconds,
+                max(0.0, options.timeout_seconds - (time.monotonic() - opened)),
                 options.hide_seconds,
                 f"{base_url}/",
             )

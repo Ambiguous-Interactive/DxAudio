@@ -564,6 +564,25 @@ const tests = {
         assert(Math.abs(peak(heard) - 0.4) < 0.001, `peak ${peak(heard)}`);
     },
 
+    async "applies a passed event again after a live change that came too late"() {
+        for (const [since, level] of [
+            [1000, 0.4],
+            [1001, 0.1],
+        ]) {
+            const page = openPage();
+            const handle = await page.ready();
+            page.addParameter(handle, "tone", "gain");
+            page.library.DxAudioWebScheduleGraph(handle, 0, 1000, 0.4);
+            page.library.DxAudioWebStartGraph(handle);
+            await page.step(20);
+            page.library.DxAudioWebPostGraph(handle, 0, 0.1);
+            page.library.DxAudioWebRepeatGraph(handle, 0, since);
+            await page.step(4);
+            const heard = peak((await page.step(20)).slice(-1000));
+            assert(Math.abs(heard - level) < 0.001, `from ${since}: peak ${heard}`);
+        }
+    },
+
     async "counts no gap while the browser starts or resumes its output"() {
         const page = openPage();
         const handle = await page.ready();

@@ -167,7 +167,7 @@ namespace WallstopStudios.DxAudio.WorkletReference
                 float value = descriptor.IsWriteOnly
                     ? random.Next(2)
                     : descriptor.MinimumValue + ((descriptor.MaximumValue - descriptor.MinimumValue) * (float)random.NextDouble());
-                int kind = random.Next(8);
+                int kind = random.Next(9);
                 if (kind < 5)
                 {
                     voice.Post(parameter, value);
@@ -180,6 +180,12 @@ namespace WallstopStudios.DxAudio.WorkletReference
                 {
                     voice.Restore(parameter, value);
                     calls.Add(new object[] { "restore", parameter, value });
+                }
+                else if (kind == 6)
+                {
+                    long frame = Math.Max(0L, voice.Frame - random.Next(2_000));
+                    voice.Repeat(parameter, frame);
+                    calls.Add(new object[] { "repeat", parameter, frame });
                 }
                 else
                 {

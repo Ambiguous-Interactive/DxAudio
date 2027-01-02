@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import urllib.request
@@ -773,7 +774,7 @@ class FakeEnginePage:
             assert await_promise
             return _worklet_page()
         if self.log and self.log[0].startswith("open index.html"):
-            assert "click" in self.log, "Firefox counts a question to the page as its first click."
+            assert "click" in self.log or not self.report, "Firefox counts a question as a click."
         if expression == webgl_drive.VISIBILITY_READY_PROBE_EXPRESSION:
             return "click" in self.log and not self.hides
         if expression == webgl_drive.DONE_PROBE_EXPRESSION:
@@ -786,7 +787,9 @@ class FakeEnginePage:
         return None
 
     def wait_for_log(self, text: str, seconds: float) -> bool:
-        del seconds
+        if not self.report:
+            time.sleep(seconds)
+            return False
         return text in '{"event":"phase","name":"live"}'
 
     def evaluate_text(self, expression: str) -> str:
@@ -847,6 +850,19 @@ class EngineDriveTests(unittest.TestCase):
         message = _expect_drive_failure(lambda: self._drive("firefox"))
         assert "did not wait for the first click" in message
         assert self.log[-1] == "close"
+
+    def test_a_player_that_never_waits_for_a_click_uses_one_limit_for_both_waits(self) -> None:
+        self.report = {}
+        clock = [0.0]
+
+        def sleep(seconds: float) -> None:
+            clock[0] += seconds
+
+        with patch("time.monotonic", lambda: clock[0]), patch("time.sleep", sleep):
+            message = _expect_drive_failure(lambda: self._drive("firefox"))
+        assert 120.0 <= clock[0] < 121.0, clock
+        assert "never reached its done marker" in message, message
+        assert "click" not in self.log
 
     def test_listen_writes_its_report_and_needs_no_build(self) -> None:
         folder = self.root / "listen"

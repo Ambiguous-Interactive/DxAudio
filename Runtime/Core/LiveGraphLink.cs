@@ -41,6 +41,10 @@ namespace WallstopStudios.DxAudio
         // The copy drains its own channel, so that a value from another thread cannot reach only one of the two graphs.
         private DspLiveParameterChannel _copies;
         private long _leadFrames;
+
+        // Where a live change of this update applies on the main thread, and the last frame with a scheduled change.
+        private long _changeFrame;
+        private long _lastScheduledFrame = -1L;
         private bool _startPending;
         private bool _started;
 
@@ -72,6 +76,7 @@ namespace WallstopStudios.DxAudio
             _parameters.Clear();
             _slots.Clear();
             _startFrames.Clear();
+            _lastScheduledFrame = -1L;
             Rewind();
         }
 
@@ -81,6 +86,7 @@ namespace WallstopStudios.DxAudio
             _copies?.ClearPending();
             _startPending = false;
             _started = false;
+            _changeFrame = 0L;
             HasPlayed = false;
             LastPumpMilliseconds = 0d;
             PeakPumpMilliseconds = 0d;
@@ -120,6 +126,7 @@ namespace WallstopStudios.DxAudio
             }
 
             bool begins = false;
+            bool repeats = false;
             for (int slot = 0; slot < boundCount; ++slot)
             {
                 if (!channel.TryTake(slot, out float? edge, out float value))
@@ -137,12 +144,25 @@ namespace WallstopStudios.DxAudio
                 _sink.PostParameter(parameter.Number, value);
                 _ = _copies.TryWriteBound(slot, value);
                 begins = begins || parameter.Begins(edge, value);
+                parameter.Repeats = _started && _changeFrame <= _lastScheduledFrame && !parameter.IsTrigger;
+                repeats = repeats || parameter.Repeats;
+            }
+
+            // After a long frame, the sound can be past an event that comes after these changes, such as the end of a note that starts now.
+            for (int slot = 0; repeats && slot < boundCount; ++slot)
+            {
+                LinkedParameter parameter = _slots[slot];
+                if (parameter.Repeats)
+                {
+                    parameter.Repeats = false;
+                    _sink.RepeatParameter(parameter.Number, _changeFrame);
+                }
             }
 
             if (0 < copy.DrainParameters(_copies) && _started)
             {
-                // The sound comes to these events after the live changes.
-                copy.Renderer.RepeatEventsSince(_sink.GraphFrame);
+                // The sound comes to these events after the live changes, except to one that plays while the message is on its way.
+                copy.Renderer.RepeatEventsSince(Math.Min(_changeFrame, _sink.GraphFrame));
             }
 
             if (begins && _started)
@@ -151,6 +171,7 @@ namespace WallstopStudios.DxAudio
             }
 
             StartWhenReady(copy);
+            _changeFrame = _started ? copy.NextSchedulableFrame : 0L;
             LastPumpMilliseconds = (Stopwatch.GetTimestamp() - startTimestamp) * 1000d / Stopwatch.Frequency;
             PeakPumpMilliseconds = Math.Max(PeakPumpMilliseconds, LastPumpMilliseconds);
         }
@@ -169,6 +190,7 @@ namespace WallstopStudios.DxAudio
 
             LinkedParameter parameter = FindParameter(copy, address);
             _sink.ScheduleParameter(NumberOf(parameter), frame, value);
+            _lastScheduledFrame = Math.Max(_lastScheduledFrame, frame);
             if (parameter.Begins(value))
             {
                 _startFrames.Insert(CountStartsBefore(frame), frame);
@@ -300,7 +322,12 @@ namespace WallstopStudios.DxAudio
             /// <summary>The platform's number of the parameter, or -1 before it has one.</summary>
             public int Number { get; set; } = -1;
 
-            private readonly bool _isTrigger;
+            /// <summary>Whether the scheduled changes that have passed apply again after the live ones of this update.</summary>
+            public bool Repeats { get; set; }
+
+            /// <summary>Whether each value above 0 is a hit, so that a second one sounds twice.</summary>
+            public bool IsTrigger { get; }
+
             private readonly bool _isGate;
 
             public LinkedParameter(DspGraph graph, in DspParameterAddress address)
@@ -313,7 +340,7 @@ namespace WallstopStudios.DxAudio
                 )
                 {
                     _isGate = descriptor.IsGate;
-                    _isTrigger = descriptor.IsWriteOnly && !descriptor.IsGate;
+                    IsTrigger = descriptor.IsWriteOnly && !descriptor.IsGate;
                 }
             }
 
@@ -326,7 +353,7 @@ namespace WallstopStudios.DxAudio
             /// <summary>Whether a value begins a source: a trigger above 0, or an open gate. No level does, and an open gate keeps its source active.</summary>
             public bool Begins(float value)
             {
-                return _isGate ? 0.5f <= value : _isTrigger && 0f < value;
+                return _isGate ? 0.5f <= value : IsTrigger && 0f < value;
             }
         }
     }

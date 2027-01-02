@@ -554,6 +554,11 @@ namespace WallstopStudios.DxAudio.Tests.Editor
                 }
             }
 
+            public void RepeatParameter(int parameter, long frame)
+            {
+                Calls.Add(FormattableString.Invariant($"repeat {parameter} {frame}"));
+            }
+
             public void RestoreParameter(int parameter, float value)
             {
                 Calls.Add(FormattableString.Invariant($"restore {parameter} {value}"));
